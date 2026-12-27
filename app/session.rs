@@ -1,4 +1,5 @@
 pub(crate) mod lines;
+pub(crate) const TERM: &str = "xterm-256color";
 use crate::connection::Launch;
 use crate::settings::{Cursor, Settings};
 use alacritty_terminal::{
@@ -65,18 +66,24 @@ pub struct Session {
     closed: Arc<AtomicBool>,
     pub title: String,
     pub size: WindowSize,
-    pub status: Option<String>,
+    status: Option<End>,
     pub bell: Option<Instant>,
+    pub profile: crate::TerminalOptions,
     pub lines: lines::Lines,
 }
 
-fn config(settings: &Settings) -> Config {
-    let shape = match settings.cursor {
+fn cursor_shape(cursor: Cursor) -> CursorShape {
+    match cursor {
         Cursor::Bar => CursorShape::Beam,
         Cursor::Block => CursorShape::Block,
         Cursor::Underline => CursorShape::Underline,
-    };
+    }
+}
+
+fn config(settings: &Settings) -> Config {
+    let shape = cursor_shape(settings.cursor);
     Config {
+        semantic_escape_chars: format!(" \t{}", crate::TerminalOptions::WORD_SEPARATORS),
         scrolling_history: settings.scrollback,
         default_cursor_style: CursorStyle {
             shape,
@@ -100,13 +107,33 @@ impl Dimensions for Viewport {
     }
 }
 
+#[derive(Clone, Copy)]
+enum End {
+    Exit(Option<i32>),
+    Disconnected,
+}
+
 impl Session {
+    pub fn status(&self, lang: crate::Language) -> Option<String> {
+        Some(match self.status? {
+            End::Exit(Some(0)) => lang.pick("Session ended", "会话已结束").into(),
+            End::Exit(Some(code)) => crate::language::local_format!(
+                lang,
+                "Process exited with status {code}",
+                "进程已退出 · 状态码 {code}"
+            ),
+            End::Exit(None) => lang.pick("Process terminated", "进程已终止").into(),
+            End::Disconnected => lang.pick("Session disconnected", "会话已断开").into(),
+        })
+    }
+
     pub fn spawn(
         cmd: Launch,
         dim: WindowSize,
         settings: &Settings,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
+        let lang = settings.language;
         let mut options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -114,7 +141,7 @@ impl Session {
             ..Default::default()
         };
         for (k, v) in [
-            ("TERM", "xterm-256color"),
+            ("TERM", TERM),
             ("COLORTERM", "truecolor"),
             ("TERM_PROGRAM", "WindTermPlus"),
             ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
@@ -146,7 +173,13 @@ impl Session {
             &Viewport(dim),
             listener.clone(),
         )));
-        let pty = tty::new(&options, dim, 0).map_err(|e| format!("无法启动会话 · {e}"))?;
+        let pty = tty::new(&options, dim, 0).map_err(|e| {
+            crate::language::local_format!(
+                lang,
+                "Failed to start the session · {e}",
+                "无法启动会话 · {e}"
+            )
+        })?;
         let io =
             EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| e.to_string())?;
         let tx = io.channel();
@@ -161,6 +194,7 @@ impl Session {
             title: String::new(),
             status: None,
             bell: None,
+            profile: Default::default(),
             lines: Default::default(),
         })
     }
@@ -171,23 +205,26 @@ impl Session {
                 Event::PtyWrite(text) => self.write(text.into_bytes()),
                 Event::ColorRequest(index, answer) => self.write(answer(color(index)).into_bytes()),
                 Event::TextAreaSizeRequest(answer) => self.write(answer(self.size).into_bytes()),
-                Event::Bell => self.bell = Some(Instant::now()),
+                Event::Bell
+                    if !self.profile.mute
+                        && self.bell.is_none_or(|last| {
+                            last.elapsed().as_secs() >= u64::from(self.profile.bell_interval)
+                        }) =>
+                {
+                    self.bell = Some(Instant::now())
+                }
                 Event::Title(s) => {
                     self.title = s.chars().filter(|c| !c.is_control()).take(140).collect()
                 }
                 Event::ResetTitle => self.title.clear(),
                 Event::ChildExit(s) => {
-                    self.status = Some(match s.code() {
-                        Some(0) => "会话已结束".into(),
-                        Some(code) => format!("进程已退出 · 状态码 {code}"),
-                        None => "进程已终止".into(),
-                    });
+                    self.status = Some(End::Exit(s.code()));
                 }
                 _ => (),
             }
         }
         if self.exited() && self.status.is_none() {
-            self.status = Some("会话已结束".into());
+            self.status = Some(End::Exit(Some(0)));
         }
     }
 
@@ -198,12 +235,62 @@ impl Session {
     // Stop the PTY but retain its grid so the user can still copy the scrollback.
     pub fn disconnect(&mut self) {
         self.closed.store(true, Ordering::Release);
-        self.status = Some("会话已断开".into());
+        self.status = Some(End::Disconnected);
         let _ = self.tx.send(Msg::Shutdown);
     }
 
+    pub fn set_profile(&mut self, settings: &Settings, profile: crate::TerminalOptions) {
+        use alacritty_terminal::vte::ansi::{
+            Handler, Mode, NamedMode, NamedPrivateMode, PrivateMode,
+        };
+        self.profile = profile;
+        self.reconfigure(settings);
+        // These are initial terminal modes. Do not reset modes selected by an
+        // interactive application when the user later changes a preference.
+        let mut grid = self.grid.lock();
+        if !self.profile.wrap {
+            grid.unset_private_mode(PrivateMode::Named(NamedPrivateMode::LineWrap));
+        }
+        if self.profile.new_line {
+            grid.set_mode(Mode::Named(NamedMode::LineFeedNewLine));
+        }
+        if self.profile.cursor_keys {
+            grid.set_private_mode(PrivateMode::Named(NamedPrivateMode::CursorKeys));
+        }
+        if self.profile.keypad {
+            grid.set_keypad_application_mode();
+        }
+    }
+
     pub fn reconfigure(&self, settings: &Settings) {
-        self.grid.lock().set_options(config(settings));
+        let mut config = config(settings);
+        if let Some(chars) = &self.profile.separators {
+            config.semantic_escape_chars = chars.clone();
+        }
+        if let Some(history) = self.profile.scrollback {
+            config.scrolling_history = history.clamp(100, 100_000);
+        }
+        if let Some(cursor) = self.profile.cursor {
+            config.default_cursor_style.shape = cursor_shape(cursor);
+        }
+        self.grid.lock().set_options(config);
+    }
+
+    pub fn key(&self, key: egui::Key, mods: egui::Modifiers) -> Vec<u8> {
+        use crate::KeyAction;
+        if mods.is_none() {
+            let map = match key {
+                egui::Key::Backspace => self.profile.backspace,
+                egui::Key::Delete => self.profile.delete,
+                _ => KeyAction::Automatic,
+            };
+            match map {
+                KeyAction::Backspace => return vec![8],
+                KeyAction::Delete => return vec![127],
+                KeyAction::Automatic => (),
+            }
+        }
+        crate::input::key(key, mods, self.mode())
     }
 
     pub fn resize(&mut self, size: WindowSize) {

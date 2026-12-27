@@ -11,13 +11,23 @@ struct View {
 
 impl TerminalApp {
     pub(super) fn session_items(&self, ui: &mut Ui, pending: &mut Option<Command>) {
+        let lang = self.cfg.language;
         menu_items(
             ui,
             pending,
             &[
-                ("新建会话…    ⌘N", Command::Connect),
-                ("默认终端    ⌘T", Command::New),
-                ("在文件夹中打开…", Command::Folder),
+                (
+                    lang.pick("New Session...    ⌘N", "新建会话…    ⌘N"),
+                    Command::Connect,
+                ),
+                (
+                    lang.pick("Default Shell    ⌘T", "默认终端    ⌘T"),
+                    Command::New,
+                ),
+                (
+                    lang.pick("Open in Folder...", "在文件夹中打开…"),
+                    Command::Folder,
+                ),
             ],
         );
         ui.separator();
@@ -75,6 +85,7 @@ impl TerminalApp {
         ordinal: usize,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let view = View {
             group: Group::Main,
             id,
@@ -90,7 +101,14 @@ impl TerminalApp {
         let bar = top(rect, height);
         self.tabs(ui, p, bar, view, pending);
         let toolbar_height = if p.dark { 34. } else { 36. };
-        let footer_height = if p.dark { 23. } else { 29. };
+        let monitor = id.filter(|id| self.desk.panes[id].target.show_sysmon());
+        let footer_height = if monitor.is_none() {
+            0.
+        } else if p.dark {
+            23.
+        } else {
+            29.
+        };
         if !self.docks.layout.toolbar
             || rect.height()
                 < toolbar_height + footer_height + screen::row_height(self.cfg.font_size)
@@ -100,7 +118,7 @@ impl TerminalApp {
         }
         let toolbar = top(rect, toolbar_height);
         self.toolbar(ui, p, toolbar, id, pending);
-        if let Some(id) = id {
+        if let Some(id) = monitor {
             let foot = bottom(rect, footer_height);
             ui.painter().rect_filled(foot, 0., p.canvas);
             let button =
@@ -122,7 +140,12 @@ impl TerminalApp {
                         "{} × {}    UTF-8",
                         s.size.num_cols, s.size.num_lines
                     ));
-                    ui.label(format!("回滚历史  {} 行", s.grid.lock().history_size()));
+                    ui.label(crate::language::local_format!(
+                        lang,
+                        "Scrollback: {} lines",
+                        "回滚历史  {} 行",
+                        s.grid.lock().history_size()
+                    ));
                 }
                 self.transfer_items(ui, pending);
             });
@@ -130,6 +153,7 @@ impl TerminalApp {
     }
 
     fn tabs(&self, ui: &mut Ui, p: Palette, bar: Rect, view: View, pending: &mut Option<Command>) {
+        let lang = self.cfg.language;
         let group = view.group;
         let dock = group == Group::Shell;
         let split = !dock
@@ -139,26 +163,51 @@ impl TerminalApp {
                 .is_some_and(|t| matches!(t.root, Node::Split { .. }));
         let mut tabs_rect = bar.with_max_x(bar.right() - if dock { 42. } else { 63. });
         let side = |offset| bar.right_center() - vec2(offset, 0.);
-        let list = tool(ui, p, side(10.), ico::LIST, "标签页列表", 11.);
+        let list = tool(
+            ui,
+            p,
+            side(10.),
+            ico::LIST,
+            lang.pick("List Tab", "标签页列表"),
+            11.,
+        );
         egui::Popup::menu(&list).show(|ui| {
             for tab in self.desk.tabs.iter().filter(|t| t.group == group) {
                 let ids = tab.root.ids();
                 for (i, &id) in ids.iter().enumerate() {
                     let mut name = tab.title(&self.desk.panes[&id]);
                     if ids.len() > 1 {
-                        name.push_str(&format!(" · 窗格 {}", i + 1));
+                        name.push_str(&crate::language::local_format!(
+                            lang,
+                            " · Pane {}",
+                            " · 窗格 {}",
+                            i + 1
+                        ));
                     }
                     menu_items(ui, pending, &[(&name, Command::Focus(id))]);
                 }
             }
             ui.separator();
             if dock {
-                menu_items(ui, pending, &[("添加 Shell", Command::DockShell)])
+                menu_items(
+                    ui,
+                    pending,
+                    &[(lang.pick("Add Shell", "添加 Shell"), Command::DockShell)],
+                )
             } else {
                 self.session_items(ui, pending)
             }
         });
-        if tool(ui, p, side(29.), ico::PLUS, "添加标签", 12.).clicked() {
+        if tool(
+            ui,
+            p,
+            side(29.),
+            ico::PLUS,
+            lang.pick("Add Tab", "添加标签"),
+            12.,
+        )
+        .clicked()
+        {
             *pending = Some(if dock {
                 Command::DockShell
             } else {
@@ -172,7 +221,7 @@ impl TerminalApp {
                 p,
                 side(51.),
                 &letter.to_string(),
-                &format!("分组 {letter}"),
+                &crate::language::local_format!(lang, "Group {letter}", "分组 {letter}"),
                 12.,
             );
             egui::Popup::menu(&a).show(|ui| {
@@ -183,10 +232,22 @@ impl TerminalApp {
                     ui,
                     pending,
                     &[
-                        ("左右分屏    ⌘D", Command::Split(Axis::Across)),
-                        ("上下分屏    ⇧⌘D", Command::Split(Axis::Down)),
-                        ("下一个窗格    ⌘]", Command::NextPane),
-                        ("最大化或还原窗格", Command::Maximize),
+                        (
+                            lang.pick("Split Vertically    ⌘D", "左右分屏    ⌘D"),
+                            Command::Split(Axis::Across),
+                        ),
+                        (
+                            lang.pick("Split Horizontally    ⇧⌘D", "上下分屏    ⇧⌘D"),
+                            Command::Split(Axis::Down),
+                        ),
+                        (
+                            lang.pick("Next Pane    ⌘]", "下一个窗格    ⌘]"),
+                            Command::NextPane,
+                        ),
+                        (
+                            lang.pick("Maximize or Restore Pane", "最大化或还原窗格"),
+                            Command::Maximize,
+                        ),
                     ],
                 )
             });
@@ -195,7 +256,7 @@ impl TerminalApp {
             return;
         }
         if dock {
-            tabs_rect.min.y += 1.;
+            tabs_rect.max.y -= 1.;
         }
         let list = &mut sub_ui(ui, tabs_rect, "tabs");
         list.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -224,13 +285,20 @@ impl TerminalApp {
                         };
                         let pane = &self.desk.panes[&id];
                         let name = tab.title(pane);
-                        let label = if n < 9 {
+                        let numbered = match self.cfg.interface.numbers {
+                            crate::TabNumbers::FirstNine => n < 9,
+                            crate::TabNumbers::All => true,
+                            crate::TabNumbers::None => false,
+                        };
+                        let label = if numbered {
                             format!("{}.{}", n + 1, name)
                         } else {
                             name.clone()
                         };
                         let close_tab = !(selected && split);
-                        let width = (label.chars().count() as f32 * 7.2 + 71.5).clamp(100., 196.);
+                        let width = (label.chars().count() as f32 * 7.1875 + 72.)
+                            .round()
+                            .clamp(100., 196.);
                         let (r, _) =
                             ui.allocate_exact_size(vec2(width, tabs_rect.height()), Sense::hover());
                         if selected && self.reveal_tab {
@@ -254,12 +322,15 @@ impl TerminalApp {
                         } else {
                             ui.painter().rect_filled(r, 0., p.tab());
                             let pos = if dock {
-                                r.left_bottom() - vec2(0., 2.)
+                                r.left_bottom() + vec2(1., -2.)
                             } else {
                                 r.min
                             };
                             ui.painter().rect_filled(
-                                Rect::from_min_size(pos, vec2(r.width(), 2.)),
+                                Rect::from_min_size(
+                                    pos,
+                                    vec2(r.width() - if dock { 1. } else { 0. }, 2.),
+                                ),
                                 0.,
                                 if split && self.desk.active_id() != Some(id) {
                                     p.accent.lerp_to_gamma(p.panel, 0.5)
@@ -268,7 +339,15 @@ impl TerminalApp {
                                 },
                             );
                         }
-                        target_icon(ui, r.left_center() + vec2(14., 0.), &pane.target);
+                        let at = r.left_center() + vec2(14., -1.);
+                        if dock
+                            && matches!(pane.target, Target::Local(..))
+                            && pane.target.terminal_options().icon.is_none()
+                        {
+                            icons::draw(ui, at, icons::Symbol::Command, theme::hex(0xb22222));
+                        } else {
+                            target_icon(ui, at, &pane.target);
+                        }
                         clipped(
                             ui,
                             Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.)),
@@ -284,30 +363,45 @@ impl TerminalApp {
                         );
                         let main = hit(ui, r.with_max_x(r.right() - 22.), &label);
 
+                        let tab_action = |action| match action {
+                            crate::TabAction::Rename => Some(Command::Rename(id)),
+                            crate::TabAction::Close => Some(Command::Close(id, close_tab)),
+                            crate::TabAction::None => None,
+                        };
                         if double_click(&main, id) {
-                            *pending = Some(Command::Rename(id));
+                            *pending = tab_action(self.cfg.interface.double_click);
                         } else if main.clicked() {
                             *pending = Some(Command::Focus(id));
                         } else if main.middle_clicked() {
-                            *pending = Some(Command::Close(id, close_tab));
+                            *pending = tab_action(self.cfg.interface.middle_click);
                         }
                         let title = pane
                             .session
                             .as_ref()
                             .map(|s| s.title.as_str())
                             .unwrap_or_default();
-                        main.on_hover_text(format!("{name}  {title}\n双击重命名，右键查看更多"))
-                            .context_menu(|ui| {
-                                menu_items(
-                                    ui,
-                                    pending,
-                                    &[
-                                        ("重命名…", Command::Rename(id)),
-                                        ("复制会话", Command::Duplicate(id)),
-                                        ("关闭标签页", Command::Close(id, close_tab)),
-                                    ],
-                                );
-                            });
+                        main.on_hover_text(crate::language::local_format!(
+                            lang,
+                            "{name}  {title}\nRight-click for more options.",
+                            "{name}  {title}\n右键查看更多"
+                        ))
+                        .context_menu(|ui| {
+                            menu_items(
+                                ui,
+                                pending,
+                                &[
+                                    (lang.pick("Rename...", "重命名…"), Command::Rename(id)),
+                                    (
+                                        lang.pick("Duplicate Session", "复制会话"),
+                                        Command::Duplicate(id),
+                                    ),
+                                    (
+                                        lang.pick("Close Tab", "关闭标签页"),
+                                        Command::Close(id, close_tab),
+                                    ),
+                                ],
+                            );
+                        });
                         if (selected || hover)
                             && tool(
                                 ui,
@@ -315,9 +409,9 @@ impl TerminalApp {
                                 r.right_center() - vec2(14., 0.),
                                 ico::X,
                                 if close_tab {
-                                    "关闭标签页    ⇧⌘W"
+                                    lang.pick("Close Tab    ⇧⌘W", "关闭标签页    ⇧⌘W")
                                 } else {
-                                    "关闭窗格    ⌘W"
+                                    lang.pick("Close Pane    ⌘W", "关闭窗格    ⌘W")
                                 },
                                 12.,
                             )
@@ -338,32 +432,40 @@ impl TerminalApp {
         active: Option<u64>,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, r, "toolbar");
         let at = |x| r.left_center() + vec2(x, 0.);
         for x in [6., 9.] {
             for y in [-8., -5., -2., 1., 4., 7.] {
+                let rect = Rect::from_center_size(at(x) + vec2(0., y), vec2(2., 2.));
                 ui.painter()
-                    .circle_filled(at(x) + vec2(0., y), 0.75, p.muted);
+                    .rect_filled(rect, 0., p.line.lerp_to_gamma(p.muted, 0.42));
+                ui.painter()
+                    .rect_filled(Rect::from_min_size(rect.min, vec2(1., 1.)), 0., p.line);
             }
         }
-
         let live = active.is_some_and(|id| self.desk.panes[&id].live());
-        for (offset, hint, mark, action) in [
-            (24., "新建会话    ⌘N", "+", Some(Command::Connect)),
+        for (offset, hint, symbol, action) in [
+            (
+                24.,
+                lang.pick("New Session    ⌘N", "新建会话    ⌘N"),
+                icons::Symbol::New,
+                Some(Command::Connect),
+            ),
             (
                 62.,
-                "断开会话",
-                "×",
+                lang.pick("Disconnect Session", "断开会话"),
+                icons::Symbol::Disconnect,
                 active.filter(|_| live).map(Command::Disconnect),
             ),
             (
                 88.,
                 if live {
-                    "会话已连接"
+                    lang.pick("Session connected", "会话已连接")
                 } else {
-                    "重新连接会话"
+                    lang.pick("Reconnect Session", "重新连接会话")
                 },
-                "○",
+                icons::Symbol::Connect,
                 active.filter(|_| !live).map(Command::Reconnect),
             ),
         ] {
@@ -371,29 +473,12 @@ impl TerminalApp {
             if button.hovered() {
                 ui.painter().rect_filled(button.rect, 0., p.hover);
             }
-            let icon = Rect::from_center_size(at(offset) - vec2(1., -1.), vec2(10., 13.));
-            ui.painter()
-                .rect_stroke(icon, 1.5, Stroke::new(1_f32, p.muted), StrokeKind::Inside);
-            let corner = icon.right_top() + vec2(1., 0.);
-            ui.painter().rect_filled(
-                Rect::from_center_size(corner, vec2(8., 8.)),
-                0.,
-                if button.hovered() { p.hover } else { p.panel },
+            icons::draw(
+                ui,
+                at(offset) + vec2(0.5, -0.5),
+                symbol,
+                if button.hovered() { p.text } else { p.muted },
             );
-            let stroke = Stroke::new(1_f32, p.muted);
-            if mark == "○" {
-                ui.painter().circle_stroke(corner, 2.4, stroke);
-            } else {
-                let arms = if mark == "+" {
-                    [vec2(2.5, 0.), vec2(0., 2.5)]
-                } else {
-                    [vec2(2., 2.), vec2(-2., 2.)]
-                };
-                for arm in arms {
-                    ui.painter()
-                        .line_segment([corner - arm, corner + arm], stroke);
-                }
-            }
             if button.on_hover_text(hint).clicked() {
                 *pending = action;
             }
@@ -401,16 +486,25 @@ impl TerminalApp {
         let recent = hit(
             ui,
             Rect::from_center_size(at(43.), vec2(14., 24.)),
-            "打开会话",
+            lang.pick("Open Session", "打开会话"),
         );
-        text(ui, at(43.), Align2::CENTER_CENTER, "▼", 9., p.muted);
+        icons::triangle(
+            ui,
+            at(43.) - vec2(0., 0.5),
+            true,
+            if p.dark {
+                theme::hex(0x7f7f7f)
+            } else {
+                p.muted
+            },
+        );
         egui::Popup::menu(&recent).show(|ui| self.session_items(ui, pending));
         let more = tool(
             ui,
             p,
             r.right_center() - vec2(15., 0.),
             ico::DOTS_THREE_VERTICAL,
-            "显示更多工具",
+            lang.pick("More Tools", "显示更多工具"),
             16.,
         );
         egui::Popup::menu(&more).show(|ui| {
@@ -419,20 +513,40 @@ impl TerminalApp {
                     ui,
                     pending,
                     &[
-                        ("复制", Command::Copy),
-                        ("粘贴", Command::Paste),
-                        ("查找…", Command::Find),
-                        ("左右分屏", Command::Split(Axis::Across)),
-                        ("上下分屏", Command::Split(Axis::Down)),
+                        (lang.pick("Copy", "复制"), Command::Copy),
+                        (lang.pick("Paste", "粘贴"), Command::Paste),
+                        (lang.pick("Find...", "查找…"), Command::Find),
+                        (
+                            lang.pick("Split Vertically", "左右分屏"),
+                            Command::Split(Axis::Across),
+                        ),
+                        (
+                            lang.pick("Split Horizontally", "上下分屏"),
+                            Command::Split(Axis::Down),
+                        ),
                     ],
                 );
             });
-            menu_items(ui, pending, &[("切换全屏", Command::Fullscreen)]);
+            menu_items(
+                ui,
+                pending,
+                &[(
+                    lang.pick("Toggle Full Screen", "切换全屏"),
+                    Command::Fullscreen,
+                )],
+            );
             ui.separator();
             if active.is_some() {
                 self.transfer_items(ui, pending);
             } else {
-                menu_items(ui, pending, &[("新建 SSH / SFTP 会话…", Command::Connect)]);
+                menu_items(
+                    ui,
+                    pending,
+                    &[(
+                        lang.pick("New SSH / SFTP Session...", "新建 SSH / SFTP 会话…"),
+                        Command::Connect,
+                    )],
+                );
             }
         });
         let address = Rect::from_min_max(r.min + vec2(103., 3.), r.max - vec2(30., 5.));
@@ -449,6 +563,7 @@ impl TerminalApp {
         active: Option<u64>,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let id = ui.make_persistent_id("address-bar");
         let editing = ui.memory(|m| m.has_focus(id));
         ui.painter().rect_filled(r, 0., p.field);
@@ -466,34 +581,44 @@ impl TerminalApp {
             p,
             r.left_center() + vec2(15., 0.),
             ico::INFO,
-            "会话信息",
+            lang.pick("Session Information", "会话信息"),
             18.,
         );
         egui::Popup::menu(&info).show(|ui| {
             if let Some(pane) = current {
-                ui.label(format!("{}   {}", pane.target.kind(), pane.target.name()));
+                ui.label(format!(
+                    "{}   {}",
+                    pane.target.kind(lang),
+                    pane.target.name()
+                ));
                 ui.label("xterm-256color   UTF-8");
             }
             menu_items(
                 ui,
                 pending,
                 &[
-                    ("新建会话…", Command::Connect),
-                    ("偏好设置…", Command::Settings),
+                    (lang.pick("New Session...", "新建会话…"), Command::Connect),
+                    (lang.pick("Preferences...", "偏好设置…"), Command::Settings),
                 ],
             );
         });
-        rule(
-            ui,
-            p,
-            Rect::from_center_size(r.left_center() + vec2(32., 0.), vec2(1., 14.)),
-        );
+        for (offset, gray) in [(32., 62), (33., 75)] {
+            ui.painter().rect_filled(
+                Rect::from_center_size(r.left_center() + vec2(offset, -0.5), vec2(1., 12.)),
+                0.,
+                if p.dark {
+                    egui::Color32::from_gray(gray)
+                } else {
+                    p.line
+                },
+            );
+        }
         let dropdown = tool(
             ui,
             p,
             r.right_center() - vec2(12., 0.),
             ico::CARET_DOWN,
-            "会话列表",
+            lang.pick("Session List", "会话列表"),
             12.,
         );
         egui::Popup::menu(&dropdown).show(|ui| self.session_items(ui, pending));
@@ -506,25 +631,11 @@ impl TerminalApp {
             } else {
                 ico::ARROW_CLOCKWISE
             },
-            "打开会话",
+            lang.pick("Open Session", "打开会话"),
             16.,
         );
         let field = Rect::from_min_max(r.min + vec2(36., 1.), r.max - vec2(50., 1.));
-        let hint = if let Some(pane) = current.filter(|_| !editing) {
-            let name = pane.target.name();
-            match &pane.target {
-                Target::Local(..) if field.width() > 195. => {
-                    format!("▸  shell  ▸  shell sessions  ▸  {name}")
-                }
-                Target::Local(..) if field.width() > 82. => format!("«  sh  ▸  {name}"),
-                Target::Local(..) => name,
-                Target::Remote(protocol, ..) => {
-                    format!("▸  {}  ▸  {name}", protocol.label().to_lowercase())
-                }
-            }
-        } else {
-            "搜索或输入地址".to_owned()
-        };
+        let hint = lang.pick("Search or enter address", "搜索或输入地址");
         let mut blank = String::new();
         let buffer = if editing {
             &mut self.docks.address
@@ -536,10 +647,10 @@ impl TerminalApp {
             egui::TextEdit::singleline(buffer)
                 .id(id)
                 .desired_width((field.width() - 6.).max(1.))
-                .margin(egui::Margin::symmetric(3, 3))
+                .margin(egui::Margin::symmetric(2, 4))
                 .frame(false)
                 .char_limit(512)
-                .hint_text(RichText::new(hint).color(if current.is_none() && p.dark {
+                .hint_text(RichText::new(hint).color(if p.dark {
                     theme::hex(0x444444)
                 } else {
                     p.text
@@ -575,14 +686,11 @@ impl TerminalApp {
             *pending = Some(Command::NewShell(shell));
         } else {
             let (user, host) = query.split_once('@').unwrap_or(("", query));
-            let draft = Server {
-                user: user.into(),
-                host: host.into(),
-                ..Default::default()
-            };
+            let (user, host) = (user.to_owned(), host.to_owned());
             self.run(ctx, Command::Connect);
             if let Some(Dialog::Server { draft: server, .. }) = &mut self.dialog {
-                *server = draft;
+                server.user = user;
+                server.host = host;
             }
         }
     }

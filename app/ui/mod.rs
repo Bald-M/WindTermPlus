@@ -1,9 +1,12 @@
 mod chrome;
 mod command;
+#[cfg(target_os = "macos")]
+mod core_text;
 mod dialogs;
 mod docks;
 mod files;
 mod focus;
+mod icons;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
@@ -30,11 +33,17 @@ use std::{
 };
 use theme::Palette;
 
+enum SessionEdit {
+    New,
+    Saved(usize),
+    Defaults { parent: Option<Box<Dialog>> },
+}
+
 enum Dialog {
     Server {
-        index: Option<usize>,
+        mode: SessionEdit,
         draft: Server,
-        form: dialogs::ConnectionForm,
+        form: Box<dialogs::ConnectionForm>,
         error: String,
         focus: bool,
     },
@@ -42,7 +51,6 @@ enum Dialog {
         draft: Settings,
         page: dialogs::Page,
         error: String,
-        parent: Option<Box<Dialog>>,
     },
     Rename {
         id: u64,
@@ -102,40 +110,62 @@ pub struct TerminalApp {
 
 impl TerminalApp {
     pub fn new(ctx: &Context) -> Self {
+        let lang = crate::Language::default();
         let path = Settings::path();
-        let saved = path
-            .as_ref()
-            .map(|p| Settings::read(p))
-            .unwrap_or_else(|| Err("无法确定配置目录".into()));
+        let saved = path.as_ref().map(|p| Settings::read(p)).unwrap_or_else(|| {
+            Err(lang
+                .pick("Cannot find the settings directory.", "无法确定配置目录")
+                .into())
+        });
         let mut app = match saved {
             Ok(cfg) => Self::start(ctx, cfg, path),
             Err(e) => {
                 let mut app = Self::start(ctx, Settings::default(), None);
-                app.dialog = Some(Dialog::Error(format!(
+                app.dialog = Some(Dialog::Error(crate::language::local_format!(
+                    lang,
+                    "{e}\nUsing defaults for this session. The original settings file is unchanged.",
                     "{e}\n本次使用默认设置，原文件将保留。"
                 )));
                 app
             }
         };
         #[cfg(target_os = "macos")]
-        match menu::Native::new(ctx) {
+        match menu::Native::new(ctx, app.cfg.language) {
             Ok(menu) => app.menu = Some(menu),
-            Err(e) => app.notify(format!("无法初始化系统菜单 · {e}")),
+            Err(e) => app.notify(crate::language::local_format!(
+                lang,
+                "Unable to initialize the system menu · {e}",
+                "无法初始化系统菜单 · {e}"
+            )),
         }
         app
     }
 
     pub fn start(ctx: &Context, cfg: Settings, path: Option<PathBuf>) -> Self {
+        cfg.language.install(ctx);
         theme::setup(ctx, cfg.theme);
+        #[cfg(target_os = "macos")]
+        ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = cfg.font_size);
         let mut desk = Workspace::default();
+        let mut files = files::Files::default();
+        files.set_hidden(ctx, cfg.interface.hidden_files);
         desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
+        if cfg.interface.startup_shell {
+            // Only local shell variants are accepted. Restoring a preference must
+            // never implicitly initiate an SSH/SFTP connection.
+            for (slot, shell) in cfg.interface.startup_sessions.iter().enumerate() {
+                if let Some(shell) = shell.or_else(|| (slot == 0).then_some(cfg.shell)) {
+                    desk.open(local(&cfg, shell), &cfg, ctx, None);
+                }
+            }
+        }
         Self {
             desk,
             cfg,
             path,
             docks: Default::default(),
             focus_mode: Default::default(),
-            files: Default::default(),
+            files,
             sender: Default::default(),
             dialog: None,
             find: None,
@@ -162,10 +192,27 @@ impl TerminalApp {
     }
 
     fn save(&mut self, ctx: &Context, next: Settings) -> Result<(), String> {
+        let lang = next.language;
         if let Some(path) = &self.path {
             next.save(path)?;
         } else {
-            self.notify("本次更改仅在当前窗口生效");
+            self.notify(lang.pick(
+                "Changes apply to this window only.",
+                "本次更改仅在当前窗口生效",
+            ));
+        }
+        if self.cfg.language != next.language {
+            next.language.install(ctx);
+            #[cfg(target_os = "macos")]
+            if let Some(menu) = &mut self.menu
+                && let Err(e) = menu.translate(next.language)
+            {
+                self.notify(e.to_string());
+            }
+            ctx.request_repaint();
+        }
+        if self.cfg.interface.hidden_files != next.interface.hidden_files {
+            self.files.set_hidden(ctx, next.interface.hidden_files);
         }
         if self.cfg.theme != next.theme {
             theme::apply(ctx, next.theme);
@@ -179,6 +226,8 @@ impl TerminalApp {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = next.font_size);
         self.cfg = next;
         Ok(())
     }
@@ -246,6 +295,7 @@ impl TerminalApp {
     }
 
     fn insert_paths(&mut self, paths: Vec<PathBuf>) {
+        let lang = self.cfg.language;
         let Some(pane) = self.desk.active() else {
             return;
         };
@@ -253,17 +303,23 @@ impl TerminalApp {
             Target::Local(..) => false,
             Target::Remote(Protocol::Sftp, _) => true,
             Target::Remote(Protocol::Ssh, _) => {
-                self.notify("请先打开 SFTP 会话再上传文件");
+                self.notify(lang.pick(
+                    "Open an SFTP session before uploading a file.",
+                    "请先打开 SFTP 会话再上传文件",
+                ));
                 return;
             }
         };
         if sftp {
             if paths.len() != 1 {
-                self.notify("SFTP 每次请选择一个文件");
+                self.notify(lang.pick(
+                    "Select one file at a time for SFTP.",
+                    "SFTP 每次请选择一个文件",
+                ));
                 return;
             }
             let Some(path) = paths[0].to_str() else {
-                self.notify("路径不是有效的 UTF-8");
+                self.notify(lang.pick("The path is not valid UTF-8.", "路径不是有效的 UTF-8"));
                 return;
             };
             self.transfer(Direction::Upload, Some(path.into()));
@@ -272,10 +328,10 @@ impl TerminalApp {
         let mut args = Vec::new();
         for path in paths {
             let Some(text) = path.to_str() else {
-                self.notify("路径不是有效的 UTF-8");
+                self.notify(lang.pick("The path is not valid UTF-8.", "路径不是有效的 UTF-8"));
                 return;
             };
-            match input::file_arg(text, false) {
+            match input::file_arg(text, false, lang) {
                 Ok(arg) => args.push(arg),
                 Err(e) => {
                     self.notify(e);
@@ -290,12 +346,13 @@ impl TerminalApp {
     }
 
     fn transfer(&mut self, direction: Direction, file: Option<String>) {
+        let lang = self.cfg.language;
         let Some(id) = self.desk.active_id() else {
             return;
         };
         let pane = &self.desk.panes[&id];
         if !pane.live() || !matches!(pane.target, Target::Remote(Protocol::Sftp, _)) {
-            self.notify("请先打开 SFTP 会话");
+            self.notify(lang.pick("Open an SFTP session first.", "请先打开 SFTP 会话"));
             return;
         }
         let local = match direction {
@@ -404,7 +461,7 @@ impl TerminalApp {
                             if let Some(dir) = scroll {
                                 s.grid.lock().scroll_display(dir);
                             } else if self.preedit.is_empty() {
-                                self.input(input::key(*key, *modifiers, s.mode()));
+                                self.input(s.key(*key, *modifiers));
                             }
                         }
                     }
@@ -476,6 +533,10 @@ impl eframe::App for TerminalApp {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.run(ctx, Command::Quit);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.menu {
+            menu.sync_opacity(self.cfg.interface.opacity);
         }
         #[cfg(target_os = "macos")]
         while let Some(command) = self.menu.as_ref().and_then(|menu| menu.next()) {

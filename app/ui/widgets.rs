@@ -1,5 +1,5 @@
 use super::{
-    Protocol, Target, egui,
+    Target, egui, icons,
     theme::{Palette, hex},
 };
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
@@ -16,8 +16,33 @@ pub fn hit(ui: &mut Ui, rect: Rect, label: &str) -> Response {
 }
 
 pub fn text(ui: &Ui, at: Pos2, align: Align2, label: &str, size: f32, color: Color32) -> Rect {
+    // Qt centers the unrounded fixed-point text run. Aligning the rounded
+    // egui galley instead can move glyphs by half a device pixel.
+    let (at, align) = if size == 12. && label.is_ascii() && align.y() == egui::Align::Center {
+        let width = label.len() as f32 * 7.1875;
+        (
+            at - vec2(width * align.x().to_factor(), 0.),
+            Align2::LEFT_CENTER,
+        )
+    } else {
+        (at, align)
+    };
     ui.painter()
         .text(at, align, label, FontId::proportional(size), color)
+}
+
+pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
+    let Some((head, tail)) = name.split_once('&') else {
+        text(ui, left, Align2::LEFT_CENTER, name, 12., ink);
+        return;
+    };
+    let full = format!("{head}{tail}");
+    text(ui, left, Align2::LEFT_CENTER, &full, 12., ink);
+    let x = (left.x + head.len() as f32 * 7.1875).floor();
+    let end = (left.x + (head.len() + 1) as f32 * 7.1875).floor();
+    let y = left.y + 7.;
+    ui.painter()
+        .rect_filled(Rect::from_min_max(pos2(x, y), pos2(end, y + 0.5)), 0., ink);
 }
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
@@ -41,14 +66,45 @@ pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size
     if hover {
         ui.painter().rect_filled(rect, 0., p.hover);
     }
-    text(
-        ui,
-        center,
-        Align2::CENTER_CENTER,
-        glyph,
-        size,
-        if hover { p.text } else { p.muted },
-    );
+    use icons::Symbol::*;
+    let ink = if hover { p.text } else { p.muted };
+    let symbol = match glyph {
+        ico::GEAR_SIX => Some(Settings),
+        ico::LIST => Some(Menu),
+        ico::X if size >= 12. => Some(CloseTab),
+        ico::X => Some(Close),
+        ico::PLUS => Some(Plus),
+        ico::BROWSER => Some(Layout),
+        ico::MAGNIFYING_GLASS => Some(Find),
+        ico::DOTS_THREE_VERTICAL => Some(Dots),
+        ico::INFO => Some(Info),
+        ico::ARROW_UP => Some(Up),
+        ico::ARROWS_CLOCKWISE => Some(Sync),
+        ico::ARROW_CLOCKWISE => Some(Reload),
+        ico::FOLDER_OPEN => Some(FolderArrow),
+        ico::MAP_PIN => Some(Pin),
+        ico::MAP_PIN_LINE => Some(PinBase),
+        ico::BACKSPACE => Some(ClearPath),
+        ico::CARET_DOWN if size >= 12. => Some(Chevron),
+        _ => None,
+    };
+    if let Some(symbol) = symbol {
+        let delta = match symbol {
+            Layout | Find | Menu | Plus => vec2(0., -0.5),
+            Dots => vec2(0., -1.),
+            _ => egui::Vec2::ZERO,
+        };
+        icons::draw(ui, center + delta, symbol, ink);
+    } else if glyph == ico::CARET_DOWN {
+        icons::triangle(
+            ui,
+            center,
+            true,
+            if hover || !p.dark { ink } else { hex(0x7f7f7f) },
+        );
+    } else {
+        text(ui, center, Align2::CENTER_CENTER, glyph, size, ink);
+    }
     response.on_hover_text(hint)
 }
 
@@ -83,18 +139,12 @@ pub fn marker(ui: &Ui, at: Pos2, color: u32) {
 }
 
 pub fn target_icon(ui: &Ui, center: Pos2, target: &Target) {
+    if let Some(icon) = target.terminal_options().icon {
+        return icons::session::paint(ui, center, icon);
+    }
     match target {
-        Target::Local(shell, _) => shell_icon(ui, center, &shell.label()),
-        Target::Remote(Protocol::Ssh, _) => {
-            ui.painter().circle_filled(center, 4.5, hex(0xff1493));
-        }
-        Target::Remote(Protocol::Sftp, _) => {
-            ui.painter().rect_filled(
-                Rect::from_center_size(center, vec2(9., 9.)),
-                0.,
-                hex(0x1e90ff),
-            );
-        }
+        Target::Local(shell, ..) => shell_icon(ui, center, &shell.label()),
+        Target::Remote(..) => icons::session::paint(ui, center, crate::SessionIcon::DEFAULT),
     }
 }
 
@@ -106,62 +156,65 @@ pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
                 [(-5., -5.), (8., -5.), (5., 5.), (-8., 5.)].map(|(x, y)| center + vec2(x, y));
             paint.add(egui::Shape::convex_polygon(
                 points.to_vec(),
-                hex(0x0078c7),
+                hex(0x1470b8),
                 egui::Stroke::NONE,
             ));
-            text(
-                ui,
-                center,
-                Align2::CENTER_CENTER,
-                ico::TERMINAL,
-                12.,
-                Color32::WHITE,
-            );
+            let stroke = egui::Stroke::new(1.3_f32, Color32::WHITE);
+            paint.add(egui::Shape::line(
+                vec![
+                    center + vec2(-2.5, -3.6),
+                    center + vec2(1., -0.5),
+                    center + vec2(-4.5, 3.1),
+                ],
+                stroke,
+            ));
+            paint.line_segment([center + vec2(-0.5, 2.9), center + vec2(3., 2.9)], stroke);
             return;
         }
         "bash" => {
             for (x, y, c) in [
-                (0., -3., 0xf14e32),
-                (3., 0., 0x90c749),
-                (0., 3., 0xfac242),
-                (-3., 0., 0x48aae5),
+                (0., -4., 0xff8080),
+                (4., 0., 0x8dd25f),
+                (0., 4., 0xffe681),
+                (-4., 0., 0x80b3ff),
             ] {
                 let at = center + vec2(x, y);
                 let points =
-                    [(-3., 0.), (0., -3.), (3., 0.), (0., 3.)].map(|(x, y)| at + vec2(x, y));
+                    [(-3.5, 0.), (0., -3.5), (3.5, 0.), (0., 3.5)].map(|(x, y)| at + vec2(x, y));
                 paint.add(egui::Shape::convex_polygon(
                     points.to_vec(),
                     hex(c),
                     egui::Stroke::NONE,
                 ));
             }
+            let branch = hex(0x222222);
+            let node = center + vec2(-1., -2.);
+            let side = center + vec2(2.5, 1.5);
+            let end = center + vec2(-1., 3.);
+            let pen = egui::Stroke::new(1_f32, branch);
+            paint.line_segment([center - vec2(4., 5.), side], pen);
+            paint.line_segment([node, end], pen);
+            for at in [node, end, side] {
+                paint.circle_filled(at, 1.2, branch);
+            }
             return;
         }
-        "csh" => hex(0xee60f1),
-        "dash" => hex(0x11adf0),
-        "ksh" => hex(0xda8181),
-        "tcsh" => hex(0xffce2a),
+        "csh" => hex(0x228b22),
+        "dash" => hex(0xbc8f8f),
+        "ksh" => hex(0xff7f50),
+        "tcsh" => hex(0xb22222),
         "zsh" => hex(0x00c9d4),
         _ => hex(0xff1493),
     };
-    text(ui, center, Align2::CENTER_CENTER, ico::COMMAND, 14., color);
+    icons::draw(ui, center, icons::Symbol::Command, color);
 }
 
 pub fn folder_icon(ui: &Ui, center: Pos2) {
-    let p = ui.painter();
-    p.rect_filled(
-        Rect::from_min_size(center - vec2(7., 6.), vec2(6., 6.)),
-        1.,
-        hex(0x119fdd),
-    );
-    p.rect_filled(
-        Rect::from_min_size(center - vec2(7., 4.), vec2(14., 10.)),
-        1.,
-        hex(0x158ed5),
-    );
-    p.rect_filled(
-        Rect::from_min_size(center - vec2(7., 2.), vec2(14., 7.)),
-        1.,
+    icons::color_symbol(
+        ui,
+        center,
+        icons::ColorSymbol::Folder,
+        ico::FOLDER,
         hex(0x54d2ff),
     );
 }

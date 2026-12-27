@@ -1,3 +1,5 @@
+mod bevel;
+mod controls;
 mod forms;
 use super::{widgets::*, *};
 use crate::{connection::expand_home, settings::Theme};
@@ -8,12 +10,13 @@ use egui_phosphor::regular as ico;
 pub(super) use forms::{ConnectionForm, Page};
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
+    let lang = crate::Language::current(ui.ctx());
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(14.).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add(Button::new(RichText::new(ico::X).size(17.).color(p.muted)).frame(false))
-                .on_hover_text("取消    Esc")
+                .on_hover_text(lang.pick("Cancel    Esc", "取消    Esc"))
                 .clicked()
             {
                 ui.close();
@@ -23,7 +26,8 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
 }
 
 fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), egui::Sense::hover());
+    let lang = crate::Language::current(ui.ctx());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
     ui.painter().rect_filled(
         r.expand2(vec2(9., 0.)),
         egui::CornerRadius {
@@ -45,7 +49,7 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     let button = hit(
         ui,
         egui::Rect::from_center_size(close, vec2(16., 16.)),
-        "关闭",
+        lang.pick("Close", "关闭"),
     );
     ui.painter().circle_filled(close, 6., theme::hex(0xff6058));
     if button.hovered() {
@@ -58,7 +62,10 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
             theme::hex(0x611208),
         );
     }
-    if button.on_hover_text("取消    Esc").clicked() {
+    if button
+        .on_hover_text(lang.pick("Cancel    Esc", "取消    Esc"))
+        .clicked()
+    {
         ui.close();
     }
     ui.painter()
@@ -67,7 +74,7 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
-        "缩放",
+        lang.pick("Zoom", "缩放"),
     );
     ui.painter().circle_filled(zoom, 6., theme::hex(0x27c840));
     if button.hovered() {
@@ -81,7 +88,11 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
         );
     }
     if button
-        .on_hover_text(if *expanded { "还原" } else { "放大" })
+        .on_hover_text(if *expanded {
+            lang.pick("Restore", "还原")
+        } else {
+            lang.pick("Zoom In", "放大")
+        })
         .clicked()
     {
         *expanded = !*expanded;
@@ -101,6 +112,7 @@ fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
 }
 
 fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
+    let lang = crate::Language::current(ui.ctx());
     ui.horizontal(|ui| {
         let width = ui.available_width() - 33.;
         ui.add(field(value, hint).desired_width(width - 10.));
@@ -110,7 +122,7 @@ fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
                 [26., 23.],
                 Button::new(RichText::new(ico::FOLDER_OPEN).size(18.)),
             )
-            .on_hover_text("浏览…")
+            .on_hover_text(lang.pick("Browse...", "浏览…"))
             .clicked()
         {
             let pick = rfd::FileDialog::new();
@@ -133,10 +145,11 @@ fn warning(ui: &mut Ui, p: Palette, message: &str) {
 }
 
 fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
+    let lang = crate::Language::current(ui.ctx());
     ui.add_space(2.);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let submit = primary(ui, p, label, vec2(92., 24.)).clicked();
-        if ui.button("取消").clicked() {
+        if ui.button(lang.pick("Cancel", "取消")).clicked() {
             ui.close();
         }
         submit
@@ -145,19 +158,47 @@ fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
 }
 
 fn shortcuts(ui: &mut Ui, p: Palette) {
+    let lang = crate::Language::current(ui.ctx());
     for (name, keys) in [
-        ("本地终端 / 远程连接", "⌘T   /   ⌘N"),
-        ("在文件夹中打开", "⌘O"),
-        ("左右分屏 / 上下分屏", "⌘D   /   ⇧⌘D"),
-        ("切换窗格 / 最大化", "⌘]   /   ⌘回车"),
-        ("切换标签页", "⌃Tab   /   ⌘1–9"),
-        ("关闭窗格 / 标签页", "⌘W   /   ⇧⌘W"),
-        ("复制 / 粘贴 / 全选", "⌘C   /   ⌘V   /   ⌘A"),
-        ("查找 / 清除回滚历史", "⌘F   /   ⌘K"),
-        ("放大 / 缩小 / 复原", "⌘+   /   ⌘−   /   ⌘0"),
-        ("左侧窗格 / 底部窗格", "⌘B   /   ⇧⌘B"),
-        ("专注模式 / 偏好设置", "⇧⌘F   /   ⌘,"),
-        ("中断当前命令", "⌃C"),
+        (
+            lang.pick("Local Shell / New Session", "本地终端 / 远程连接"),
+            "⌘T   /   ⌘N",
+        ),
+        (lang.pick("Open in Folder", "在文件夹中打开"), "⌘O"),
+        (
+            lang.pick("Split Vertically / Horizontally", "左右分屏 / 上下分屏"),
+            "⌘D   /   ⇧⌘D",
+        ),
+        (
+            lang.pick("Next Pane / Maximize", "切换窗格 / 最大化"),
+            lang.pick("⌘]   /   ⌘Enter", "⌘]   /   ⌘回车"),
+        ),
+        (lang.pick("Switch Tabs", "切换标签页"), "⌃Tab   /   ⌘1–9"),
+        (
+            lang.pick("Close Pane / Tab", "关闭窗格 / 标签页"),
+            "⌘W   /   ⇧⌘W",
+        ),
+        (
+            lang.pick("Copy / Paste / Select All", "复制 / 粘贴 / 全选"),
+            "⌘C   /   ⌘V   /   ⌘A",
+        ),
+        (
+            lang.pick("Find / Clear Scrollback", "查找 / 清除回滚历史"),
+            "⌘F   /   ⌘K",
+        ),
+        (
+            lang.pick("Zoom In / Out / Reset", "放大 / 缩小 / 复原"),
+            "⌘+   /   ⌘−   /   ⌘0",
+        ),
+        (
+            lang.pick("Left Sidebar / Bottom Panel", "左侧窗格 / 底部窗格"),
+            "⌘B   /   ⇧⌘B",
+        ),
+        (
+            lang.pick("Focus Mode / Preferences", "专注模式 / 偏好设置"),
+            "⇧⌘F   /   ⌘,",
+        ),
+        (lang.pick("Interrupt Command", "中断当前命令"), "⌃C"),
     ] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
         text(ui, r.left_center(), Align2::LEFT_CENTER, name, 12., p.text);
@@ -174,32 +215,76 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
     caption(
         ui,
         p,
-        "双击标签重命名。按住 Shift 拖动可在鼠标模式下选取文本。",
+        lang.pick("Double-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "双击标签重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
     );
+}
+
+fn session_directory(value: &str, lang: crate::Language) -> Result<PathBuf, String> {
+    let path = expand_home(value.trim());
+    if path.is_absolute() && path.is_dir() {
+        Ok(path)
+    } else {
+        Err(lang
+            .pick(
+                "Choose an existing directory using an absolute path.",
+                "请选择存在的目录或使用绝对路径",
+            )
+            .into())
+    }
 }
 
 impl TerminalApp {
     pub(super) fn dialogs(&mut self, ctx: &Context, p: Palette) {
+        let lang = self.cfg.language;
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
         let session = matches!(dialog, Dialog::Server { .. });
         let preferences = matches!(dialog, Dialog::Preferences { .. });
+        let editing = session
+            && !matches!(
+                dialog,
+                Dialog::Server {
+                    mode: SessionEdit::New,
+                    ..
+                }
+            );
         let mut margin = Margin::same(9);
         if session {
             margin.top = 0;
         }
         let mut frame = Frame::window(&ctx.style()).inner_margin(margin);
-        let id = egui::Id::new(("dialog", std::mem::discriminant(&dialog)));
+        let nested = matches!(
+            dialog,
+            Dialog::Server {
+                mode: SessionEdit::Defaults { .. },
+                ..
+            }
+        );
+        let id = egui::Id::new(("dialog", std::mem::discriminant(&dialog), nested));
         let mut area =
             egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let mut modal = egui::Modal::new(id);
-        if preferences {
+        if session {
+            frame = frame
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius {
+                    nw: 10,
+                    ne: 10,
+                    sw: 10,
+                    se: 10,
+                });
+        }
+        if preferences || editing {
             // This titleless panel is centered on the full macOS window, including its title bar.
-            let offset = (ctx.content_rect().height() - 570.).clamp(0., 28.) / 2.;
+            let height = if editing { 608. } else { 570. };
+            let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
             frame = frame.corner_radius(10).stroke(egui::Stroke::NONE);
-            if !p.dark {
+            if p.dark {
+                modal =
+                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(171, 171, 171, 153));
+            } else {
                 modal =
                     modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(180, 180, 180, 172));
             }
@@ -207,30 +292,40 @@ impl TerminalApp {
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
             let width: f32 = match &dialog {
                 Dialog::Server { form, .. } if form.expanded => ctx.content_rect().width() - 40.,
-                Dialog::Server { .. } => 620.,
+                Dialog::Server { .. } => 622.,
+                Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
                 Dialog::Preferences { .. } => 558.,
                 _ => 432.,
             };
-            ui.set_width(width.min(ctx.content_rect().width() - 32.));
+            ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));
             let title = match &dialog {
-                Dialog::Server { index: Some(_), .. } => "会话设置",
-                Dialog::Server { .. } => "新建会话",
+                Dialog::Server {
+                    mode: SessionEdit::Saved(_),
+                    ..
+                } => lang.pick("Session Settings", "会话设置"),
+                Dialog::Server {
+                    mode: SessionEdit::Defaults { .. },
+                    ..
+                } => lang.pick("Default Session Settings", "默认会话设置"),
+                Dialog::Server { .. } => lang.pick("New Session", "新建会话"),
                 Dialog::Preferences { .. } => "",
-                Dialog::Rename { .. } => "重命名标签页",
-                Dialog::Paste { .. } => "确认粘贴到终端",
-                Dialog::Transfer { .. } => "SFTP 文件传输",
-                Dialog::Delete(_) => "删除保存的连接",
-                Dialog::Disconnect(_) => "断开会话",
-                Dialog::ConfirmClose(None) => "退出 WindTermPlus",
-                Dialog::ConfirmClose(Some((_, true))) => "关闭标签页",
-                Dialog::ConfirmClose(Some(_)) => "关闭当前窗格",
-                Dialog::Focus(_) => "专注模式",
-                Dialog::Help => "键盘快捷键",
-                Dialog::Error(_) => "遇到问题",
+                Dialog::Rename { .. } => lang.pick("Rename Tab", "重命名标签页"),
+                Dialog::Paste { .. } => lang.pick("Confirm Paste", "确认粘贴到终端"),
+                Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
+                Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
+                Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
+                Dialog::ConfirmClose(None) => lang.pick("Quit WindTermPlus", "退出 WindTermPlus"),
+                Dialog::ConfirmClose(Some((_, true))) => lang.pick("Close Tab", "关闭标签页"),
+                Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
+                Dialog::Focus(_) => lang.pick("Focus Mode", "专注模式"),
+                Dialog::Help => lang.pick("Keyboard Shortcuts", "键盘快捷键"),
+                Dialog::Error(_) => lang.pick("Error", "遇到问题"),
             };
             if let Dialog::Server { form, .. } = &mut dialog {
                 ui.spacing_mut().item_spacing.y = 0.;
-                session_heading(ui, title, &mut form.expanded);
+                if !editing {
+                    session_heading(ui, title, &mut form.expanded);
+                }
             } else if preferences {
                 ui.spacing_mut().item_spacing.y = 0.;
             } else {
@@ -238,14 +333,31 @@ impl TerminalApp {
                 ui.spacing_mut().item_spacing.y = 5.;
             }
             self.dialog_body(ctx, ui, p, &mut dialog);
+            if editing && !nested && p.dark {
+                let bounds = ui.min_rect() + margin;
+                ui.painter().rect_stroke(
+                    bounds,
+                    10.,
+                    egui::Stroke::new(0.5_f32, egui::Color32::from_white_alpha(26)),
+                    egui::StrokeKind::Inside,
+                );
+            }
         });
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
-            if session && let Some(Dialog::Preferences { parent, .. }) = &mut self.dialog {
+            if session
+                && let Some(Dialog::Server {
+                    mode: SessionEdit::Defaults { parent },
+                    ..
+                }) = &mut self.dialog
+            {
                 *parent = Some(Box::new(dialog));
-            } else if let Dialog::Preferences {
-                parent: Some(parent),
+            } else if let Dialog::Server {
+                mode:
+                    SessionEdit::Defaults {
+                        parent: Some(parent),
+                    },
                 ..
             } = dialog
             {
@@ -255,116 +367,270 @@ impl TerminalApp {
         }
     }
 
+    fn submit_session(
+        &mut self,
+        ctx: &Context,
+        mode: &SessionEdit,
+        draft: &Server,
+        form: &ConnectionForm,
+        save: bool,
+    ) -> Result<(), String> {
+        let lang = self.cfg.language;
+        if matches!(mode, SessionEdit::Defaults { .. }) {
+            let mut cfg = self.cfg.clone();
+            let template = draft.trimmed();
+            if template.identity != cfg.session_defaults.identity {
+                template.identity_path(lang)?;
+            }
+            if template.options.jump_host != cfg.session_defaults.ssh.jump_host
+                && let Some(alias) = &template.options.jump_host
+            {
+                crate::SessionOptions::validate_jump_host(alias, lang)?;
+            }
+            let directory = form.directory.trim();
+            if directory != cfg.start_dir {
+                session_directory(directory, lang)?;
+                cfg.start_dir = directory.to_owned();
+            }
+            *cfg.session_defaults = crate::SessionDefaults {
+                identity: template.identity,
+                ssh: template.options,
+                protocol: template.protocol,
+                description: template.description,
+                local: form.local_options.clone(),
+            };
+            return self.save(ctx, cfg);
+        }
+
+        if form.local() {
+            let path = session_directory(&form.directory, lang)?;
+            self.open(
+                ctx,
+                Target::Local(form.shell, path, form.local_options.clone()),
+                None,
+            );
+            if let Some(tab) = self.desk.active_tab_mut() {
+                tab.custom_title = form.title.trim().into();
+            }
+            return Ok(());
+        }
+
+        let server = draft.trimmed();
+        server.args_in(server.protocol, lang)?;
+        if save {
+            let mut cfg = self.cfg.clone();
+            let icon = server.options.terminal.icon;
+            let previous = if let SessionEdit::Saved(i) = *mode {
+                let old = std::mem::replace(&mut cfg.servers[i], server);
+                (old.options.terminal.icon != icon && !cfg.servers.contains(&old)).then_some(old)
+            } else {
+                cfg.servers.push(server);
+                None
+            };
+            self.save(ctx, cfg)?;
+            // Repaint matching tabs only after the settings write succeeds.
+            // A live pane keeps the destination and options it connected with.
+            if let Some(previous) = previous {
+                for pane in self.desk.panes.values_mut() {
+                    if let Target::Remote(_, active) = &mut pane.target
+                        && *active == previous
+                    {
+                        active.options.terminal.icon = icon;
+                    }
+                }
+            }
+            self.docks.show_sessions();
+        } else {
+            self.open(ctx, Target::Remote(server.protocol, server), None);
+        }
+        Ok(())
+    }
+
     fn dialog_body(&mut self, ctx: &Context, ui: &mut Ui, p: Palette, dialog: &mut Dialog) {
+        let lang = self.cfg.language;
         // Only the editor scrolls. Keep both the title and action buttons reachable.
         let editor = ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - 190.).max(155.))
             .auto_shrink([false, true]);
         match dialog {
             Dialog::Server {
-                index,
+                mode,
                 draft,
                 error,
                 focus,
                 form,
             } => {
-                forms::connection(ui, p, draft, form, index.is_some(), focus, error);
+                forms::connection(ui, p, draft, form, mode, focus, error);
                 warning(ui, p, error);
-                let mut connect = false;
-                let mut save = false;
-                ui.horizontal(|ui| {
-                    if index.is_none() && ui.button("编辑默认设置…").clicked() {
-                        self.run(ctx, Command::Settings);
-                        ui.close();
-                    }
-                    if let Some(i) = *index
-                        && ui
-                            .add(Button::new(RichText::new("删除…").color(p.danger)).frame(false))
-                            .clicked()
-                    {
-                        self.dialog = Some(Dialog::Delete(i));
-                        ui.close();
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let ready = form.local || !draft.host.trim().is_empty();
-                        ui.add_enabled_ui(ready, |ui| {
-                            connect = primary(ui, p, "连接", vec2(79., 24.)).clicked();
-                            if !form.local {
-                                save = ui.add_sized([79., 24.], Button::new("保存")).clicked();
-                            }
-                        });
-                        if ui.add_sized([79., 24.], Button::new("取消")).clicked() {
-                            ui.close();
-                        }
-                    });
-                });
-                if save || connect {
-                    if form.local {
-                        let path = expand_home(form.directory.trim());
-                        if !path.is_absolute() || !path.is_dir() {
-                            *error = "请选择存在的目录或使用绝对路径".into();
-                            return;
-                        }
-                        self.open(ctx, Target::Local(form.shell, path), None);
-                        if let Some(tab) = self.desk.active_tab_mut() {
-                            tab.custom_title = form.title.trim().into();
-                        }
-                        ui.close();
-                        return;
-                    }
-                    let server = draft.trimmed();
-                    if let Err(e) = server.args(server.protocol) {
-                        *error = e;
-                        return;
-                    }
-                    if save {
-                        let mut cfg = self.cfg.clone();
-                        if let Some(i) = *index {
-                            cfg.servers[i] = server;
+                let editing = !matches!(mode, SessionEdit::New);
+                let defaults = matches!(mode, SessionEdit::Defaults { .. });
+                let ready =
+                    form.local() || (form.remote() && (defaults || !draft.host.trim().is_empty()));
+                let (footer, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 24.), egui::Sense::hover());
+                let left = footer.with_max_x(
+                    footer.left()
+                        + if lang == crate::Language::English {
+                            181.
                         } else {
-                            cfg.servers.push(server);
-                        }
-                        if let Err(e) = self.save(ctx, cfg) {
-                            *error = e;
-                            return;
-                        }
-                        self.docks.show_sessions();
-                    } else {
-                        self.open(ctx, Target::Remote(server.protocol, server), None);
-                    }
+                            120.
+                        },
+                );
+                if !defaults
+                    && controls::button(
+                        ui,
+                        p,
+                        left,
+                        lang.pick("&Edit Default Settings...", "编辑默认设置…"),
+                        false,
+                        true,
+                    )
+                    .clicked()
+                {
+                    self.run(ctx, Command::EditDefaults);
                     ui.close();
+                }
+                let right = footer.with_min_x(footer.right() - 80.);
+                let action = if editing {
+                    lang.pick("Save", "保存")
+                } else {
+                    lang.pick("Connect", "连接")
+                };
+                let submit = if ready && (!editing || defaults) {
+                    controls::preference_button(ui, p, right, action).clicked()
+                } else {
+                    controls::button(ui, p, right, action, true, ready).clicked() && ready
+                };
+                let connect = submit && !editing;
+                let mut save = submit && editing;
+                let mut cancel = right.translate(vec2(-86., 0.));
+                if !editing && !form.local() && ready {
+                    save = controls::button(ui, p, cancel, lang.pick("Save", "保存"), false, true)
+                        .clicked();
+                    cancel = cancel.translate(vec2(-86., 0.));
+                }
+                if controls::button(ui, p, cancel, lang.pick("Cancel", "取消"), false, true)
+                    .clicked()
+                {
+                    ui.close();
+                }
+                if save || connect {
+                    match self.submit_session(ctx, mode, draft, form, save) {
+                        Ok(()) => ui.close(),
+                        Err(message) => *error = message,
+                    }
                 }
             }
             Dialog::Preferences {
                 draft, error, page, ..
             } => {
-                let failed_dir = (!error.is_empty()).then(|| draft.start_dir.clone());
+                let failed = (!error.is_empty()).then(|| {
+                    (
+                        draft.start_dir.clone(),
+                        draft.session_defaults.ssh.jump_host.clone(),
+                        draft.interface.columns.clone(),
+                    )
+                });
                 forms::preferences(ui, p, draft, page, error);
                 let changed = *draft != self.cfg;
-                if failed_dir.is_some_and(|dir| !changed || dir != draft.start_dir) {
+                if failed.is_some_and(|(dir, alias, cols)| {
+                    !changed
+                        || dir != draft.start_dir
+                        || alias != draft.session_defaults.ssh.jump_host
+                        || cols != draft.interface.columns
+                }) {
                     error.clear();
                     ctx.request_repaint();
                 }
                 warning(ui, p, error);
-                let apply = ui
-                    .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if changed { "应用设置" } else { "关闭" };
-                        let submit = primary(ui, p, label, vec2(80., 24.)).clicked();
-                        if (!changed && submit) || (changed && ui.button("取消").clicked()) {
-                            ui.close();
-                        }
-                        if *page == Page::Appearance {
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.colored_label(p.amber, "语言和窗口不透明度为只读项");
-                            });
-                        }
-                        submit && changed
-                    })
-                    .inner;
-                if apply {
-                    let path = expand_home(draft.start_dir.trim());
-                    if !path.is_absolute() || !path.is_dir() {
-                        *error = "请选择存在的目录或使用绝对路径".into();
+                let (footer, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 24.), egui::Sense::hover());
+                let button = footer.with_min_x(footer.right() - 80.);
+                let name = if changed {
+                    lang.pick("&Apply", "应用设置")
+                } else {
+                    lang.pick("Close", "关闭")
+                };
+                let submit = controls::preference_button(ui, p, button, name).clicked();
+                if (!changed && submit)
+                    || (changed
+                        && controls::button(
+                            ui,
+                            p,
+                            button.translate(vec2(-86., 0.)),
+                            lang.pick("&Cancel", "取消"),
+                            false,
+                            true,
+                        )
+                        .clicked())
+                {
+                    ui.close();
+                }
+                if matches!(page, Page::General | Page::LocalDefaults) {
+                    let defaults = *page == Page::LocalDefaults;
+                    let title = if defaults {
+                        lang.pick("Back", "返回")
+                    } else {
+                        lang.pick("Local Shell...", "本地终端…")
+                    };
+                    let local = footer.with_max_x(footer.left() + 116.);
+                    if controls::button(ui, p, local, title, false, true).clicked() {
+                        *page = if defaults {
+                            Page::General
+                        } else {
+                            Page::LocalDefaults
+                        };
+                    }
+                }
+                if *page == Page::Appearance {
+                    let note = lang.pick("* Takes effect when applied", "* 应用设置后立即生效");
+                    clipped(
+                        ui,
+                        footer.with_max_x(button.left() - if changed { 92. } else { 6. }),
+                        note,
+                        12.,
+                        if p.dark {
+                            theme::hex(0xff9900)
+                        } else {
+                            p.amber
+                        },
+                    );
+                }
+                if submit && changed {
+                    // An unrelated edit (e.g. the application language) must
+                    // still work while a configured drive is offline.
+                    if draft.session_defaults.ssh.jump_host
+                        != self.cfg.session_defaults.ssh.jump_host
+                        && let Some(alias) = &draft.session_defaults.ssh.jump_host
+                        && let Err(reason) =
+                            crate::connection::SessionOptions::validate_jump_host(alias, lang)
+                    {
+                        *page = Page::AppProxy;
+                        *error = reason;
+                        return;
+                    }
+                    let columns = draft.interface.columns.trim();
+                    if draft.interface.columns != self.cfg.interface.columns
+                        && (columns.len() > 128
+                            || (!columns.is_empty()
+                                && columns
+                                    .split(',')
+                                    .any(|value| !matches!(value.trim().parse::<u16>(), Ok(1..)))))
+                    {
+                        *page = Page::Wrap;
+                        *error = lang
+                            .pick(
+                                "Enter positive column numbers separated by commas.",
+                                "请输入以逗号分隔的正整数列号。",
+                            )
+                            .into();
+                        return;
+                    }
+                    if draft.start_dir != self.cfg.start_dir
+                        && let Err(reason) = session_directory(&draft.start_dir, lang)
+                    {
+                        *page = Page::LocalDefaults;
+                        *error = reason;
                         return;
                     }
                     match self.save(ctx, draft.clone()) {
@@ -374,12 +640,18 @@ impl TerminalApp {
                 }
             }
             Dialog::Rename { id, name, focus } => {
-                let input = ui.add(field(name, "留空则使用默认名称").char_limit(64));
+                let input = ui.add(
+                    field(
+                        name,
+                        lang.pick("Leave empty to use the default title", "留空则使用默认名称"),
+                    )
+                    .char_limit(64),
+                );
                 if *focus {
                     input.request_focus();
                     *focus = false;
                 }
-                if actions(ui, p, "确定")
+                if actions(ui, p, lang.pick("OK", "确定"))
                     || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                 {
                     if let Some(tab) = self.desk.tabs.iter_mut().find(|t| t.active == *id) {
@@ -390,9 +662,12 @@ impl TerminalApp {
             }
             Dialog::Paste { id, text, delivery } => {
                 if let Some(options) = delivery {
-                    ui.label(options.summary());
+                    ui.label(options.summary(lang));
                 }
-                ui.label("请核对下方内容。换行可能会直接执行其中的命令。");
+                ui.label(lang.pick(
+                    "Review the text below. Newlines may execute commands.",
+                    "请核对下方内容。换行可能会直接执行其中的命令。",
+                ));
                 let preview = text.chars().take(850).collect::<String>();
                 Frame::NONE
                     .fill(p.canvas)
@@ -407,9 +682,9 @@ impl TerminalApp {
                             });
                     });
                 if text.chars().count() > 850 {
-                    caption(ui, p, "只展示前 850 个字符，确认后将粘贴全部内容。");
+                    caption(ui, p, lang.pick("Only the first 850 characters are shown. Confirming will paste all the text.", "只展示前 850 个字符，确认后将粘贴全部内容。"));
                 }
-                if actions(ui, p, "确认粘贴") {
+                if actions(ui, p, lang.pick("Paste", "确认粘贴")) {
                     if let Some(pane) = self.desk.panes.get(id)
                         && pane.live()
                         && let Ok(s) = &pane.session
@@ -431,36 +706,68 @@ impl TerminalApp {
                 caption(ui, p, &pane.target.name());
                 let upload = draft.direction == Direction::Upload;
                 if upload {
-                    caption(ui, p, "要上传的本地文件");
-                    path_field(ui, &mut draft.local, "选择本地文件", false);
-                    caption(ui, p, "远程目标路径（可选）");
-                    ui.add(field(&mut draft.remote, "默认上传到当前远程目录"));
+                    caption(ui, p, lang.pick("Local file to upload", "要上传的本地文件"));
+                    path_field(
+                        ui,
+                        &mut draft.local,
+                        lang.pick("Choose a local file", "选择本地文件"),
+                        false,
+                    );
+                    caption(
+                        ui,
+                        p,
+                        lang.pick("Remote destination (optional)", "远程目标路径（可选）"),
+                    );
+                    ui.add(field(
+                        &mut draft.remote,
+                        lang.pick("Current remote directory", "默认上传到当前远程目录"),
+                    ));
                 } else {
-                    caption(ui, p, "要下载的远程文件");
-                    ui.add(field(&mut draft.remote, "当前目录下的文件名或远程绝对路径"));
-                    caption(ui, p, "保存到本地");
-                    path_field(ui, &mut draft.local, "选择下载目录", true);
+                    caption(
+                        ui,
+                        p,
+                        lang.pick("Remote file to download", "要下载的远程文件"),
+                    );
+                    ui.add(field(
+                        &mut draft.remote,
+                        lang.pick(
+                            "A file name or absolute remote path",
+                            "当前目录下的文件名或远程绝对路径",
+                        ),
+                    ));
+                    caption(ui, p, lang.pick("Save to", "保存到本地"));
+                    path_field(
+                        ui,
+                        &mut draft.local,
+                        lang.pick("Choose a download folder", "选择下载目录"),
+                        true,
+                    );
                 }
                 caption(
                     ui,
                     p,
-                    "请先确认终端已显示 sftp> 提示符。检查插入的命令和目标路径后按回车。同名文件可能被覆盖。",
+                    lang.pick("Wait for the sftp> prompt. Check the inserted command and path before pressing Enter. Existing files may be overwritten.", "请先确认终端已显示 sftp> 提示符。检查插入的命令和目标路径后按回车。同名文件可能被覆盖。"),
                 );
                 warning(ui, p, error);
                 if actions(
                     ui,
                     p,
                     if upload {
-                        "插入上传命令"
+                        lang.pick("Insert Upload Command", "插入上传命令")
                     } else {
-                        "插入下载命令"
+                        lang.pick("Insert Download Command", "插入下载命令")
                     },
                 ) {
                     if !pane.live() {
-                        *error = "会话已断开，请重新连接".into();
+                        *error = lang
+                            .pick(
+                                "Session disconnected. Reconnect to continue.",
+                                "会话已断开，请重新连接",
+                            )
+                            .into();
                         return;
                     }
-                    match draft.command() {
+                    match draft.command(lang) {
                         Ok(line) => {
                             if let Ok(session) = &pane.session {
                                 session.paste(&line);
@@ -472,11 +779,13 @@ impl TerminalApp {
                 }
             }
             Dialog::Delete(index) => {
-                ui.label(format!(
+                ui.label(crate::language::local_format!(
+                    lang,
+                    "Delete “{}” from the list? Open sessions will stay connected.",
                     "从列表删除「{}」？正在运行的会话将保留。",
                     self.cfg.servers[*index].label()
                 ));
-                if actions(ui, p, "删除") {
+                if actions(ui, p, lang.pick("Delete", "删除")) {
                     let mut cfg = self.cfg.clone();
                     cfg.servers.remove(*index);
                     if let Err(e) = self.save(ctx, cfg) {
@@ -492,8 +801,8 @@ impl TerminalApp {
                 }
             }
             Dialog::Disconnect(id) => {
-                ui.label("断开将结束当前进程，未保存的工作可能丢失。标签页及回滚历史将保留。");
-                if actions(ui, p, "断开") {
+                ui.label(lang.pick("Disconnecting ends the process. Unsaved work may be lost. The tab and scrollback will remain open.", "断开将结束当前进程，未保存的工作可能丢失。标签页及回滚历史将保留。"));
+                if actions(ui, p, lang.pick("Disconnect", "断开")) {
                     if let Some(pane) = self.desk.panes.get_mut(id)
                         && let Ok(session) = &mut pane.session
                     {
@@ -504,11 +813,25 @@ impl TerminalApp {
             }
             Dialog::ConfirmClose(target) => {
                 ui.label(if target.is_none() {
-                    "所有运行中的会话都将关闭。未保存的工作可能丢失。"
+                    lang.pick(
+                        "All running sessions will close. Unsaved work may be lost.",
+                        "所有运行中的会话都将关闭。未保存的工作可能丢失。",
+                    )
                 } else {
-                    "会话仍在运行。关闭后，未保存的工作可能丢失。"
+                    lang.pick(
+                        "This session is still running. Unsaved work may be lost.",
+                        "会话仍在运行。关闭后，未保存的工作可能丢失。",
+                    )
                 });
-                if actions(ui, p, if target.is_none() { "退出" } else { "关闭" }) {
+                if actions(
+                    ui,
+                    p,
+                    if target.is_none() {
+                        lang.pick("Quit", "退出")
+                    } else {
+                        lang.pick("Close", "关闭")
+                    },
+                ) {
                     if let Some((id, whole)) = *target {
                         self.close(id, whole);
                     } else {
@@ -524,7 +847,7 @@ impl TerminalApp {
             }
             Dialog::Error(e) => {
                 ui.label(e.as_str());
-                if ui.button("知道了").clicked() {
+                if ui.button(lang.pick("OK", "知道了")).clicked() {
                     ui.close();
                 }
             }
@@ -541,6 +864,7 @@ mod tests {
         let app = TerminalApp::start(
             &ctx,
             Settings {
+                language: crate::Language::SimplifiedChinese,
                 start_dir: "invalid".into(),
                 ..Default::default()
             },
@@ -571,6 +895,12 @@ mod tests {
         for h in [695., 440.] {
             let (ctx, mut app) = setup();
             app.run(&ctx, Command::Connect);
+            assert!(visible(&ctx, &mut app, h, "取消"));
+            assert!(!visible(&ctx, &mut app, h, "保存"));
+            let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+                panic!("session editor closed unexpectedly");
+            };
+            draft.host = "node.test".into();
             assert!(
                 visible(&ctx, &mut app, h, "保存"),
                 "save missing at height {h}"

@@ -14,9 +14,15 @@ pub struct Pane {
 
 impl Pane {
     pub fn new(target: Target, cfg: &Settings, ctx: &egui::Context) -> Self {
-        let session = target
-            .launch()
+        let mut session = target
+            .launch(cfg.language)
             .and_then(|cmd| Session::spawn(cmd, size(96, 28), cfg, ctx));
+        if let Ok(live) = &mut session {
+            let profile = target.terminal_options();
+            if *profile != Default::default() {
+                live.set_profile(cfg, profile.clone());
+            }
+        }
         Self { target, session }
     }
     pub fn live(&self) -> bool {
@@ -42,6 +48,12 @@ pub struct Tab {
 impl Tab {
     pub fn title(&self, pane: &Pane) -> String {
         if self.custom_title.is_empty() {
+            if let Ok(session) = &pane.session
+                && session.profile.follow_title
+                && !session.title.is_empty()
+            {
+                return session.title.clone();
+            }
             pane.target.name()
         } else {
             self.custom_title.clone()
@@ -59,7 +71,11 @@ pub struct Workspace {
 }
 
 pub fn local(cfg: &Settings, shell: Shell) -> Target {
-    Target::Local(shell, expand_home(cfg.start_dir.trim()))
+    Target::Local(
+        shell,
+        expand_home(cfg.start_dir.trim()),
+        cfg.session_defaults.local.clone(),
+    )
 }
 
 impl Workspace {
@@ -180,7 +196,22 @@ mod tests {
     use super::*;
 
     fn missing() -> Target {
-        Target::Local(Shell::Sh, "invalid relative path".into())
+        Target::Local(
+            Shell::Sh,
+            "invalid relative path".into(),
+            Default::default(),
+        )
+    }
+
+    #[test]
+    fn duplicate_and_reconnect_keep_the_local_terminal_settings_at_open_time() {
+        let mut cfg = Settings::default();
+        cfg.session_defaults.local.wrap = false;
+        let opened = local(&cfg, Shell::Sh);
+        cfg.session_defaults.local.wrap = true;
+        assert_ne!(opened.clone(), local(&cfg, Shell::Sh));
+        cfg.session_defaults.local.wrap = false;
+        assert_eq!(opened, local(&cfg, Shell::Sh));
     }
 
     #[test]

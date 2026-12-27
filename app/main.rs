@@ -5,6 +5,7 @@ fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/WindTermPlus.png"))
         .expect("bundled PNG icon");
     let options = eframe::NativeOptions {
+        dithering: false,
         viewport: egui::ViewportBuilder::default()
             .with_title("WindTermPlus")
             .with_icon(icon)

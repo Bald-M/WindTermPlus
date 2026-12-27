@@ -23,6 +23,7 @@ impl Choice {
     }
 
     fn row(&mut self, ui: &mut Ui, p: Palette, label: &str, panel: Option<Panel>, mode: bool) {
+        let lang = crate::Language::current(ui.ctx());
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(20., 22.), egui::Sense::hover());
             if let Some(panel) = panel {
@@ -31,9 +32,23 @@ impl Choice {
             ui.label(label);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (value, name) in [
-                    (Self::Keep, "保留"),
-                    (Self::Hide, if mode { "否" } else { "隐藏" }),
-                    (Self::Show, if mode { "是" } else { "显示" }),
+                    (Self::Keep, lang.pick("Keep", "保留")),
+                    (
+                        Self::Hide,
+                        if mode {
+                            lang.pick("No", "否")
+                        } else {
+                            lang.pick("Hide", "隐藏")
+                        },
+                    ),
+                    (
+                        Self::Show,
+                        if mode {
+                            lang.pick("Yes", "是")
+                        } else {
+                            lang.pick("Show", "显示")
+                        },
+                    ),
                 ] {
                     let selected = *self == value;
                     let text = egui::RichText::new(name).color(if selected {
@@ -88,36 +103,53 @@ impl Default for Profile {
 
 impl Profile {
     pub fn editor(&mut self, ui: &mut Ui, p: Palette) -> bool {
+        let lang = crate::Language::current(ui.ctx());
         let height = (ui.ctx().content_rect().height() - 128.).max(150.);
         ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            ui.label("模式");
+            ui.label(lang.pick("Mode", "模式"));
             Frame::group(ui.style()).show(ui, |ui| {
-                self.full.row(ui, p, "全屏", None, true);
-                self.top.row(ui, p, "总是置顶", None, true);
+                self.full
+                    .row(ui, p, lang.pick("Full Screen", "全屏"), None, true);
+                self.top
+                    .row(ui, p, lang.pick("Always On Top", "总是置顶"), None, true);
             });
-            ui.label("栏");
+            ui.label(lang.pick("Bars", "栏"));
             Frame::group(ui.style()).show(ui, |ui| {
-                self.menu.row(ui, p, "菜单栏", None, false);
-                self.toolbar.row(ui, p, "工具栏", None, false);
-                self.status.row(ui, p, "状态栏", None, false);
-                self.quick.row(ui, p, "快捷栏", None, false);
+                self.menu
+                    .row(ui, p, lang.pick("Menu Bar", "菜单栏"), None, false);
+                self.toolbar
+                    .row(ui, p, lang.pick("Tool Bar", "工具栏"), None, false);
+                self.status
+                    .row(ui, p, lang.pick("Status Bar", "状态栏"), None, false);
+                self.quick
+                    .row(ui, p, lang.pick("Quick Bar", "快捷栏"), None, false);
             });
-            ui.label("窗格");
+            ui.label(lang.pick("Panels", "窗格"));
             Frame::group(ui.style()).show(ui, |ui| {
                 for panel in Panel::ALL {
-                    self.panels[panel as usize].row(ui, p, panel.label(), Some(panel), false);
+                    self.panels[panel as usize].row(ui, p, panel.label(lang), Some(panel), false);
                 }
-                self.sender.row(ui, p, "发送", None, false);
+                self.sender
+                    .row(ui, p, lang.pick("Sender", "发送"), None, false);
                 self.shell.row(ui, p, "Shell", None, false);
             });
         });
-        ui.label("按 ⇧⌘F 退出专注模式并恢复布局。");
+        ui.label(lang.pick(
+            "Press ⇧⌘F to exit Focus Mode and restore your layout.",
+            "按 ⇧⌘F 退出专注模式并恢复布局。",
+        ));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.ask, "专注模式启动时显示此对话框(S)");
+            ui.checkbox(
+                &mut self.ask,
+                lang.pick(
+                    "Show this dialog when starting Focus Mode",
+                    "专注模式启动时显示此对话框(S)",
+                ),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let apply = primary(ui, p, "OK", vec2(78., 23.)).clicked();
                 if ui
-                    .add_sized([78., 23.], egui::Button::new("取消"))
+                    .add_sized([78., 23.], egui::Button::new(lang.pick("Cancel", "取消")))
                     .clicked()
                 {
                     ui.close();

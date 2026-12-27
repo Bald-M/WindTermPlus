@@ -1,9 +1,22 @@
 use super::*;
 
-fn protocols(ui: &mut Ui, p: Palette, form: &mut ConnectionForm, editing: bool, focus: &mut bool) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::hover());
+fn protocols(
+    ui: &mut Ui,
+    p: Palette,
+    form: &mut ConnectionForm,
+    mode: &SessionEdit,
+    focus: &mut bool,
+) {
+    let editing = !matches!(mode, SessionEdit::New);
+    let lang = crate::Language::current(ui.ctx());
+    let height = if p.dark { 24. } else { 27. };
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let bar = r.expand2(vec2(9., 0.));
     let width = bar.width() / 5.;
+    if !p.dark {
+        ui.painter()
+            .rect_filled(bar, if editing { 10. } else { 0. }, p.line);
+    }
     for (n, label) in ["Shell", "SSH", "Telnet", "Tcp", "Serial"]
         .into_iter()
         .enumerate()
@@ -12,258 +25,237 @@ fn protocols(ui: &mut Ui, p: Palette, form: &mut ConnectionForm, editing: bool, 
             bar.min + vec2(n as f32 * width, 0.),
             vec2(width - 1., bar.height()),
         );
-        let selected = n == usize::from(!form.local);
-        let enabled = n == 1 || (n == 0 && !editing);
-        ui.painter()
-            .rect_filled(rect, 0., if selected { p.tab() } else { p.inactive_tab });
-        let color = if enabled {
-            p.text
+        let tab = [
+            ProtocolTab::Shell,
+            ProtocolTab::Ssh,
+            ProtocolTab::Telnet,
+            ProtocolTab::Tcp,
+            ProtocolTab::Serial,
+        ][n];
+        let selected = form.tab == tab;
+        let enabled = n == 1 || !matches!(mode, SessionEdit::Saved(_));
+        let rect = if !p.dark {
+            if selected {
+                rect
+            } else {
+                rect.with_max_y(rect.bottom() - 1.)
+            }
+        } else if n == 0 {
+            rect.with_max_x(rect.right() + 1.)
         } else {
-            p.muted.gamma_multiply(0.6)
+            rect.translate(vec2(1., 0.))
         };
-        let label_rect = text(ui, rect.center(), Align2::CENTER_CENTER, label, 12., color);
-        let x = label_rect.left() + if n == 0 { 7. } else { 0. };
-        ui.painter().hline(
-            x..=x + 6.,
-            label_rect.bottom() + 1.,
-            Stroke::new(1_f32, color),
+        let radius = egui::CornerRadius {
+            nw: if editing && n == 0 { 10 } else { 0 },
+            ne: if editing && n == 4 { 10 } else { 0 },
+            ..Default::default()
+        };
+        ui.painter().rect_filled(
+            rect,
+            radius,
+            if selected {
+                p.tab()
+            } else if p.dark {
+                p.inactive_tab
+            } else {
+                theme::hex(0xdcdcdc)
+            },
+        );
+        if !editing {
+            let base: u8 = match (p.dark, selected) {
+                (true, true) => 28,
+                (true, false) => 51,
+                (false, true) => 245,
+                (false, false) => 220,
+            };
+            for (dy, amount) in [(0., 38), (0.5, 13)] {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min + vec2(0., dy), vec2(rect.width(), 0.5)),
+                    0.,
+                    egui::Color32::from_gray(base.saturating_sub(amount)),
+                );
+            }
+        }
+        let color = if selected && p.dark {
+            egui::Color32::WHITE
+        } else {
+            p.text
+        };
+        let mnemonic = ["S&hell", "&SSH", "&Telnet", "T&cp", "S&erial"][n];
+        let start = bar.left() + (n as f32 + 0.5) * width + if p.dark { 0.5 } else { -0.5 }
+            - label.len() as f32 * 7.1875 / 2.;
+        controls::label(
+            ui,
+            egui::pos2(start, bar.center().y - if p.dark { 0. } else { 0.5 }),
+            mnemonic,
+            color,
         );
         if !enabled {
-            let reason = if n == 0 {
-                "已保存的远程连接不能转换为本地 Shell"
-            } else {
-                "WindTermPlus 暂不支持此协议"
-            };
             ui.interact(rect, ui.id().with(label), Sense::hover())
-                .on_hover_text(reason);
-        } else if hit(ui, rect, label).clicked() {
-            form.local = n == 0;
-            form.page = Page::General;
-            *focus = true;
+                .on_hover_text(lang.pick(
+                    "Open a new session to switch protocols.",
+                    "请在新建会话中切换协议。",
+                ));
+        } else {
+            let mut response = hit(ui, rect, label);
+            if n >= 2 {
+                response = response.on_hover_text(lang.pick(
+                    "Read-only preview. This protocol is not available in WindTermPlus.",
+                    "只读预览。WindTermPlus 暂不支持此协议。",
+                ));
+            }
+            if response.clicked() && form.tab != tab {
+                form.tab = tab;
+                form.page = Page::General;
+                *focus = true;
+            }
         }
     }
     ui.add_space(9.);
 }
 
-fn identity(ui: &mut Ui, p: Palette, draft: &mut Server) {
-    line(ui, "身份文件", |ui| {
-        path_field(ui, &mut draft.identity, "使用系统 SSH 配置或代理", false);
-    });
-    caption(
-        ui,
-        p,
-        "请在终端中核对主机指纹并输入口令。应用不会保存口令。",
-    );
-}
-
-fn sftp(ui: &mut Ui, p: Palette, draft: &mut Server) {
-    line(ui, "Sftp:", |ui| {
-        let (r, button) = ui.allocate_exact_size(vec2(32., 16.), Sense::click());
-        let label = ui.add(egui::Label::new("仅打开 SFTP 会话").sense(Sense::click()));
-        if button.clicked() || label.clicked() {
-            draft.protocol = if draft.protocol == Protocol::Ssh {
-                Protocol::Sftp
-            } else {
-                Protocol::Ssh
-            };
-        }
-        let checked = draft.protocol == Protocol::Sftp;
-        ui.painter()
-            .rect_filled(r, 8., if checked { p.accent } else { p.line });
-        ui.painter().circle_filled(
-            r.center() + vec2(if checked { 8. } else { -8. }, 0.),
-            6.,
-            egui::Color32::WHITE,
-        );
-        button.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::Checkbox,
-                true,
-                checked,
-                "仅打开 SFTP 会话",
-            )
-        });
-    });
-}
-
-fn destination(ui: &mut Ui, draft: &mut Server, focus: &mut bool) {
-    line(ui, "主机:(H)", |ui| {
-        let host = ui.add(field(&mut draft.host, "主机地址或 SSH 别名"));
-        if std::mem::take(focus) {
-            host.request_focus();
-        }
-        if host.has_focus() {
-            ui.painter().rect_stroke(
-                host.rect,
-                0.,
-                Stroke::new(1_f32, ui.visuals().selection.bg_fill),
-                StrokeKind::Inside,
-            );
-        }
-    });
-    line(ui, "端口:(P)", |ui| {
-        ui.add(field(&mut draft.port, "22").char_limit(5));
-    });
-    line(ui, "用户:(U)", |ui| {
-        ui.add(field(&mut draft.user, "使用 SSH 配置"));
-    });
-}
-
-fn process(ui: &mut Ui, form: &mut ConnectionForm) {
-    line(ui, "Shell:(S)", |ui| choose_shell(ui, &mut form.shell));
-    line(ui, "启动目录", |ui| {
-        path_field(ui, &mut form.directory, "主目录  ~", true)
-    });
-}
-
 pub(in crate::ui::dialogs) fn connection(
     ui: &mut Ui,
-    p: Palette,
+    mut p: Palette,
     draft: &mut Server,
     form: &mut ConnectionForm,
-    editing: bool,
+    mode: &SessionEdit,
     focus: &mut bool,
     error: &str,
 ) {
+    let lang = crate::Language::current(ui.ctx());
+    if !p.dark {
+        p.accent = theme::hex(0x1e90ff);
+        p.muted = theme::hex(0x444444);
+    }
     use Page::*;
     ui.visuals_mut().weak_text_color = Some(if p.dark {
         theme::hex(0x787878)
     } else {
         theme::hex(0x828282)
     });
-    protocols(ui, p, form, editing, focus);
+    let editing = !matches!(mode, SessionEdit::New);
+    let defaults = matches!(mode, SessionEdit::Defaults { .. });
+    protocols(ui, p, form, mode, focus);
     let mut pages = vec![
-        (General, "会话"),
-        (Terminal, "终端"),
-        (Unavailable, "Bell"),
-        (Unavailable, "模式"),
-        (Keyboard, "键盘"),
-        (Security, "安全"),
-        (Unavailable, "日志"),
-        (Window, "窗口"),
-        (Selection, "选择"),
+        (General, lang.pick("Session", "会话")),
+        (Terminal, lang.pick("Terminal", "终端")),
+        (Bell, lang.pick("Bell", "响铃")),
+        (Mode, lang.pick("Mode", "模式")),
+        (Keyboard, lang.pick("Keyboard", "键盘")),
+        (Security, lang.pick("Security", "安全")),
+        (Logging, lang.pick("Logging", "日志")),
+        (Window, lang.pick("Window", "窗口")),
+        (Selection, lang.pick("Selection", "选择")),
     ];
-    if form.local {
-        pages.extend([(Transport, "Shell"), (Connection, "进程")]);
-    } else {
+    let protocol = match form.tab {
+        ProtocolTab::Shell => "Shell",
+        ProtocolTab::Ssh => "SSH",
+        ProtocolTab::Telnet => "Telnet",
+        ProtocolTab::Tcp => "Tcp",
+        ProtocolTab::Serial => "Serial",
+    };
+    pages.push((Transport, protocol));
+    match form.tab {
+        ProtocolTab::Shell => pages.push((Connection, lang.pick("Process", "进程"))),
+        ProtocolTab::Serial => pages.push((Serial, lang.pick("Protocol", "协议"))),
+        _ => pages.extend([
+            (Connection, lang.pick("Connection", "连接")),
+            (Proxy, lang.pick("Proxy", "代理")),
+        ]),
+    }
+    if form.remote() {
         pages.extend([
-            (Transport, "SSH"),
-            (Connection, "连接"),
-            (Unavailable, "代理"),
-            (Authentication, "验证"),
-            (Unavailable, "代理人"),
-            (Unavailable, "密码"),
-            (Unavailable, "密钥交换"),
-            (Unavailable, "MAC 哈希"),
-            (Identity, "公钥"),
+            (Authentication, lang.pick("Authentication", "验证")),
+            (Agent, lang.pick("Agent", "身份代理")),
+            (Ciphers, lang.pick("Ciphers", "加密算法")),
+            (Exchange, lang.pick("Key Exchange", "密钥交换")),
+            (Hashes, lang.pick("MAC Hashes", "MAC 哈希")),
+            (Identity, lang.pick("Public Keys", "公钥")),
             (Sftp, "SFTP"),
-            (Unavailable, "X11"),
+            (X11, "X11"),
         ]);
     }
-    pages.push((UnavailableRoot, "X/Y/Z Modem"));
-    let available = (ui.ctx().content_rect().height() - 126.).max(180.);
+    pages.push((Modem, "X/Y/Z Modem"));
+    let available = (ui.ctx().content_rect().height() - if editing { 98. } else { 126. }).max(180.);
+    let tab_extra = if p.dark { 0. } else { 3. };
     let height = (if form.expanded {
         available
     } else {
-        available.min(531.)
-    }) - if error.is_empty() { 0. } else { 44. };
+        available.min(533.)
+    }) - tab_extra
+        - if error.is_empty() { 0. } else { 44. };
     let mut page = form.page;
-    let tree = vec2((ui.available_width() / 3.).round(), height);
+    let tree = vec2(210_f32.min(ui.available_width() * 0.35), height);
     columns(ui, p, tree, &mut page, &pages, |ui, page| {
-        match page {
-            Keyboard => return shortcuts(ui, p),
-            Terminal => {
-                value(ui, p, "终端:(T)", "xterm-256color");
-                value(ui, p, "字符集:(C)", "UTF-8");
-                value(ui, p, "颜色", "True Color");
-                return caption(ui, p, "终端字号、光标和历史行数可在偏好设置中修改。");
-            }
-            Window | Selection => {
-                return caption(
-                    ui,
-                    p,
-                    "拖动选择文本，双击选词，三击选行。按住 Option 拖动可按矩形选择。全屏程序接管鼠标时，按住 Shift 可选取文本。",
-                );
-            }
-            Security if form.local => {
-                return caption(
-                    ui,
-                    p,
-                    "终端不接受 OSC 52 剪贴板请求。粘贴多行文本前会要求确认。",
-                );
-            }
-            Authentication => {
-                line(ui, "用户:(U)", |ui| {
-                    ui.add(field(&mut draft.user, "使用 SSH 配置"));
-                });
-                return identity(ui, p, draft);
-            }
-            Security | Identity => return identity(ui, p, draft),
-            Sftp => {
-                sftp(ui, p, draft);
-                return caption(
-                    ui,
-                    p,
-                    "开启后使用系统 SFTP 客户端传输文件。关闭后使用 SSH 登录。",
-                );
-            }
-            Transport | Connection if form.local => return process(ui, form),
-            Transport | Connection => {
-                destination(ui, draft, focus);
-                sftp(ui, p, draft);
-                return identity(ui, p, draft);
-            }
-            _ => (),
+        if page == Authentication {
+            return authentication::authentication(ui, p, draft, form);
         }
-        if form.local {
-            process(ui, form);
-            line(ui, "标签:(L)", |ui| {
-                ui.add(field(&mut form.title, &form.shell.label()));
-            });
-            value(ui, p, "分组:(G)", "Shell sessions");
+        let body = &mut controls::Sheet::new(
+            ui,
+            p,
+            match page {
+                Ciphers | Exchange | Hashes | Identity => (height - 9.).max(212.),
+                Agent | Modem => 524.,
+                Connection if form.local() => 524.,
+                General => 404.,
+                Window => 362.,
+                Logging => 309.,
+                Keyboard => 261.,
+                _ => 246.,
+            },
+        );
+        // These tabs have no transport. Show their common property sheets
+        // against a throwaway default, so navigation cannot edit the SSH draft.
+        let mut sample;
+        let draft = if !form.remote() && !form.local() {
+            if matches!(page, General | Serial) {
+                return general::preview(body, form.tab, page);
+            }
+            if page != Modem {
+                body.ui.visuals_mut().disabled_alpha = 1.;
+                body.ui.disable();
+            }
+            sample = Server::default();
+            &mut sample
         } else {
-            destination(ui, draft, focus);
-            line(ui, "标签:(L)", |ui| {
-                ui.add(field(&mut draft.name, "默认使用主机地址"));
-            });
-            line(ui, "分组:(G)", |ui| {
-                ui.add(field(&mut draft.group, "会话分组").char_limit(80));
-            });
-        }
-        if form.local || draft.protocol == Protocol::Ssh {
-            value(ui, p, "终端:(T)", "xterm-256color");
-            value(
-                ui,
-                p,
-                "系统:(S)",
-                if form.local {
-                    std::env::consts::OS
-                } else {
-                    "由远端确定"
-                },
-            );
-        }
-        value(ui, p, "字符集:(C)", "UTF-8");
-        if !form.local {
-            ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(66., 23.), Sense::hover());
-                text(
-                    ui,
-                    r.right_center(),
-                    Align2::RIGHT_CENTER,
-                    "描述:(D)",
-                    12.,
-                    p.text,
-                );
-                ui.add_sized(
-                    [ui.available_width(), 96.],
-                    TextEdit::multiline(&mut draft.description)
-                        .desired_width(f32::INFINITY)
-                        .char_limit(1024),
-                );
-            });
-            sftp(ui, p, draft);
-            identity(ui, p, draft);
+            draft
+        };
+        let local = form.local();
+        let opts = if local {
+            &mut form.local_options
+        } else {
+            &mut draft.options.terminal
+        };
+        match page {
+            General if defaults => general::defaults(body, form, draft, focus),
+            General => general::session(body, form, draft, focus),
+            Terminal => terminal::terminal(body),
+            Bell => terminal::bell(body, opts),
+            Mode => terminal::mode(body, opts),
+            Keyboard => terminal::keyboard(body, opts),
+            Security => terminal::security(body),
+            Logging => terminal::logging(body),
+            Window => terminal::window(body, opts, form.scrollback, form.cursor),
+            Selection => terminal::selection(body, opts),
+            Connection if local => general::process(body, form, defaults),
+            Connection => transport::connection(body, &mut draft.options),
+            Proxy => transport::proxy(body, &mut draft.options.jump_host, false),
+            Agent => transport::agent(body, form, &mut draft.options),
+            Ciphers | Exchange | Hashes | Identity => {
+                let slot = match page {
+                    Ciphers => 0,
+                    Exchange => 1,
+                    Hashes => 2,
+                    _ => 3,
+                };
+                transport::order(body, page, &mut form.selected_algorithm[slot], height)
+            }
+            Sftp => transport::sftp(body, draft),
+            X11 => transport::x11(body),
+            Modem => transport::modem(body, &mut form.modem),
+            Transport => (),
+            _ => unreachable!(),
         }
     });
     form.page = page;

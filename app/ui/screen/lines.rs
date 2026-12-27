@@ -37,6 +37,7 @@ fn highlight(tiles: &mut [Tile], marker: usize, p: Palette) {
 }
 
 fn fold_button(ui: &mut Ui, id: egui::Id, at: Pos2, folded: &mut bool) {
+    let lang = crate::Language::current(ui.ctx());
     let r = Rect::from_center_size(at, vec2(9., 9.));
     let response = ui
         .interact(r.expand(2.), id, Sense::click())
@@ -56,9 +57,9 @@ fn fold_button(ui: &mut Ui, id: egui::Id, at: Pos2, folded: &mut bool) {
         paint.vline(at.x, at.y - 3. ..=at.y + 3., Stroke::new(1_f32, color));
     }
     response.on_hover_text(if *folded {
-        "展开输出"
+        lang.pick("Expand Output", "展开输出")
     } else {
-        "折叠输出"
+        lang.pick("Fold Output", "折叠输出")
     });
 }
 
@@ -85,6 +86,18 @@ pub(super) fn draw(
     let mut mapping = vec![None; lines.len()];
     let timestamp = display.timestamp && rect.width() >= m.cell.x * 40.;
     let numbers = display.numbers && rect.width() >= m.cell.x * 18.;
+    if display.preferences.show_markers {
+        for column in display
+            .preferences
+            .columns
+            .split(',')
+            .filter_map(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0 && *n <= m.cols)
+        {
+            let x = m.area.left() + column as f32 * m.cell.x;
+            paint.vline(x, rect.y_range(), Stroke::new(0.5_f32, p.line));
+        }
+    }
     let mut skip_to = 0;
     let mut first = 0;
     for index in 0..lines.len() {
@@ -104,7 +117,14 @@ pub(super) fn draw(
         let cell = m.rect(0, row, false);
         let y = cell.center().y;
         let left = pos2(rect.left(), cell.top());
-        if active {
+        if display.preferences.alternate_rows && index % 2 != 0 {
+            paint.rect_filled(
+                Rect::from_min_size(cell.min, vec2(m.area.width(), m.cell.y)),
+                0.,
+                p.canvas.lerp_to_gamma(p.text, 0.045),
+            );
+        }
+        if active && display.preferences.caret_line {
             paint.rect_filled(
                 Rect::from_min_max(left, cell.left_bottom()),
                 0.,
@@ -140,7 +160,7 @@ pub(super) fn draw(
                 if active { hex(0xff008f) } else { hex(0x2b91af) },
             );
         }
-        if info.wraps {
+        if info.wraps && display.preferences.show_wrap {
             paint.text(
                 pos2(m.area.right() + 4.5, y),
                 egui::Align2::CENTER_CENTER,
@@ -151,7 +171,7 @@ pub(super) fn draw(
         }
         let Some(marker) = info.prompt else { continue };
         highlight(tiles, marker, p);
-        if !active {
+        if !active && display.preferences.highlight_prompt {
             paint.rect_filled(
                 Rect::from_min_size(cell.min, vec2(m.area.width(), m.cell.y)),
                 0.,

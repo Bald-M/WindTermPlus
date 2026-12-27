@@ -50,6 +50,246 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
+            ("white" | "mixed", 0) => Some(if self.scenario == "white" {
+                "white-startup"
+            } else {
+                "mixed-startup"
+            }),
+            ("white" | "mixed", 1) => {
+                events.push(key(Key::Comma, cmd));
+                None
+            }
+            ("white" | "mixed", 2) => {
+                click(events, 362., 117.);
+                Some(if self.scenario == "white" {
+                    "white-appearance"
+                } else {
+                    "mixed-appearance"
+                })
+            }
+            ("white", 3) => {
+                events.push(esc);
+                None
+            }
+            ("white", 4) => {
+                events.push(key(Key::N, cmd));
+                Some("white-general")
+            }
+            ("white", 5) => {
+                click(events, 371., 416.);
+                Some("white-auth")
+            }
+            ("defaults", 0) => {
+                click(events, 22., 16.);
+                Some("session-actions")
+            }
+            ("defaults", 1) => {
+                events.push(Event::PointerMoved(egui::pos2(81., 302.)));
+                Some("preferences-menu")
+            }
+            ("defaults", 2) => {
+                events.push(esc);
+                events.push(Event::PointerGone);
+                None
+            }
+            ("defaults", 3) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("defaults", step) => {
+                let n = step - 3;
+                let (x, y, name) = [
+                    (347., 667., "default-general"),
+                    (367., 386., "default-auth"),
+                    (330., 64., "default-shell"),
+                    (365., 338., "default-process"),
+                    (765., 638., "default-cancel"),
+                ][n - 1];
+                click(events, x, y);
+                Some(name)
+            }
+            ("protocols" | "compact", 0) => {
+                events.push(key(Key::N, cmd));
+                Some(if self.scenario == "compact" {
+                    "compact-session"
+                } else {
+                    "general"
+                })
+            }
+            ("protocols", n) => {
+                // Protocol tabs, followed by their transport-specific pages.
+                let (x, y, name) = [
+                    (324., 92., "v-shellmain"),
+                    (368., 366., "v-process"),
+                    (580., 92., "v-tel-main"),
+                    (368., 342., "v-tel-opts"),
+                    (368., 366., "v-tel-con"),
+                    (368., 390., "v-tel-proxy"),
+                    (708., 92., "v-tcp-main"),
+                    (368., 342., "v-tcp-opts"),
+                    (368., 366., "v-tcp-con"),
+                    (368., 390., "v-tcp-proxy"),
+                    (836., 92., "v-serial-main"),
+                    (368., 342., "v-serial-opts"),
+                    (368., 366., "v-serial-protocol"),
+                ][n - 1];
+                click(events, x, y);
+                Some(name)
+            }
+            ("compact", 1) => {
+                click(events, 122., 371.);
+                Some("compact-auth")
+            }
+            ("compact", 2) => {
+                events.push(esc);
+                None
+            }
+            ("compact", 3) | ("localized", 0 | 5) => {
+                events.push(key(Key::Comma, cmd));
+                None
+            }
+            ("compact", 4) => {
+                click(events, 108., 55.);
+                Some("compact-appearance")
+            }
+            ("localized", 1 | 6) => {
+                click(events, 360., 117.);
+                Some(if self.step == 1 {
+                    "language-en"
+                } else {
+                    "language-zh"
+                })
+            }
+            ("localized", 2) => {
+                click(events, 738., 131.);
+                Some("language-choices")
+            }
+            ("localized", 3) => {
+                click(events, 702., 151.);
+                Some("language-draft")
+            }
+            ("localized", 4) => {
+                click(events, 831., 621.);
+                Some("workbench-zh")
+            }
+            ("localized", 7) => {
+                events.push(esc);
+                None
+            }
+            ("localized", 8) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("localized", 9) => {
+                click(events, 382., 414.);
+                Some("auth-zh")
+            }
+            ("settings", 0) => {
+                events.push(key(Key::Comma, cmd));
+                Some("preferences-dark")
+            }
+            ("settings", n) => {
+                let name = [
+                    "preferences-dark",
+                    "appearance-dark",
+                    "p-proxy",
+                    "p-search",
+                    "p-security",
+                    "p-tabs",
+                    "p-terminal",
+                    "p-auto",
+                    "p-history",
+                    "p-mouse",
+                    "p-text",
+                    "p-binary",
+                    "p-caret",
+                    "p-font",
+                    "p-highlight",
+                    "p-wrap",
+                    "p-widgets",
+                    "p-filer",
+                    "p-quick",
+                ][n];
+                click(events, 368., 93. + 24. * n as f32);
+                Some(name)
+            }
+            ("advanced", 0) => {
+                events.push(key(Key::N, cmd));
+                Some("general")
+            }
+            ("advanced", n) => {
+                let name = [
+                    "general",
+                    "s-terminal",
+                    "s-bell",
+                    "s-mode",
+                    "s-key",
+                    "s-security",
+                    "s-logging",
+                    "s-window",
+                    "s-selection",
+                    "s-ssh",
+                    "s-connection",
+                    "s-proxy",
+                    "authentication",
+                    "s-agent",
+                    "s-ciphers",
+                    "s-exchange",
+                    "s-mac",
+                    "s-public",
+                    "s-sftp",
+                    "s-x11",
+                    "s-modem",
+                ][n];
+                click(events, 371., 126. + n as f32 * 24.);
+                Some(name)
+            }
+            ("edit", 0) => {
+                click(events, 1035., 100.);
+                events.pop();
+                for event in events {
+                    if let Event::PointerButton { button, .. } = event {
+                        *button = egui::PointerButton::Secondary;
+                    }
+                }
+                Some("saved-menu")
+            }
+            ("edit", 1) => {
+                click(events, 1002., 173.);
+                Some("edit-general")
+            }
+            ("edit", 2) => {
+                click(events, 875., 195.);
+                Some("icon-picker")
+            }
+            ("edit", 3) => {
+                click(events, 829., 323.);
+                Some("icon-selected")
+            }
+            ("edit", 4) => {
+                click(events, 370., 386.);
+                Some("edit-auth")
+            }
+            ("auth", 0) => {
+                events.push(key(Key::N, cmd));
+                Some("general")
+            }
+            ("auth", 1) => {
+                click(events, 386., 414.);
+                Some("authentication")
+            }
+            ("auth", 2) => {
+                events.push(esc);
+                None
+            }
+            ("auth", 3) => {
+                events.push(key(Key::Comma, cmd));
+                Some("preferences-dark")
+            }
+            ("auth", 4) => {
+                click(events, 364., 117.);
+                Some("appearance-dark")
+            }
             ("reference", 0) => Some("startup"),
             ("reference", 1) => {
                 click(events, 1040., 100.);
@@ -132,7 +372,7 @@ impl Smoke {
                 None
             }
             ("reference", 22) => {
-                click(events, 575., 134.);
+                click(events, 555., 292.);
                 Some("sftp-form")
             }
             ("reference", _) => None,
@@ -381,6 +621,16 @@ impl eframe::App for Smoke {
         };
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
+                "protocols" => 14,
+                "localized" => 10,
+                "compact" => 5,
+                "defaults" => 9,
+                "white" => 6,
+                "mixed" => 3,
+                "settings" => 19,
+                "advanced" => 21,
+                "edit" => 5,
+                "auth" => 5,
                 "reference" => 23,
                 "light" => 9,
                 "demo" => 12,
@@ -472,17 +722,47 @@ fn main() -> eframe::Result {
             .into_owned(),
         ..Settings::default()
     };
-    if scenario == "reference" {
+    if scenario == "edit" {
+        cfg.servers.push(Server {
+            name: "Example".into(),
+            host: "node.example.test".into(),
+            user: "demo".into(),
+            identity: "/Users/example/.ssh/id_example".into(),
+            ..Default::default()
+        });
+    }
+    if matches!(
+        scenario.as_str(),
+        "settings"
+            | "advanced"
+            | "reference"
+            | "auth"
+            | "edit"
+            | "protocols"
+            | "localized"
+            | "defaults"
+            | "white"
+            | "mixed"
+            | "compact"
+    ) {
         cfg.shell = Shell::Zsh;
+        if scenario == "white" {
+            cfg.theme = Theme::Light;
+        } else if scenario == "mixed" {
+            cfg.theme = Theme::BlackAndWhite;
+        }
+        if scenario != "reference" {
+            cfg.start_dir.clear();
+        }
     } else if scenario == "demo" {
         cfg.servers = vec![
             Server {
-                name: "开发环境".into(),
+                name: "Development".into(),
                 host: "dev.example.test".into(),
                 ..Default::default()
             },
             Server {
-                name: "文件归档".into(),
+                name: "File archive".into(),
                 host: "files.example.test".into(),
                 protocol: Protocol::Sftp,
                 ..Default::default()
@@ -492,7 +772,7 @@ fn main() -> eframe::Result {
         cfg.start_dir = String::new();
         cfg.theme = Theme::Light;
         cfg.servers.push(Server {
-            name: "示例主机".into(),
+            name: "Example".into(),
             host: "example.test".into(),
             ..Default::default()
         });
@@ -501,7 +781,22 @@ fn main() -> eframe::Result {
     } else if scenario == "error" {
         cfg.start_dir = "invalid-directory".into();
     }
-    let size = if matches!(scenario.as_str(), "reference" | "light") {
+    let size = if scenario == "compact" {
+        [650., 440.]
+    } else if matches!(
+        scenario.as_str(),
+        "settings"
+            | "advanced"
+            | "reference"
+            | "auth"
+            | "light"
+            | "edit"
+            | "protocols"
+            | "localized"
+            | "defaults"
+            | "white"
+            | "mixed"
+    ) {
         [1160., 740.]
     } else if scenario == "demo" {
         [1280., 725.]
@@ -509,14 +804,18 @@ fn main() -> eframe::Result {
         [1120., 695.]
     };
     let options = eframe::NativeOptions {
+        dithering: false,
         viewport: egui::ViewportBuilder::default().with_inner_size(size),
         ..Default::default()
     };
+    // Exercise the on-disk apply path without consulting a user's profile.
+    let profile = tempfile::tempdir().unwrap();
+    let settings = profile.path().join("settings.json");
     eframe::run_native(
         "WindTermPlus · UI check",
         options,
         Box::new(|cc| {
-            let app = TerminalApp::start(&cc.egui_ctx, cfg, None);
+            let app = TerminalApp::start(&cc.egui_ctx, cfg, Some(settings));
             Ok(Box::new(Smoke {
                 app,
                 started: Instant::now(),

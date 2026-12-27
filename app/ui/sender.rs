@@ -29,10 +29,16 @@ impl Default for Options {
 }
 
 impl Options {
-    pub fn summary(self) -> String {
-        format!(
+    pub fn summary(self, lang: crate::Language) -> String {
+        crate::language::local_format!(
+            lang,
+            "{} × {} at {:.2}s intervals. Switching sessions or closing the sender stops delivery.",
             "{}发送 {} 次，间隔 {:.2} 秒。切换会话或关闭发送栏将停止。",
-            if self.chars { "逐字符" } else { "逐行" },
+            if self.chars {
+                lang.pick("Character", "逐字符")
+            } else {
+                lang.pick("Line", "逐行")
+            },
             self.repeat,
             self.interval
         )
@@ -87,7 +93,7 @@ impl Sender {
         self.job = Some(Job::new(id, text, options));
     }
 
-    fn message(&self) -> Result<String, &'static str> {
+    fn message(&self, lang: crate::Language) -> Result<String, &'static str> {
         if !self.hex {
             return Ok(self.text.clone());
         }
@@ -97,7 +103,10 @@ impl Sender {
             .filter(|b| !b.is_ascii_whitespace())
             .collect();
         if !digits.len().is_multiple_of(2) || !digits.iter().all(u8::is_ascii_hexdigit) {
-            return Err("请填写成对的十六进制数字");
+            return Err(lang.pick(
+                "Enter hexadecimal digits in pairs.",
+                "请填写成对的十六进制数字",
+            ));
         }
         let bytes = digits
             .as_chunks::<2>()
@@ -108,7 +117,12 @@ impl Sender {
                 digit(pair[0]) * 16 + digit(pair[1])
             })
             .collect();
-        String::from_utf8(bytes).map_err(|_| "仅支持 UTF-8 文本的十六进制编码")
+        String::from_utf8(bytes).map_err(|_| {
+            lang.pick(
+                "Hex input must decode to UTF-8 text.",
+                "仅支持 UTF-8 文本的十六进制编码",
+            )
+        })
     }
 }
 
@@ -147,7 +161,8 @@ impl TerminalApp {
     }
 
     fn request_send(&mut self) {
-        let value = match self.sender.message() {
+        let lang = self.cfg.language;
+        let value = match self.sender.message(lang) {
             Err(e) => return self.notify(e),
             Ok(s) if s.is_empty() => return,
             Ok(s) => s,
@@ -157,7 +172,8 @@ impl TerminalApp {
             .active_id()
             .filter(|id| self.desk.panes[id].live())
         else {
-            return self.notify("请先打开主区会话");
+            return self
+                .notify(lang.pick("Open a session in the main area first.", "请先打开主区会话"));
         };
         let options = self.sender.options;
         if command::review_paste(&value) || options.repeat > 1 || options.chars {
@@ -172,21 +188,22 @@ impl TerminalApp {
     }
 
     fn sender_controls(&mut self, ui: &mut Ui) {
+        let lang = self.cfg.language;
         ui.spacing_mut().item_spacing.x = 10.;
         ui.spacing_mut().interact_size.y = 23.;
-        ui.radio_value(&mut self.sender.hex, false, "文本(T)");
+        ui.radio_value(&mut self.sender.hex, false, lang.pick("Text", "文本(T)"));
         ui.radio_value(&mut self.sender.hex, true, "Hex(H)");
         let options = &mut self.sender.options;
-        ui.label("按:");
-        ui.radio_value(&mut options.chars, false, "逐行(L)")
-            .on_hover_text("逐行发送");
-        ui.radio_value(&mut options.chars, true, "字符(C)");
-        ui.label("计数:(C)");
+        ui.label(lang.pick("By:", "按:"));
+        ui.radio_value(&mut options.chars, false, lang.pick("Line", "逐行(L)"))
+            .on_hover_text(lang.pick("Send by line", "逐行发送"));
+        ui.radio_value(&mut options.chars, true, lang.pick("Char", "字符(C)"));
+        ui.label(lang.pick("Count:", "计数:(C)"));
         ui.add_sized(
             [70., 23.],
             egui::DragValue::new(&mut options.repeat).range(1..=999),
         );
-        ui.label("间隔:(I)");
+        ui.label(lang.pick("Interval:", "间隔:(I)"));
         ui.add_sized(
             [91., 23.],
             egui::DragValue::new(&mut options.interval)
@@ -195,11 +212,11 @@ impl TerminalApp {
                 .fixed_decimals(2)
                 .suffix("s"),
         );
-        ui.label("目标:(T)");
+        ui.label(lang.pick("Target:", "目标:(T)"));
         let mut target = None;
         egui::ComboBox::from_id_salt("target")
             .width(114.)
-            .selected_text("当前会话")
+            .selected_text(lang.pick("Current Session", "当前会话"))
             .show_ui(ui, |ui| {
                 for tab in self.desk.tabs.iter().filter(|t| t.group == Group::Main) {
                     for id in tab.root.ids() {
@@ -219,19 +236,29 @@ impl TerminalApp {
         if let Some(id) = target {
             self.run(ui.ctx(), Command::Focus(id));
         }
-        if self.desk.active_id().is_none() && ui.link("打开本地终端").clicked() {
+        if self.desk.active_id().is_none()
+            && ui
+                .link(lang.pick("Open Local Shell", "打开本地终端"))
+                .clicked()
+        {
             self.run(ui.ctx(), Command::New);
         }
     }
 
     pub(super) fn sender_pane(&mut self, ui: &mut Ui, p: Palette, mut rect: Rect) {
+        let lang = self.cfg.language;
         let bar = top(&mut rect, 33.);
         let ui = &mut sub_ui(ui, bar.union(rect), "sender");
         let button = |offset| bar.left_center() + vec2(offset, 0.);
         let mut send = false;
         for (x, glyph, color, label) in [
-            (16., "▶", 0x209728, "发送到当前会话"),
-            (42., "■", 0xce1126, "停止发送"),
+            (
+                16.,
+                "▶",
+                0x209728,
+                lang.pick("Send to Current Session", "发送到当前会话"),
+            ),
+            (42., "■", 0xce1126, lang.pick("Stop Sending", "停止发送")),
         ] {
             let response = hit(ui, Rect::from_center_size(button(x), vec2(25., 23.)), label);
             if response.hovered() {
@@ -253,14 +280,32 @@ impl TerminalApp {
                 }
             }
         }
-        if tool(ui, p, button(68.), ico::PLUS, "添加一行", 12.).clicked() {
+        if tool(
+            ui,
+            p,
+            button(68.),
+            ico::PLUS,
+            lang.pick("Add Line", "添加一行"),
+            12.,
+        )
+        .clicked()
+        {
             self.sender.text.push('\n');
         }
-        if tool(ui, p, button(94.), ico::MINUS, "删除末行", 12.).clicked() {
+        if tool(
+            ui,
+            p,
+            button(94.),
+            ico::MINUS,
+            lang.pick("Remove Last Line", "删除末行"),
+            12.,
+        )
+        .clicked()
+        {
             let start = self.sender.text.rfind('\n').unwrap_or(0);
             self.sender.text.truncate(start);
         }
-        if tool(ui, p, button(120.), ico::X, "清空", 12.).clicked() {
+        if tool(ui, p, button(120.), ico::X, lang.pick("Clear", "清空"), 12.).clicked() {
             self.sender.text.clear();
         }
         rule(ui, p, Rect::from_center_size(button(134.), vec2(1., 21.)));
@@ -346,13 +391,17 @@ mod tests {
             chars: true,
             ..Default::default()
         };
-        let mut job = Job::new(1, sender.message().unwrap(), options);
+        let mut job = Job::new(
+            1,
+            sender.message(crate::Language::default()).unwrap(),
+            options,
+        );
         assert_eq!(job.chunk(), Some("你"));
         assert_eq!(job.chunk(), Some("!"));
         assert_eq!(job.chunk(), None);
         for value in ["e", "xx", "ff"] {
             sender.text = value.into();
-            assert!(sender.message().is_err());
+            assert!(sender.message(crate::Language::default()).is_err());
         }
     }
 }

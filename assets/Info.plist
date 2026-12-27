@@ -19,7 +19,7 @@
     <key>CFBundleIconFile</key>
     <string>WindTermPlus.icns</string>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>en</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key>
@@ -27,6 +27,6 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>连接你选择的本地网络 SSH 和 SFTP 服务器。</string>
+    <string>Connect to the SSH and SFTP servers you select on your local network.</string>
 </dict>
 </plist>

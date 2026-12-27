@@ -34,6 +34,17 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub(super) fn terminal(self, theme: Theme) -> Self {
+        if theme == Theme::BlackAndWhite {
+            Self {
+                canvas: hex(0x272822),
+                ..Self::new(true)
+            }
+        } else {
+            self
+        }
+    }
+
     pub fn new(dark: bool) -> Self {
         if dark {
             Self {
@@ -138,12 +149,14 @@ impl Palette {
 pub fn apply(ctx: &egui::Context, theme: Theme) {
     ctx.set_theme(match theme {
         Theme::Dark => egui::ThemePreference::Dark,
-        Theme::Light => egui::ThemePreference::Light,
+        Theme::Light | Theme::BlackAndWhite => egui::ThemePreference::Light,
         Theme::System => egui::ThemePreference::System,
     });
 }
 
 pub fn setup(ctx: &egui::Context, theme: Theme) {
+    #[cfg(target_os = "macos")]
+    ctx.add_plugin(super::core_text::NativeText::default());
     let mut fonts = FontDefinitions::default();
     // Resolve system fonts locally. No proprietary fonts are shipped with the app.
     let mut add = |path: &str, name: &str, families: &[FontFamily], first: bool| {
@@ -291,11 +304,55 @@ mod tests {
         let dark = Palette::new(true);
         let light = Palette::new(false);
         assert_ne!(dark.canvas, light.canvas);
+        let mixed = light.terminal(Theme::BlackAndWhite);
+        assert_eq!(mixed.ansi(257), hex(0x272822));
+        assert_eq!(mixed.caret_line, dark.caret_line);
+        assert_eq!(light.terminal(Theme::Light).canvas, light.canvas);
         for p in [light, dark] {
             assert_eq!(p.ansi(257), p.canvas);
             assert_eq!(p.ansi(256), p.foreground);
             assert_eq!(p.ansi(258), hex(0xffa500));
             assert_ne!(p.canvas, p.text);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
+    use egui::{Align2, RawInput, Shape, pos2};
+    let ctx = egui::Context::default();
+    setup(&ctx, Theme::Dark);
+    let mut raw = RawInput::default();
+    raw.viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .native_pixels_per_point = Some(2.);
+    let output = ctx.run(raw, |ctx| {
+        let paint = ctx.debug_painter();
+        for (n, label) in ["Session", "https://exam…", "中文", "Cafe\u{0301}"]
+            .into_iter()
+            .enumerate()
+        {
+            paint.text(
+                pos2(33., 46. + n as f32 * 24.),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(12.),
+                hex(0xbbbbbb),
+            );
+        }
+    });
+    let mut shapes = output.shapes.iter().map(|clipped| &clipped.shape);
+    let Some(Shape::Mesh(session)) = shapes.next() else {
+        panic!("expected native glyphs")
+    };
+    assert_eq!(session.vertices.len(), 7 * 4);
+    let x = |n: usize| (session.vertices[n * 4].pos.x - session.vertices[0].pos.x) * 2.;
+    assert_eq!([x(1), x(2), x(3), x(4)], [14., 28., 43., 57.]);
+    assert_ne!(session.vertices[2 * 4].uv, session.vertices[3 * 4].uv);
+    assert!(matches!(shapes.next(), Some(Shape::Mesh(m)) if m.vertices.len() == 13 * 4));
+    for label in ["中文", "Cafe\u{0301}"] {
+        assert!(matches!(shapes.next(),Some(Shape::Text(t)) if t.galley.text()==label));
     }
 }

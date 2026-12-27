@@ -17,12 +17,23 @@ pub struct Transfer {
 impl Transfer {
     // The command is inserted for review into the existing OpenSSH SFTP prompt.
     // Only the person using that authenticated session can submit it.
-    pub fn command(&self) -> Result<String, String> {
+    pub fn command(&self, lang: crate::Language) -> Result<String, String> {
         let local = expand_home(&self.local);
         if self.local.is_empty() || !local.is_absolute() {
-            return Err("请选择本地文件或目录，路径必须为绝对路径".into());
+            return Err(lang
+                .pick(
+                    "Choose a local file or folder with an absolute path.",
+                    "请选择本地文件或目录，路径必须为绝对路径",
+                )
+                .into());
         }
-        let path = file_arg(local.to_str().ok_or("本地路径不是 UTF-8")?, true)?;
+        let path = file_arg(
+            local
+                .to_str()
+                .ok_or(lang.pick("The local path is not valid UTF-8.", "本地路径不是 UTF-8"))?,
+            true,
+            lang,
+        )?;
         let remote = if self.remote.starts_with('-') {
             format!("./{}", self.remote)
         } else {
@@ -31,21 +42,36 @@ impl Transfer {
         match self.direction {
             Direction::Upload => {
                 if !local.is_file() {
-                    return Err("找不到要上传的本地文件".into());
+                    return Err(lang
+                        .pick(
+                            "The local file to upload was not found.",
+                            "找不到要上传的本地文件",
+                        )
+                        .into());
                 }
                 if remote.is_empty() {
                     return Ok(format!("put {path}"));
                 }
-                Ok(format!("put {path} {}", file_arg(&remote, true)?))
+                Ok(format!("put {path} {}", file_arg(&remote, true, lang)?))
             }
             Direction::Download => {
                 if remote.is_empty() {
-                    return Err("请填写要下载的远程文件路径".into());
+                    return Err(lang
+                        .pick(
+                            "Enter the remote path to download.",
+                            "请填写要下载的远程文件路径",
+                        )
+                        .into());
                 }
                 if !local.is_dir() && !local.parent().is_some_and(|d| d.is_dir()) {
-                    return Err("本地目标目录不存在".into());
+                    return Err(lang
+                        .pick(
+                            "The local destination directory does not exist.",
+                            "本地目标目录不存在",
+                        )
+                        .into());
                 }
-                Ok(format!("get {} {path}", file_arg(&remote, true)?))
+                Ok(format!("get {} {path}", file_arg(&remote, true, lang)?))
             }
         }
     }
@@ -64,19 +90,19 @@ mod tests {
             local: file.to_string_lossy().into_owned(),
             remote: "".into(),
         };
-        assert!(upload.command().is_err());
+        assert!(upload.command(crate::Language::default()).is_err());
         std::fs::write(&file, "").unwrap();
         assert_eq!(
-            upload.command().unwrap(),
+            upload.command(crate::Language::default()).unwrap(),
             format!("put \"{}\"", file.display())
         );
         upload.remote = "my folder/renamed".into();
         assert_eq!(
-            upload.command().unwrap(),
+            upload.command(crate::Language::default()).unwrap(),
             format!("put \"{}\" \"my folder/renamed\"", file.display())
         );
         upload.remote = "a\nbye".into();
-        assert!(upload.command().is_err());
+        assert!(upload.command(crate::Language::default()).is_err());
     }
 
     #[test]
@@ -87,13 +113,13 @@ mod tests {
             local: dir.path().to_string_lossy().into_owned(),
             remote: "".into(),
         };
-        assert!(get.command().is_err());
+        assert!(get.command(crate::Language::default()).is_err());
         get.remote = "-R".into();
         assert_eq!(
-            get.command().unwrap(),
+            get.command(crate::Language::default()).unwrap(),
             format!("get \"./-R\" \"{}\"", dir.path().display())
         );
         get.local = "relative/path".into();
-        assert!(get.command().is_err());
+        assert!(get.command(crate::Language::default()).is_err());
     }
 }

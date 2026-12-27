@@ -20,14 +20,15 @@ trap 'rm -rf "$stage"' EXIT
 cargo build --release --locked --target-dir "$target_dir" --bin windterm-plus
 contents="$stage/WindTermPlus.app/Contents"
 icons="$stage/WindTermPlus.iconset"
-mkdir -p "$contents/MacOS" "$contents/Resources" "$icons"
+mkdir -p "$contents/MacOS" "$contents/Resources/zh-Hans.lproj" "$icons"
 install -m 755 "$target_dir/release/windterm-plus" "$contents/MacOS/WindTermPlus"
-install -m 644 assets/fonts/OFL.txt "$contents/Resources/RobotoMono-OFL.txt"
+install -m 644 assets/fonts/LICENSE.txt "$contents/Resources/RobotoMono-LICENSE.txt"
 install -m 644 assets/Info.plist "$contents/Info.plist"
+install -m 644 assets/zh-Hans.lproj/InfoPlist.strings "$contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 for key in CFBundleVersion CFBundleShortVersionString; do
     plutil -replace "$key" -string "$version" "$contents/Info.plist"
 done
-plutil -lint "$contents/Info.plist"
+plutil -lint "$contents/Info.plist" "$contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 sips -s format png assets/WindTermPlus.svg --out "$stage/icon.png" >/dev/null
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$stage/icon.png" --out "$icons/icon_${size}x${size}.png" >/dev/null

@@ -14,9 +14,21 @@
 
 ![默认启动界面，主区为空，底部 Shell 可直接输入](images/startup.png)
 
-界面按 macOS 版 WindTerm 的中文布局实现。默认使用深色主题、13 pt 等宽字体和橙色方块光标。已有配置中的字号和光标选项会保留。
+### 切换语言与外观
 
-按 `⌘,` 打开偏好设置。选择「外观」，在主题下拉框中切换 `dige-black`、`dige-white` 或跟随系统。展开「文本」，可在「插入符」中调整光标形状和闪烁，在「字体」中预览字号。点击「应用设置」保存，按 Esc 放弃本次修改。语言和窗口不透明度只读，灰色导航项暂不可用。
+新安装和没有语言字段的旧配置默认使用英文。已有主题、字号、光标和会话会保留。
+
+1. 按 `⌘,`，或选择 **Session → Preferences → Settings...**。工具菜单下的 **Tool → Preferences...** 也能打开同一窗口。
+2. 在 **Appearance → Language** 中选择 **简体中文**，点击 **Apply**。窗口和 macOS 应用菜单立即切换，已经运行的 Shell 保留。点击 **Cancel** 可放弃草稿。
+3. 要恢复英文，选择「外观 → 语言 → English → 应用设置」。界面语言与 Shell 的区域设置、远端程序的输出语言相互独立。
+
+![外观设置中展开的语言菜单](images/language.png)
+
+默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」预览字号。
+
+在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时还可以在主区打开最多四个本地 Shell。启动设置不会自动连接远程主机。
+
+### 工作区
 
 - 左上「资源管理器」列出主区打开的窗格。右上「会话」可按标签、主机、分组或描述筛选已保存的连接，也能筛选本机 Shell。单击分组可以折叠或展开。双击标签重命名，右键可复制会话或关闭标签。复制会话会按相同配置启动新进程。
 - 左下「文件管理器」从当前本地会话的启动目录开始浏览。双击目录进入，双击文件将带引号的路径插入该会话。可点列标题排序，水平滚动查看修改时间和大小。终端内的 `cd` 不会改变这里的目录。
@@ -51,16 +63,28 @@
 
 ## SSH 和 SFTP
 
-1. 按 `⌘N` 新建会话，在「SSH」页填写主机名、SSH 别名、IPv4 或 IPv6 地址。只传输文件时，开启「仅打开 SFTP 会话」。用户名、端口、标签、分组、描述和身份文件可留空。端口要单独填写。主区地址栏也接受 `用户@主机`，按回车后先打开会话窗口核对参数，即使有同名标签也不会直接连接。
+1. 按 `⌘N` 新建会话，在 **SSH → Session → Host** 填写主机名、SSH 别名、IPv4 或 IPv6 地址。支持 `用户@主机`，端口单独填写。标签、分组、描述和身份文件可留空。只传输文件时，打开 **SFTP → Open SFTP only**。主区地址栏也接受 `用户@主机`，回车先打开会话窗口核对参数。
 2. 选择“连接”直接启动系统客户端，选择“保存”将配置放入侧边栏。点击保存的条目按所选协议打开，右键可选择其他协议或编辑、删除。
 3. 首次连接时，在终端中核对主机指纹。系统 OpenSSH 处理已知主机、代理、密钥和密码提示。请通过可信渠道核对意外的指纹变化。
 4. 在左下文件管理器或 SSH 窗格的右键菜单中选择“打开 SFTP”可为同一主机另开文件传输会话。SFTP 可能再次请求认证。它是独立连接，初始目录可能与正在使用的 SSH Shell 不同。
 
 ![新建会话窗口中的 SSH 参数、分组、描述和 SFTP 开关](images/connection.png)
 
+### 高级设置
+
+在右侧会话树右键选择 **Edit Session...** 编辑保存的配置。点击 **Label** 右侧的图标可选择颜色、形状或系统标志。点击 **Save** 写入，**Cancel** 放弃。**Session → Preferences → Session Settings...** 仅在当前连接能唯一匹配已保存的配置时可用。
+
+在 **SSH → Authentication** 可分别填写 macOS、Linux 和 Windows 的身份文件路径。macOS 版本连接时只使用 macOS 一栏。**View** 查看三个路径，**Clear** 确认后只清空当前草稿的路径，磁盘文件保持不变。取消勾选认证方式会通知 OpenSSH 禁用对应方式。勾选时仍遵循系统客户端的支持情况和已有 SSH 配置。主机指纹由系统 OpenSSH 核验。
+
+![已保存会话的认证页，使用示例文件路径](images/authentication.png)
+
+**Edit Default Settings...** 和 **Session → Preferences → Default Session Settings...** 用于修改新会话模板。从编辑窗口进入后，返回时保留原有草稿。模板可保存身份文件路径、跳板机别名、连接和终端选项，不会复制正在编辑的主机、账号、标签或分组。本地 Shell 的启动目录位于 **Shell → Process**。
+
+**Connection** 可设置超时和保活，**Proxy** 支持单个 SSH 跳板机别名，**Agent** 控制是否使用身份代理。**SFTP** 可选择保留文件修改时间。终端的响铃提示、初始模式、退格键与删除键、回滚和选词可单独设置。部分选项仍为只读，包括认证后自动执行命令、算法顺序、日志、X11 和调制解调器传输。悬停可查看说明。
+
 在 `sftp>` 提示符出现后，可直接输入 `ls`、`pwd`、`cd`、`lpwd`、`lcd`、`put`、`get`、`bye` 等命令，也可以通过文件管理器或右键菜单填写上传和下载表单。拖入一个本地文件会打开上传表单。表单会插入命令，核对路径后按回车执行。请留意同名文件可能被覆盖。
 
-当前 Rust 版使用系统 OpenSSH 和 SFTP 客户端。Telnet、裸 TCP 和串口入口未启用。远程目录浏览仍使用 `sftp>` 命令。状态栏的「锁屏」显示 macOS 锁屏快捷键，「隧道」入口提示如何使用系统 SSH 配置，「Sysmon」显示当前终端尺寸和回滚信息。
+当前 Rust 版使用系统 OpenSSH 和 SFTP 客户端。Telnet、裸 TCP 和串口设置页仅供预览，不能连接。远程目录浏览仍使用 `sftp>` 命令。状态栏的「锁屏」显示 macOS 锁屏快捷键，「隧道」入口提示如何使用系统 SSH 配置。**Sysmon** 显示当前终端尺寸和回滚信息，默认在本地 Shell 开启、SSH 关闭。
 
 ### 本地数据
 
@@ -95,17 +119,24 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
+for scenario in auth edit defaults advanced protocols settings localized compact white mixed; do
+    cargo run --locked --example desktop -- "$scenario" || break
+done
 ```
 
 `reference` 在 1160 × 740 的客户区模拟键盘和鼠标操作，检查启动、会话树、命令折叠、查找、发送、菜单、专注模式和会话表单。`dark` 覆盖分屏、粘贴确认、窄窗口连续分屏和放大恢复，`light` 覆盖浅色设置、帮助及分屏。`error` 和 `denied` 分别使用无效目录和临时无访问权限目录。`demo` 运行只读 Vim，生成首页的分屏实拍图。
 
-应用内嵌 [Roboto Mono Regular](https://github.com/googlefonts/RobotoMono/tree/111eb14e367888c9374da4da0b018e72cf8ac46d)，[SIL 开放字体许可证](../assets/fonts/OFL.txt) 随 macOS 应用一同打包。中文字符使用系统字体回退。
+`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings` 遍历 19 个偏好设置页面。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
+
+应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。中文、组合字符、输入法预编辑和其他缩放倍率由 egui 处理。不同系统版本的原生图标、字形和窗口合成可能有细微差异。
 
 ## 源码入口
 
 | 位置 | 职责 |
 |---|---|
 | [main.rs](../app/main.rs)、[ui/](../app/ui/) | eframe 桌面窗口、菜单、事件派发、表单和界面 |
+| [language.rs](../app/language.rs)、[core_text.rs](../app/ui/core_text.rs)、[icons/](../app/ui/icons/) | 界面语言、macOS 字体栅格化和图标 |
+| [forms/](../app/ui/dialogs/forms/)、[options.rs](../app/connection/options.rs) | 偏好设置、会话属性和连接参数 |
 | [session.rs](../app/session.rs)、[session/](../app/session/) | 伪终端生命周期、回滚、选择、查找和真实会话测试 |
 | [docks.rs](../app/ui/docks.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、文件管理器和发送栏 |
 | [screen.rs](../app/ui/screen.rs)、[pointer.rs](../app/ui/screen/pointer.rs) | 终端可见网格、字符样式、光标、选区、鼠标协议 |

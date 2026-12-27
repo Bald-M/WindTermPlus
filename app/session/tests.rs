@@ -109,7 +109,8 @@ fn sftp_roundtrip_through_a_local_subsystem() {
         &egui::Context::default(),
     )
     .unwrap();
-    let arg = crate::input::file_arg(file.to_str().unwrap(), true).unwrap();
+    let arg =
+        crate::input::file_arg(file.to_str().unwrap(), true, crate::Language::default()).unwrap();
     client
         .input(format!("put {arg} remote.bin\rget remote.bin downloaded.bin\rbye\r").into_bytes());
     wait(&mut client, Session::exited);
@@ -271,8 +272,8 @@ fn sftp_transfer_form_handles_spaces_globs_and_quotes_literally() {
     client.input(
         format!(
             "{}\r{}\rbye\r",
-            put.command().unwrap(),
-            get.command().unwrap()
+            put.command(crate::Language::English).unwrap(),
+            get.command(crate::Language::English).unwrap()
         )
         .into_bytes(),
     );
@@ -296,4 +297,56 @@ fn command_history_joins_wrapped_echoes_and_excludes_hidden_text() {
         .map(|(_, s)| s)
         .collect::<Vec<_>>();
     assert_eq!(commands, ["echo abcdefghijklmnopqrstuvwxyz", "..."]);
+}
+
+#[test]
+fn terminal_overrides_survive_a_preferences_update_and_do_not_leak_into_another_session() {
+    let opts = crate::TerminalOptions {
+        wrap: false,
+        new_line: true,
+        cursor_keys: true,
+        keypad: true,
+        separators: Some("=:".into()),
+        backspace: crate::KeyAction::Backspace,
+        delete: crate::KeyAction::Delete,
+        ..Default::default()
+    };
+    let mut session = shell("cat");
+    session.set_profile(&Settings::default(), opts);
+    session.reconfigure(&Settings {
+        font_size: 18.,
+        ..Default::default()
+    });
+    assert!(!session.mode().contains(TermMode::LINE_WRAP));
+    assert!(
+        session
+            .mode()
+            .contains(TermMode::APP_CURSOR | TermMode::APP_KEYPAD | TermMode::LINE_FEED_NEW_LINE)
+    );
+    assert_eq!(session.grid.lock().semantic_escape_chars(), "=:");
+    assert_eq!(
+        session.key(egui::Key::Backspace, egui::Modifiers::NONE),
+        [8]
+    );
+    assert_eq!(session.key(egui::Key::Delete, egui::Modifiers::NONE), [127]);
+    let other = shell("cat");
+    let grid = other.grid.lock();
+    let separators = grid.semantic_escape_chars();
+    for ch in [' ', '\t', '@', '?', ':', ';', '#', '='] {
+        assert!(
+            separators.contains(ch),
+            "missing default word boundary {ch:?}"
+        );
+    }
+    assert!(!separators.contains('/'), "select file paths as a unit");
+    drop(grid);
+    assert!(other.mode().contains(TermMode::LINE_WRAP));
+    assert_eq!(
+        other.key(egui::Key::Backspace, egui::Modifiers::NONE),
+        [127]
+    );
+    assert_eq!(
+        other.key(egui::Key::Delete, egui::Modifiers::NONE),
+        b"\x1b[3~"
+    );
 }

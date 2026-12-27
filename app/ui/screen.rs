@@ -104,16 +104,28 @@ impl Metrics {
     fn new(ui: &Ui, rect: Rect, font: &FontId, display: &Display<'_>) -> Self {
         let scale = ui.ctx().pixels_per_point();
         let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
-        let cell = vec2((glyph * scale).ceil() / scale, row_height(font.size));
+        let margin_cell = (glyph * scale).ceil() / scale;
+        // Match the glyph atlas advance for terminal columns. Keep the
+        // timestamp and number margins on integral device pixels.
+        let advance = if cfg!(target_os = "macos") && matches!(scale, 1. | 2.) {
+            (font.size * 1229. / 2048. * 64.).floor() / 64.
+        } else {
+            margin_cell
+        };
+        let cell = vec2(advance, row_height(font.size));
         let mut area = rect;
         // Preserve usable input columns when a split becomes too narrow for both margins.
         let numbers = display.numbers && rect.width() >= cell.x * 18.;
         let timestamp = display.timestamp && rect.width() >= cell.x * 40.;
-        let margin =
-            if timestamp { 11. * cell.x } else { 0. } + if numbers { 6. * cell.x + 1. } else { 4. };
+        let margin = if timestamp { 11. * margin_cell } else { 0. }
+            + if numbers { 6. * margin_cell + 1. } else { 4. };
         area.min.x += margin;
         area.max.x -= (rect.width() / 4.).min(SCROLLBAR);
-        let cols = (area.width() / cell.x).floor().clamp(2., u16::MAX as f32) as usize;
+        // The terminal reports a whole-pixel cell size to the PTY. Keep its
+        // column count stable while Core Text renders fractional advances.
+        let cols = (area.width() / margin_cell)
+            .floor()
+            .clamp(2., u16::MAX as f32) as usize;
         let rows = (area.height() / cell.y).floor().clamp(1., u16::MAX as f32) as usize;
         Self {
             area,
@@ -176,6 +188,7 @@ pub(super) fn terminal_id(id: u64) -> egui::Id {
 }
 
 pub struct Display<'a> {
+    pub preferences: &'a crate::Interface,
     pub timestamp: bool,
     pub numbers: bool,
     pub palette: Palette,
@@ -193,14 +206,21 @@ pub fn show(
     s: &mut Session,
     display: Display<'_>,
 ) -> egui::Response {
+    let lang = crate::Language::current(ui.ctx());
     let p = display.palette;
     let font = FontId::monospace(display.font_size);
     let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
     let response = ui.interact(rect, terminal_id(id), Sense::click_and_drag());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Panel, true, "终端窗格"));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Panel,
+            true,
+            lang.pick("Terminal Pane", "终端窗格"),
+        )
+    });
     if display.enabled {
-        pointer::interact(ui, &response, m, s);
+        pointer::interact(ui, &response, m, s, display.preferences);
     }
     let live = !s.exited();
     let (mut screen, blink, history, observed) = {
@@ -223,7 +243,7 @@ pub fn show(
     };
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
-    let track_inset = if observed.iter().any(|line| line.wraps) {
+    let track_inset = if display.preferences.show_wrap && observed.iter().any(|line| line.wraps) {
         9.
     } else {
         1.
@@ -241,16 +261,13 @@ pub fn show(
         if !display.focused {
             shape = CursorShape::Hidden;
         } else if blink && display.preedit.is_empty() {
-            let phase = (display.blink_elapsed.as_millis() % 1100) as u64;
-            if phase >= 600 {
+            let half = (display.preferences.blink_period.clamp(0.1, 5.) * 1000.).round() as u64;
+            let phase = display.blink_elapsed.as_millis() as u64 % (half * 2);
+            if phase >= half {
                 shape = CursorShape::Hidden;
             }
             ui.ctx()
-                .request_repaint_after(Duration::from_millis(if phase < 600 {
-                    600 - phase
-                } else {
-                    1100 - phase
-                }));
+                .request_repaint_after(Duration::from_millis(half - phase % half));
         }
     }
 
@@ -269,7 +286,10 @@ pub fn show(
         }
         CursorShape::Beam => {
             paint.rect_filled(
-                Rect::from_min_size(cursor.min, vec2(1.8, cursor.height())),
+                Rect::from_min_size(
+                    cursor.min,
+                    vec2(display.preferences.caret_width, cursor.height()),
+                ),
                 0.,
                 screen.caret,
             );
@@ -414,6 +434,24 @@ mod tests {
         assert_eq!(s.tiles[1].cell.zerowidth(), Some(&['\u{301}'][..]));
         assert_eq!(s.tiles[2].bg, s.tiles[0].fg);
         assert_eq!(s.cursor.point.column.0, 4);
+    }
+
+    #[test]
+    fn fractional_advances_keep_selection_and_cursor_on_the_same_column() {
+        let m = Metrics {
+            area: Rect::from_min_size(pos2(331., 94.), vec2(617., 342.)),
+            cell: vec2(7.796875, 18.),
+            cols: 77,
+            rows: 19,
+        };
+        assert_eq!(m.size().num_cols, 77);
+        assert_eq!(m.size().cell_width, 8);
+        for n in 0..77 {
+            let r = m.rect(n, 2, false);
+            assert_eq!(m.at(r.left_center() + vec2(0.25, 0.)), (n, 2, Side::Left));
+            assert_eq!(m.at(r.right_center() - vec2(0.25, 0.)), (n, 2, Side::Right));
+        }
+        assert!((2. * m.rect(67, 0, false).left() - 1706.78).abs() < 0.05);
     }
 
     #[test]

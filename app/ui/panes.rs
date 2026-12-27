@@ -58,6 +58,7 @@ fn pane_header(
     maximized: Option<bool>,
     active: bool,
 ) -> Option<Command> {
+    let lang = crate::Language::current(ui.ctx());
     let r = Rect::from_min_size(rect.min, vec2(rect.width(), 26.));
     ui.painter()
         .rect_filled(r, 0., if active { p.selected } else { p.inactive_tab });
@@ -75,11 +76,21 @@ fn pane_header(
         } else {
             ico::ARROWS_OUT_SIMPLE
         };
-        (icon, "切换窗格最大化    ⌘回车", Command::Maximize)
+        (
+            icon,
+            lang.pick(
+                "Maximize or Restore Pane    ⌘Enter",
+                "切换窗格最大化    ⌘回车",
+            ),
+            Command::Maximize,
+        )
     } else {
         (
             ico::ARROW_RIGHT,
-            "空间不足，切换到下一个窗格    ⌘]",
+            lang.pick(
+                "Not enough space. Switch to the next pane    ⌘]",
+                "空间不足，切换到下一个窗格    ⌘]",
+            ),
             Command::NextPane,
         )
     };
@@ -91,7 +102,7 @@ fn pane_header(
         p,
         r.right_center() - vec2(12., 0.),
         ico::X,
-        "关闭窗格    ⌘W",
+        lang.pick("Close Pane    ⌘W", "关闭窗格    ⌘W"),
         12.,
     )
     .clicked()
@@ -110,6 +121,7 @@ impl TerminalApp {
         index: usize,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let ctx = ui.ctx().clone();
         let tab = &mut self.desk.tabs[index];
         let group = tab.group;
@@ -177,7 +189,7 @@ impl TerminalApp {
             }
             let status = match &pane.session {
                 Err(message) => Some(message.clone()),
-                Ok(session) => session.status.clone(),
+                Ok(session) => session.status(lang),
             };
             if let Some(message) = status {
                 let r = bottom(&mut body, 42.);
@@ -191,7 +203,10 @@ impl TerminalApp {
                     13.,
                     p.amber,
                 );
-                if ui.place(retry, egui::Button::new("重新打开")).clicked() {
+                if ui
+                    .place(retry, egui::Button::new(lang.pick("Reopen", "重新打开")))
+                    .clicked()
+                {
                     *pending = Some(Command::Reconnect(id));
                 }
                 if body.height() < row {
@@ -205,7 +220,8 @@ impl TerminalApp {
                     body,
                     s,
                     screen::Display {
-                        palette: p,
+                        palette: p.terminal(self.cfg.theme),
+                        preferences: &self.cfg.interface,
                         font_size: self.cfg.font_size,
                         timestamp: self.docks.timestamp,
                         numbers: self.docks.numbers,
@@ -227,14 +243,20 @@ impl TerminalApp {
                         ctx.memory_mut(|m| m.surrender_focus(focus));
                     }
                 }
-                if !s.mode().intersects(TermMode::MOUSE_MODE) || ctx.input(|i| i.modifiers.shift) {
+                if !self.cfg.interface.mouse_buttons[2]
+                    || !s.mode().intersects(TermMode::MOUSE_MODE)
+                    || ctx.input(|i| i.modifiers.shift)
+                {
                     response.context_menu(|ui| {
                         for (label, cmd) in [
-                            ("复制", Command::Copy),
-                            ("粘贴", Command::Paste),
-                            ("全选", Command::SelectAll),
-                            ("查找", Command::Find),
-                            ("清除回滚历史", Command::Clear),
+                            (lang.pick("Copy", "复制"), Command::Copy),
+                            (lang.pick("Paste", "粘贴"), Command::Paste),
+                            (lang.pick("Select All", "全选"), Command::SelectAll),
+                            (lang.pick("Find", "查找"), Command::Find),
+                            (
+                                lang.pick("Clear Scrollback", "清除回滚历史"),
+                                Command::Clear,
+                            ),
                         ] {
                             if ui.button(label).clicked() {
                                 *pending = Some(cmd);
@@ -243,32 +265,47 @@ impl TerminalApp {
                         }
                         ui.separator();
                         for (label, cmd) in [
-                            ("左右分屏", Command::Split(Axis::Across)),
-                            ("上下分屏", Command::Split(Axis::Down)),
-                            ("复制会话", Command::Duplicate(id)),
+                            (
+                                lang.pick("Split Vertically", "左右分屏"),
+                                Command::Split(Axis::Across),
+                            ),
+                            (
+                                lang.pick("Split Horizontally", "上下分屏"),
+                                Command::Split(Axis::Down),
+                            ),
+                            (
+                                lang.pick("Duplicate Session", "复制会话"),
+                                Command::Duplicate(id),
+                            ),
                         ] {
                             if ui.button(label).clicked() {
                                 *pending = Some(cmd);
                                 ui.close();
                             }
                         }
-                        if matches!(pane.target, Target::Remote(Protocol::Ssh, _))
-                            && ui.button("打开 SFTP").clicked()
+                        if pane.target.sftp_source().is_some()
+                            && ui.button(lang.pick("Open SFTP", "打开 SFTP")).clicked()
                         {
                             *pending = Some(Command::Sftp);
                             ui.close();
                         }
                         if matches!(pane.target, Target::Remote(Protocol::Sftp, _)) {
-                            if ui.button("上传文件…").clicked() {
+                            if ui
+                                .button(lang.pick("Upload File...", "上传文件…"))
+                                .clicked()
+                            {
                                 *pending = Some(Command::Upload);
                                 ui.close();
                             }
-                            if ui.button("下载文件…").clicked() {
+                            if ui
+                                .button(lang.pick("Download File...", "下载文件…"))
+                                .clicked()
+                            {
                                 *pending = Some(Command::Download);
                                 ui.close();
                             }
                         }
-                        if ui.button("关闭窗格").clicked() {
+                        if ui.button(lang.pick("Close Pane", "关闭窗格")).clicked() {
                             *pending = Some(Command::Close(id, false));
                             ui.close();
                         }
@@ -290,7 +327,7 @@ impl TerminalApp {
                     ui,
                     body.center(),
                     Align2::CENTER_CENTER,
-                    "无法打开会话",
+                    lang.pick("Unable to Open Session", "无法打开会话"),
                     16.,
                     p.muted,
                 );

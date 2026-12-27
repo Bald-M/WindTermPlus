@@ -2,6 +2,7 @@ use super::*;
 
 impl TerminalApp {
     pub(super) fn searchbar(&mut self, ui: &mut Ui, p: Palette, r: Rect) {
+        let lang = self.cfg.language;
         let Some(search) = &mut self.find else { return };
         let ui = &mut sub_ui(ui, r, "find");
         rule(ui, p, Rect::from_min_size(r.min, vec2(r.width(), 1.)));
@@ -10,7 +11,7 @@ impl TerminalApp {
             ui,
             pos2(r.left() + 10., y),
             Align2::LEFT_CENTER,
-            "查找:(F)",
+            lang.pick("Find:", "查找:(F)"),
             12.,
             p.text,
         );
@@ -39,9 +40,24 @@ impl TerminalApp {
         );
         let mut changed = input.changed();
         for (x, label, hint, flag) in [
-            (70., ".*", "正则表达式", &mut search.regex),
-            (42., "Aa", "区分大小写", &mut search.case_sensitive),
-            (15., "W", "全词匹配", &mut search.word),
+            (
+                70.,
+                ".*",
+                lang.pick("Regular Expression", "正则表达式"),
+                &mut search.regex,
+            ),
+            (
+                42.,
+                "Aa",
+                lang.pick("Match Case", "区分大小写"),
+                &mut search.case_sensitive,
+            ),
+            (
+                15.,
+                "W",
+                lang.pick("Whole Word", "全词匹配"),
+                &mut search.word,
+            ),
         ] {
             let button = Rect::from_center_size(field.right_center() - vec2(x, 0.), vec2(26., 20.));
             let response = hit(ui, button, hint);
@@ -74,13 +90,13 @@ impl TerminalApp {
         };
         let prev = action(237., "<");
         let next = action(155., ">");
-        let all = action(67., "查找全部(A)");
+        let all = action(67., lang.pick("Find All", "查找全部(A)"));
         let close = tool(
             ui,
             p,
             pos2(r.right() - 10., y),
             ico::X,
-            "关闭查找    Esc",
+            lang.pick("Close Find    Esc", "关闭查找    Esc"),
             11.,
         )
         .clicked();

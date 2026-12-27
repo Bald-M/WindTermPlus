@@ -6,7 +6,7 @@ WindTermPlus 是用 Rust 独立实现的桌面终端。当前版本面向 macOS�
 
 ![WindTermPlus 实际窗口中的本地 Shell 和只读 Vim 分屏，右侧为示例连接和历史命令](docs/images/terminal.png)
 
-[查看默认启动界面](docs/images/startup.png) · [查看会话窗口](docs/images/session.png)
+[默认启动界面](docs/images/startup.png) · [会话窗口](docs/images/session.png) · [语言选择](docs/images/language.png) · [SSH 认证设置](docs/images/authentication.png)
 
 ## 运行 Rust 版
 
@@ -28,6 +28,8 @@ open dist/WindTermPlus.app
 - 启动后可以直接在底部 Shell 输入命令。按 `⌘T` 在主区打开本地终端，或在右侧展开 `Shell sessions` 并双击 Shell 名称。
 - 按 `⌘N` 新建会话，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。拖动分隔线调整窗格大小。
 - 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
+- 界面默认使用英文。按 `⌘,`，选择 **Appearance → Language → 简体中文 → Apply**，当前窗口和 macOS 应用菜单会立即切换。选择「外观 → 语言 → English → 应用设置」可切回英文。
+- 在会话树右键选择 **Edit Session...**，打开 **SSH → Authentication** 设置认证方式和身份文件路径。**Session → Preferences → Default Session Settings...** 修改新会话使用的默认值。
 - 连接使用系统 OpenSSH。应用只保存明确选择保存的连接参数和偏好设置。密码和密钥口令由系统客户端在终端中询问。
 
 当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。

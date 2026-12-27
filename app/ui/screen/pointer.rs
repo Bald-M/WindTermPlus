@@ -9,7 +9,13 @@ struct State {
     last: Option<(usize, usize)>,
 }
 
-pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Session) {
+pub(super) fn interact(
+    ui: &Ui,
+    response: &egui::Response,
+    m: Metrics,
+    s: &Session,
+    prefs: &crate::Interface,
+) {
     let id = response.id.with("mouse");
     let mut state = ui.data_mut(|d| d.get_temp::<State>(id)).unwrap_or_default();
     let mode = if s.exited() { TermMode::NONE } else { s.mode() };
@@ -73,7 +79,9 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
         }
         if pressed && code == 0 && gutter(pos) {
             state.scrolling = true;
-        } else if (pressed && reports) || (!pressed && state.reporting == Some(code)) {
+        } else if (pressed && reports && prefs.mouse_buttons[code as usize])
+            || (!pressed && state.reporting == Some(code))
+        {
             s.write(input::mouse(mode, code + modifiers, x, y, !pressed));
             state.reporting = pressed.then_some(code);
         } else if code == 0 && pressed {
@@ -100,6 +108,12 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
                 sel.update(point, side);
             }
             state.selecting = false;
+            drop(grid);
+            if prefs.local_copy
+                && let Some(selection) = s.copy()
+            {
+                ui.ctx().copy_text(selection);
+            }
         }
     }
     if let Some(pos) = pos {
@@ -117,6 +131,7 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
             ));
         } else if (hover || state.reporting.is_some())
             && reports
+            && prefs.mouse_move
             && state.last != Some((x, y))
             && (mode.contains(TermMode::MOUSE_MOTION)
                 || (state.reporting.is_some() && mode.contains(TermMode::MOUSE_DRAG)))
@@ -162,11 +177,12 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
             state.wheel += wheel / m.cell.y;
             let lines = state.wheel.trunc().clamp(-60., 60.) as i32;
             state.wheel = state.wheel.fract();
-            if reports {
+            if reports && prefs.mouse_wheel {
                 let code = if lines > 0 { 64 } else { 65 };
                 let seq = input::mouse(mode, code + modifiers, x, y, false);
                 s.write(seq.repeat(lines.unsigned_abs() as usize));
-            } else if !mods.shift
+            } else if !reports
+                && !mods.shift
                 && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
             {
                 let key = if lines > 0 {

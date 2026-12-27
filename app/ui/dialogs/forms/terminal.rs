@@ -1,0 +1,391 @@
+use super::*;
+use crate::{KeyAction, TerminalOptions};
+use controls::Sheet;
+
+pub(super) fn terminal(s: &mut Sheet<'_>) {
+    let l = s.lang;
+    s.caption(0., 21., l.pick("&Answer back:", "应答字符串:"));
+    s.fixed(s.row(93., 9., s.width() - 93.), "", false);
+    s.fixed_check(
+        39.,
+        l.pick(
+            "&Use background color to erase screen",
+            "擦除屏幕时使用背景色",
+        ),
+        true,
+        l.pick(
+            "The terminal handles background color erase.",
+            "由终端处理背景色擦除。",
+        ),
+    );
+}
+
+pub(super) fn bell(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
+    let l = s.lang;
+    s.caption(0., 17., l.pick("Bell styles:", "响铃方式:"));
+    if s.radio(
+        s.row(0., 31., s.width()),
+        l.pick("&Mute", "静音"),
+        o.mute,
+        true,
+    ) {
+        o.mute = true;
+    }
+    if s.radio(
+        s.row(0., 61., s.width()),
+        l.pick("&Flash the terminal window", "闪烁终端窗口"),
+        !o.mute,
+        true,
+    ) {
+        o.mute = false;
+    }
+    s.locked_radio(
+        s.row(0., 91., s.width()),
+        l.pick("&Play the custom sound", "播放自定义声音"),
+        false,
+        s.note(),
+    );
+    s.display_path(s.row(0., 121., s.width()), "", true, s.note());
+    s.caption(
+        0.,
+        159.,
+        l.pick(
+            "Ignore bells received more than once within:",
+            "忽略以下时间内的重复响铃:",
+        ),
+    );
+    s.spin(
+        s.row(0., 173., s.width()),
+        &mut o.bell_interval,
+        0..=3600,
+        l.pick(" seconds", " 秒"),
+    );
+}
+
+pub(super) fn mode(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
+    let l = s.lang;
+    s.caption(0., 17., l.pick("Initial modes:", "初始模式:"));
+    s.check(
+        31.,
+        l.pick("&Auto Wrap Mode (DECAWM)", "自动换行模式 (DECAWM)"),
+        &mut o.wrap,
+    );
+    s.check(
+        61.,
+        l.pick("&New Line Mode (LNM)", "新行模式 (LNM)"),
+        &mut o.new_line,
+    );
+    s.fixed_check(
+        91.,
+        l.pick("&Reverse Screen Mode (DECSCNM)", "反色模式 (DECSCNM)"),
+        false,
+        s.note(),
+    );
+    for (y, caption, option) in [
+        (
+            129.,
+            l.pick("Cursor Keys mode (DECCKM):", "方向键模式 (DECCKM):"),
+            &mut o.cursor_keys,
+        ),
+        (
+            181.,
+            l.pick("Numeric keypad mode (DECNKM):", "数字键盘模式 (DECNKM):"),
+            &mut o.keypad,
+        ),
+    ] {
+        s.caption(0., y, caption);
+        if let Some(idx) = s.choices(
+            y + 14.,
+            &[l.pick("&Normal", "普通"), l.pick("&Application", "应用")],
+            usize::from(*option),
+        ) {
+            *option = idx == 1;
+        }
+    }
+}
+
+pub(super) fn keyboard(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
+    let l = s.lang;
+    let names = [
+        l.pick("&Automatic", "自动"),
+        l.pick("&Backspace", "退格"),
+        l.pick("&Delete", "删除"),
+    ];
+    for (y, caption, option) in [
+        (
+            17.,
+            l.pick("Backspace sends:", "退格键发送:"),
+            &mut o.backspace,
+        ),
+        (69., l.pick("Delete sends:", "删除键发送:"), &mut o.delete),
+    ] {
+        s.caption(0., y, caption);
+        if let Some(i) = s.choices(y + 14., &names, *option as usize) {
+            *option = [
+                KeyAction::Automatic,
+                KeyAction::Backspace,
+                KeyAction::Delete,
+            ][i];
+        }
+    }
+    s.caption(
+        0.,
+        121.,
+        l.pick("Modified other keys sends:", "其他修饰键发送:"),
+    );
+    s.locked_radio(
+        s.row(0., 135., 205.),
+        l.pick("&XTerm format", "XTerm 格式"),
+        true,
+        s.note(),
+    );
+    s.locked_radio(
+        s.row(205., 135., s.width() - 205.),
+        l.pick("&Fixterm format", "Fixterm 格式"),
+        false,
+        s.note(),
+    );
+    s.caption(
+        0.,
+        173.,
+        l.pick("&Alt modifier key sends:", "Alt 修饰键发送:"),
+    );
+    s.fixed(
+        s.row(0., 187., s.width()),
+        l.pick("8-bit characters", "8 位字符"),
+        true,
+    );
+    s.caption(
+        0.,
+        224.,
+        l.pick("&Meta modifier key sends:", "Meta 修饰键发送:"),
+    );
+    s.fixed(
+        s.row(0., 238., s.width()),
+        l.pick("Characters preceded by ESC", "以 ESC 开头的字符"),
+        true,
+    );
+}
+
+pub(super) fn security(s: &mut Sheet<'_>) {
+    let l = s.lang;
+    for (y, title) in [
+        (
+            17.,
+            l.pick(
+                "When the remote wants to read the clipboard:",
+                "当远程主机想要读取剪贴板时:",
+            ),
+        ),
+        (
+            69.,
+            l.pick(
+                "When the remote wants to overwrite the clipboard:",
+                "当远程主机想要覆盖剪贴板时:",
+            ),
+        ),
+    ] {
+        s.caption(0., y, title);
+        for (i, name) in [
+            l.pick("&Ask", "询问"),
+            l.pick("&Allow", "允许"),
+            l.pick("&Forbid", "禁止"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.locked_radio(
+                s.row(
+                    (i as f32 * (s.width() + 6.) / 3.).round(),
+                    y + 14.,
+                    (s.width() + 6.) / 3. - 6.,
+                ),
+                name,
+                i == 2,
+                l.pick(
+                    "OSC 52 clipboard access is disabled.",
+                    "已禁用 OSC 52 剪贴板访问。",
+                ),
+            );
+        }
+    }
+}
+
+pub(super) fn logging(s: &mut Sheet<'_>) {
+    let l = s.lang;
+    let note = l.pick(
+        "Terminal output is kept in memory only. No logs are written.",
+        "终端内容仅保留在内存中，不写入日志。",
+    );
+    s.caption(0., 17., l.pick("Log types:", "日志类型:"));
+    for (i, name) in [
+        l.pick("Log &nothing", "不记录"),
+        l.pick("Log &printable output", "记录可打印输出"),
+        l.pick("Log &all session output", "记录所有会话输出"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.locked_radio(
+            s.row(0., 31. + i as f32 * 30., s.width()),
+            name,
+            i == 0,
+            note,
+        );
+    }
+    s.caption(0., 129., l.pick("Log options:", "日志选项:"));
+    for (y, name) in [
+        (143., l.pick("&Overwrite log file", "覆盖日志文件")),
+        (173., l.pick("&Append log file", "追加日志文件")),
+    ] {
+        s.radio(s.row(0., y, s.width()), name, false, false);
+    }
+    s.caption(0., 211., l.pick("Log &file name:", "日志文件名:"));
+    s.display_path(
+        s.row(0., 225., s.width()),
+        "%n_%Y-%m-%d_%H-%M-%S.log",
+        true,
+        note,
+    );
+    for (y, name, val) in [
+        (255., l.pick("Log &maximum size:", "日志最大大小:"), "∞"),
+        (
+            285.,
+            l.pick("Log &content pattern:", "日志内容格式:"),
+            "[%Y-%m-%d %H:%M:%S] %v",
+        ),
+    ] {
+        s.caption(0., y + 12., name);
+        let r = s.row(150., y, s.width() - 150.);
+        s.readout(r, val, false);
+        if y == 255. {
+            s.arrows(r);
+        }
+        s.explain(r, note);
+    }
+}
+
+pub(super) fn window(
+    s: &mut Sheet<'_>,
+    o: &mut TerminalOptions,
+    scrollback: usize,
+    cursor: crate::Cursor,
+) {
+    let l = s.lang;
+
+    for (i, name, val) in [
+        (0, l.pick("&Columns:", "列数:"), "80"),
+        (1, l.pick("&Rows:", "行数:"), "24"),
+    ] {
+        let r = s.row(150., 9. + i as f32 * 30., s.width() - 150.);
+        s.caption(0., 21. + i as f32 * 30., name);
+        s.readout(r, val, false);
+        s.arrows(r);
+        s.explain(
+            r,
+            l.pick(
+                "Rows and columns adapt to the size of the pane.",
+                "行数和列数根据窗格大小自动调整。",
+            ),
+        );
+    }
+    s.caption(0., 81., l.pick("&Lines of scrollback:", "回滚历史行数:"));
+    let history = o.scrollback.unwrap_or(scrollback);
+    let rect = s.row(150., 69., s.width() - 150.);
+    let mut amount = history as f32;
+    s.number(rect, &mut amount, 100.0..=100000., 1., "");
+    if amount as usize != history {
+        o.scrollback = Some(amount as usize);
+    }
+    s.caption(0., 110.5, l.pick("Caret &Style:", "光标样式:"));
+    let variants = [
+        crate::Cursor::Block,
+        crate::Cursor::Bar,
+        crate::Cursor::Underline,
+    ];
+    let current = variants
+        .iter()
+        .position(|v| *v == o.cursor.unwrap_or(cursor))
+        .unwrap_or(0);
+    if let Some(i) = s.combo(
+        s.row(150., 99., s.width() - 150.),
+        &["block", "bar", "underline"],
+        current,
+    ) {
+        o.cursor = Some(variants[i]);
+    }
+    s.caption(0., 136., l.pick("Timestamp of lines:", "行时间戳:"));
+    for (y, name, value) in [
+        (150., l.pick("&Time format:", "时间格式:"), "[HH:mm:ss]"),
+        (
+            180.,
+            l.pick("&Datetime format:", "日期时间格式:"),
+            "yyyy-MM-dd HH:mm:ss",
+        ),
+    ] {
+        s.caption(0., y + 12., name);
+        s.fixed(s.row(150., y, s.width() - 150.), value, false);
+    }
+    s.caption(
+        0.,
+        218.,
+        l.pick("Roll the &mouse wheel to scroll:", "滚动鼠标滚轮时滚动:"),
+    );
+    s.fixed(s.row(0., 232., s.width()), "1", false);
+    s.arrows(s.row(0., 232., s.width()));
+    s.caption(
+        0.,
+        270.,
+        l.pick("When window is resized:", "当窗口大小改变时:"),
+    );
+    s.fixed_check(
+        284.,
+        l.pick(
+            "&Adjust the window rows and columns",
+            "调整窗口的行数和列数",
+        ),
+        true,
+        l.pick("Always fit the current pane.", "始终适配当前窗格。"),
+    );
+    s.caption(
+        0.,
+        322.,
+        l.pick("When remote title is changed:", "当远程标题改变时:"),
+    );
+    s.check(
+        336.,
+        l.pick("Change the &tab title", "更改标签标题"),
+        &mut o.follow_title,
+    );
+}
+
+pub(super) fn selection(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
+    let l = s.lang;
+    let mut value = o
+        .separators
+        .clone()
+        .unwrap_or_else(|| TerminalOptions::WORD_SEPARATORS.into());
+    s.caption(0., 17., l.pick("Word &Separators:", "单词分隔符:"));
+    if s.edit(s.row(0., 31., s.width()), &mut value, "", false)
+        .changed()
+    {
+        o.separators = (value != TerminalOptions::WORD_SEPARATORS).then(|| value.clone());
+    }
+    s.caption(
+        0.,
+        69.,
+        l.pick(
+            "Word Separators For &Alternate Screen:",
+            "备用屏幕单词分隔符:",
+        ),
+    );
+    let field = s.row(0., 83., s.width());
+    s.readout(field, &value, false);
+    s.explain(
+        field,
+        l.pick(
+            "Both screens use the same separators.",
+            "两个屏幕共用相同的分隔符。",
+        ),
+    );
+}

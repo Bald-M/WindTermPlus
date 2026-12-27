@@ -1,3 +1,5 @@
+mod options;
+pub use options::{KeyAction, Platform, SessionIcon, SessionOptions, TerminalOptions};
 use serde::{Deserialize, Serialize};
 use std::{env, net::Ipv6Addr, path::PathBuf};
 
@@ -10,6 +12,8 @@ pub struct Server {
     pub user: String,
     pub port: String,
     pub identity: String,
+    #[serde(skip_serializing_if = "SessionOptions::is_default")]
+    pub options: Box<SessionOptions>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub group: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -49,12 +53,37 @@ impl Server {
             user: self.user.trim().into(),
             port: self.port.trim().into(),
             identity: self.identity.trim().into(),
+            options: self.options.clone(),
             group: self.group.trim().into(),
             description: self.description.trim().into(),
         }
     }
 
     pub fn args(&self, protocol: Protocol) -> Result<Vec<String>, String> {
+        self.args_in(protocol, crate::Language::English)
+    }
+
+    pub(crate) fn identity_path(&self, lang: crate::Language) -> Result<Option<PathBuf>, String> {
+        if self.identity.is_empty() {
+            return Ok(None);
+        }
+        let path = expand_home(&self.identity);
+        if !path.is_absolute() || !path.is_file() {
+            return Err(lang.pick("Identity file not found. Choose a file or leave it empty to use the SSH configuration.", "找不到指定的身份文件，请选择文件或留空使用 SSH 默认配置").into());
+        }
+        Ok(Some(path))
+    }
+
+    pub(crate) fn args_in(
+        &self,
+        protocol: Protocol,
+        lang: crate::Language,
+    ) -> Result<Vec<String>, String> {
+        if protocol == Protocol::Sftp && !self.options.sftp {
+            return Err(lang
+                .pick("SFTP is disabled for this session.", "此会话未启用 SFTP。")
+                .into());
+        }
         let valid = |s: &str| {
             !s.starts_with('-')
                 && s.bytes()
@@ -67,10 +96,15 @@ impl Server {
             .unwrap_or(&self.host);
         let ipv6 = host.parse::<Ipv6Addr>().is_ok();
         if host.is_empty() || (!ipv6 && !valid(&self.host)) {
-            return Err("请填写主机名、SSH 别名或 IP 地址，端口请单独填写".into());
+            return Err(lang
+                .pick(
+                    "Enter a host name, SSH alias or IP address. Enter the port separately.",
+                    "请填写主机名、SSH 别名或 IP 地址，端口请单独填写",
+                )
+                .into());
         }
         if !valid(&self.user) {
-            return Err("用户名只能包含字母、数字、下划线、点和连字符，不能以连字符开头".into());
+            return Err(lang.pick("Use letters, digits, underscores, dots or hyphens for the user name. Do not start with a hyphen.", "用户名只能包含字母、数字、下划线、点和连字符，不能以连字符开头").into());
         }
         let mut args = Vec::new();
         if !self.port.is_empty() {
@@ -79,7 +113,10 @@ impl Server {
                 .parse::<u16>()
                 .ok()
                 .filter(|p| *p > 0)
-                .ok_or("端口必须是 1 到 65535 之间的整数")?;
+                .ok_or(lang.pick(
+                    "The port must be an integer between 1 and 65535.",
+                    "端口必须是 1 到 65535 之间的整数",
+                ))?;
             args.push(
                 if protocol == Protocol::Ssh {
                     "-p"
@@ -90,13 +127,10 @@ impl Server {
             );
             args.push(port.to_string());
         }
-        if !self.identity.is_empty() {
-            let path = expand_home(&self.identity);
-            if !path.is_absolute() || !path.is_file() {
-                return Err("找不到指定的身份文件，请选择文件或留空使用 SSH 默认配置".into());
-            }
+        if let Some(path) = self.identity_path(lang)? {
             args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
         }
+        self.options.append(&mut args, protocol, lang)?;
         let mut destination = if ipv6 && protocol == Protocol::Sftp {
             format!("[{host}]")
         } else {
@@ -177,7 +211,7 @@ impl Shell {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    Local(Shell, PathBuf),
+    Local(Shell, PathBuf, TerminalOptions),
     Remote(Protocol, Server),
 }
 
@@ -189,30 +223,62 @@ pub struct Launch {
 }
 
 impl Target {
+    pub fn terminal_options(&self) -> &TerminalOptions {
+        match self {
+            Self::Local(_, _, options) => options,
+            Self::Remote(_, server) => &server.options.terminal,
+        }
+    }
+
+    pub fn show_sysmon(&self) -> bool {
+        self.terminal_options()
+            .sysmon
+            .unwrap_or(matches!(self, Self::Local(..)))
+    }
+
+    /// Only an SSH pane with file transfers enabled can open a companion SFTP pane.
+    pub(crate) fn sftp_source(&self) -> Option<&Server> {
+        match self {
+            Self::Remote(Protocol::Ssh, server) if server.options.sftp => Some(server),
+            _ => None,
+        }
+    }
+
     pub fn name(&self) -> String {
         match self {
-            Self::Local(shell, _) => shell.label(),
+            Self::Local(shell, ..) => shell.label(),
             Self::Remote(Protocol::Ssh, server) => server.label().to_owned(),
             Self::Remote(Protocol::Sftp, server) => format!("SFTP · {}", server.label()),
         }
     }
 
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self, lang: crate::Language) -> &'static str {
         match self {
-            Self::Local(..) => "本地",
+            Self::Local(..) => lang.pick("Local", "本地"),
             Self::Remote(protocol, _) => protocol.label(),
         }
     }
 
-    pub fn launch(&self) -> Result<Launch, String> {
+    pub fn launch(&self, lang: crate::Language) -> Result<Launch, String> {
         match self {
-            Self::Local(shell, cwd) => {
+            Self::Local(shell, cwd, _) => {
                 if !cwd.is_absolute() || !cwd.is_dir() {
-                    return Err("启动目录不存在或不是绝对路径".into());
+                    return Err(lang
+                        .pick(
+                            "The start directory must be an existing absolute path.",
+                            "启动目录不存在或不是绝对路径",
+                        )
+                        .into());
                 }
                 // Alacritty's Unix child ignores chdir errors. Stat an entry inside
                 // the directory to check search permission without listing it.
-                std::fs::metadata(cwd.join(".")).map_err(|e| format!("无法进入启动目录 · {e}"))?;
+                std::fs::metadata(cwd.join(".")).map_err(|e| {
+                    crate::language::local_format!(
+                        lang,
+                        "Cannot open the start directory · {e}",
+                        "无法进入启动目录 · {e}"
+                    )
+                })?;
                 Ok(Launch {
                     program: shell.path(),
                     args: vec!["-l".into()],
@@ -225,7 +291,7 @@ impl Target {
                     Protocol::Sftp => "/usr/bin/sftp",
                 }
                 .into(),
-                args: server.args(*protocol)?,
+                args: server.args_in(*protocol, lang)?,
                 cwd: home(),
             }),
         }
@@ -322,7 +388,9 @@ mod client_tests {
             port: "2222".into(),
             ..Default::default()
         };
-        let launch = Target::Remote(Protocol::Ssh, server).launch().unwrap();
+        let launch = Target::Remote(Protocol::Ssh, server)
+            .launch(crate::Language::default())
+            .unwrap();
         let out = std::process::Command::new(launch.program)
             .args(["-F", "/dev/null", "-G"])
             .args(launch.args)
@@ -345,7 +413,35 @@ mod client_tests {
         if std::fs::metadata(blocked.join(".")).is_ok() {
             return; // A privileged account may still enter the directory.
         }
-        let target = Target::Local(Shell::Sh, blocked);
-        assert!(target.launch().is_err());
+        let target = Target::Local(Shell::Sh, blocked, Default::default());
+        assert!(target.launch(crate::Language::default()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod advanced_tests {
+    use super::*;
+    #[test]
+    fn disabling_authentication_methods_restricts_both_clients_without_affecting_host_key_checks() {
+        let profile:Server=serde_json::from_str(r#"{"host":"node.test","options":{"password":false,"public_key":false,"interactive":false,"gssapi":false,"agent":false,"keepalive":60,"timeout":20}}"#).unwrap();
+        for protocol in [Protocol::Ssh, Protocol::Sftp] {
+            let args = profile.args(protocol).unwrap();
+            for option in [
+                "PasswordAuthentication=no",
+                "PubkeyAuthentication=no",
+                "KbdInteractiveAuthentication=no",
+                "GSSAPIAuthentication=no",
+                "IdentityAgent=none",
+                "ServerAliveInterval=60",
+                "ConnectTimeout=20",
+            ] {
+                assert!(
+                    args.windows(2).any(|pair| pair == ["-o", option]),
+                    "missing {option}"
+                );
+            }
+            assert!(!args.iter().any(|a| a.contains("HostKeyChecking=no")));
+            assert_eq!(args[args.len() - 2..], ["--", "node.test"]);
+        }
     }
 }

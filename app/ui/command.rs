@@ -22,7 +22,11 @@ pub(super) enum Command {
     NewShell(Shell),
     Folder,
     Connect,
+    #[cfg(target_os = "macos")]
+    ProfilesDirectory,
+    EditDefaults,
     Edit(usize),
+    Delete(usize),
     Saved(usize, Protocol),
     Sftp,
     Upload,
@@ -106,6 +110,7 @@ pub(super) fn review_paste(text: &str) -> bool {
 }
 impl TerminalApp {
     pub(super) fn run(&mut self, ctx: &Context, cmd: Command) {
+        let lang = self.cfg.language;
         use Command::*;
         let active = self.desk.active_id();
         match cmd {
@@ -114,10 +119,17 @@ impl TerminalApp {
             Folder => {
                 #[cfg(target_os = "macos")]
                 if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("选择终端的工作目录")
+                    .set_title(lang.pick(
+                        "Choose the terminal working directory",
+                        "选择终端的工作目录",
+                    ))
                     .pick_folder()
                 {
-                    self.open(ctx, Target::Local(self.cfg.shell, dir), None);
+                    self.open(
+                        ctx,
+                        Target::Local(self.cfg.shell, dir, self.cfg.session_defaults.local.clone()),
+                        None,
+                    );
                 }
                 #[cfg(not(target_os = "macos"))]
                 self.run(ctx, Settings);
@@ -172,27 +184,59 @@ impl TerminalApp {
                     });
                 }
             }
-            Connect | Edit(_) => {
-                let index = if let Edit(i) = cmd { Some(i) } else { None };
-                let draft = index
-                    .and_then(|i| self.cfg.servers.get(i))
-                    .cloned()
-                    .unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            ProfilesDirectory => {
+                if let Some(dir) = self.path.as_ref().and_then(|path| path.parent())
+                    && !std::process::Command::new("/usr/bin/open")
+                        .arg(dir)
+                        .status()
+                        .is_ok_and(|status| status.success())
+                {
+                    self.dialog = Some(Dialog::Error(
+                        lang.pick(
+                            "Could not open the profiles directory in Finder.",
+                            "无法在访达中打开配置目录。",
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            Connect | Edit(_) | EditDefaults => {
+                let (mode, draft) = match cmd {
+                    Edit(i) => {
+                        let Some(server) = self.cfg.servers.get(i) else {
+                            return;
+                        };
+                        (SessionEdit::Saved(i), server.clone())
+                    }
+                    EditDefaults => (
+                        SessionEdit::Defaults { parent: None },
+                        self.cfg.session_defaults.draft(),
+                    ),
+                    _ => (SessionEdit::New, self.cfg.session_defaults.draft()),
+                };
                 self.dialog = Some(Dialog::Server {
-                    form: dialogs::ConnectionForm::new(&self.cfg),
-                    index,
+                    form: Box::new(dialogs::ConnectionForm::new(&self.cfg)),
+                    mode,
                     draft,
                     error: String::new(),
                     focus: true,
                 });
             }
+            Delete(i) => {
+                if i < self.cfg.servers.len() {
+                    self.dialog = Some(Dialog::Delete(i))
+                }
+            }
             Saved(index, protocol) => {
-                if let Some(server) = self.cfg.servers.get(index) {
+                if let Some(server) = self.cfg.servers.get(index)
+                    && (protocol != Protocol::Sftp || server.options.sftp)
+                {
                     self.open(ctx, Target::Remote(protocol, server.clone()), None);
                 }
             }
             Sftp => {
-                if let Some(Target::Remote(_, server)) = self.desk.active().map(|p| &p.target) {
+                if let Some(server) = self.desk.active().and_then(|p| p.target.sftp_source()) {
                     self.open(ctx, Target::Remote(Protocol::Sftp, server.clone()), None);
                 }
             }
@@ -275,7 +319,7 @@ impl TerminalApp {
                 } else {
                     self.desk.panes[&id].live()
                 };
-                if live {
+                if live && self.cfg.interface.confirm_tab {
                     self.dialog = Some(Dialog::ConfirmClose(Some((id, whole))));
                 } else {
                     self.close(id, whole);
@@ -291,7 +335,7 @@ impl TerminalApp {
                 }
             }
             Quit => {
-                if self.desk.panes.values().any(Pane::live) {
+                if self.cfg.interface.confirm_quit && self.desk.panes.values().any(Pane::live) {
                     self.dialog = Some(Dialog::ConfirmClose(None));
                 } else {
                     self.quit(ctx);
@@ -303,7 +347,6 @@ impl TerminalApp {
                     page: Default::default(),
                     draft: self.cfg.clone(),
                     error: String::new(),
-                    parent: None,
                 })
             }
             Find => {
@@ -318,7 +361,7 @@ impl TerminalApp {
                     .filter(|s| !s.is_empty())
                 {
                     ctx.copy_text(text);
-                    self.notify("已复制选中内容");
+                    self.notify(lang.pick("Selection copied", "已复制选中内容"));
                 }
             }
             Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),

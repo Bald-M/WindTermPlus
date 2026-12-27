@@ -10,10 +10,14 @@ struct Entry {
     size: Option<u64>,
 }
 
-fn list(path: &Path, hidden: bool) -> Result<Vec<Entry>, String> {
+fn list(path: &Path, hidden: bool, lang: crate::Language) -> Result<Vec<Entry>, String> {
     let mut entries = Vec::new();
-    for item in fs::read_dir(path).map_err(|e| format!("无法读取目录 · {e}"))? {
-        let item = item.map_err(|e| format!("无法读取条目 · {e}"))?;
+    for item in fs::read_dir(path).map_err(|e| {
+        crate::language::local_format!(lang, "Cannot read directory · {e}", "无法读取目录 · {e}")
+    })? {
+        let item = item.map_err(|e| {
+            crate::language::local_format!(lang, "Cannot read entry · {e}", "无法读取条目 · {e}")
+        })?;
         if !hidden && item.file_name().as_encoded_bytes().starts_with(b".") {
             continue;
         }
@@ -93,6 +97,15 @@ pub(super) struct Files {
 }
 
 impl Files {
+    pub(super) fn set_hidden(&mut self, ctx: &Context, hidden: bool) {
+        if hidden != self.hidden {
+            self.hidden = hidden;
+            if !self.directory.as_os_str().is_empty() {
+                self.visit(ctx, self.directory.clone());
+            }
+        }
+    }
+
     // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
         self.directory = path;
@@ -114,12 +127,12 @@ impl Files {
         let path = self.directory.clone();
         let hidden = self.hidden;
         std::thread::spawn(move || {
-            let _ = tx.send(list(&path, hidden));
+            let _ = tx.send(list(&path, hidden, crate::Language::current(&ctx)));
             ctx.request_repaint();
         });
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, lang: crate::Language) {
         if let Some(rx) = &self.loading {
             let result = rx.try_recv();
             if matches!(result, Err(mpsc::TryRecvError::Empty)) {
@@ -139,7 +152,9 @@ impl Files {
                     self.entries = entries;
                 }
                 Ok(Err(e)) => self.error = Some(e),
-                Err(_) => self.error = Some("读取目录失败".into()),
+                Err(_) => {
+                    self.error = Some(lang.pick("Failed to read directory", "读取目录失败").into())
+                }
             }
         }
     }
@@ -153,10 +168,11 @@ impl TerminalApp {
         mut rect: Rect,
         pending: &mut Option<Command>,
     ) {
+        let lang = crate::Language::current(ui.ctx());
         let main = self.desk.current(Group::Main).map(|tab| tab.active);
         let pane = main.map(|id| &self.desk.panes[&id]);
         let local = pane.and_then(|pane| match &pane.target {
-            Target::Local(_, path) if pane.session.is_ok() => Some(path),
+            Target::Local(_, path, _) if pane.session.is_ok() => Some(path),
             _ => None,
         });
         let files = &mut self.files;
@@ -179,25 +195,26 @@ impl TerminalApp {
         if local.is_some() {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
+            let input = edit.with_max_x(edit.right() - 24.);
             let mut short = String::new();
             if !focused {
-                let limit = (edit.width() / 7.3).floor() as usize;
+                let limit = (input.width() / 7.1875).floor() as usize;
                 let suffix = files
                     .path
                     .chars()
                     .count()
-                    .saturating_sub(limit.saturating_sub(2));
+                    .saturating_sub(limit.saturating_sub(1));
                 short.extend(files.path.chars().skip(suffix));
                 if !short.ends_with('/') {
                     short.push('/');
                 }
             }
             let response = ui.place(
-                edit,
+                input,
                 egui::TextEdit::singleline(if focused { &mut files.path } else { &mut short })
                     .id(id)
                     .frame(false)
-                    .desired_width(edit.width())
+                    .desired_width(input.width() - 4.)
                     .margin(egui::Margin::symmetric(2, 2))
                     .char_limit(4096),
             );
@@ -206,7 +223,18 @@ impl TerminalApp {
                 0.,
                 if focused { p.accent } else { p.line },
             );
-            if response.lost_focus() {
+            let clear = tool(
+                ui,
+                p,
+                edit.right_center() - vec2(13., 0.),
+                ico::BACKSPACE,
+                lang.pick("Clear path", "清空路径"),
+                15.,
+            );
+            if clear.clicked() {
+                files.path.clear();
+                response.request_focus();
+            } else if response.lost_focus() {
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
                     let path = crate::connection::expand_home(files.path.trim());
                     visit = Some(files.directory.join(path));
@@ -223,47 +251,103 @@ impl TerminalApp {
             );
             text(
                 ui,
-                edit.left_center() + vec2(3., 0.),
+                edit.left_center() + vec2(4., -0.5),
                 Align2::LEFT_CENTER,
-                "筛选",
+                lang.pick("Filter", "筛选"),
                 12.,
-                if p.dark {
-                    p.muted.gamma_multiply(0.5)
-                } else {
-                    p.text
-                },
+                if p.dark { p.line } else { p.text },
             );
         }
-        if tool(ui, p, at(80.), ico::ARROW_UP, "上层目录", 15.).clicked() {
+        if tool(
+            ui,
+            p,
+            at(80.),
+            ico::ARROW_UP,
+            lang.pick("Parent Directory", "上层目录"),
+            15.,
+        )
+        .clicked()
+        {
             visit = files.directory.parent().map(Path::to_owned);
         }
-        let dirs = tool(ui, p, at(62.), ico::CARET_DOWN, "选择目录", 11.);
+        let dirs = tool(
+            ui,
+            p,
+            at(62.),
+            ico::CARET_DOWN,
+            lang.pick("Select Directory", "选择目录"),
+            11.,
+        );
         egui::Popup::menu(&dirs).show(|ui| {
             if let Some(start) = local
-                && ui.button("会话起始目录").clicked()
+                && ui
+                    .button(lang.pick("Session Directory", "会话起始目录"))
+                    .clicked()
             {
                 visit = Some(start.clone());
                 ui.close();
             }
-            menu_items(ui, pending, &[("在文件夹中打开…", Command::Folder)]);
+            menu_items(
+                ui,
+                pending,
+                &[(
+                    lang.pick("Open in Folder...", "在文件夹中打开…"),
+                    Command::Folder,
+                )],
+            );
         });
-        if tool(ui, p, at(43.), ico::ARROWS_CLOCKWISE, "刷新", 16.).clicked() && local.is_some() {
+        if tool(
+            ui,
+            p,
+            at(43.),
+            ico::ARROWS_CLOCKWISE,
+            lang.pick("Refresh", "刷新"),
+            16.,
+        )
+        .clicked()
+            && local.is_some()
+        {
             visit = Some(files.directory.clone());
         }
-        let more = tool(ui, p, at(16.), ico::DOTS_THREE_VERTICAL, "更多", 16.);
+        let more = tool(
+            ui,
+            p,
+            at(16.),
+            ico::DOTS_THREE_VERTICAL,
+            lang.pick("More", "更多"),
+            16.,
+        );
         egui::Popup::menu(&more).show(|ui| {
-            if local.is_some() && ui.checkbox(&mut files.hidden, "显示隐藏项").changed() {
+            if local.is_some()
+                && ui
+                    .checkbox(
+                        &mut files.hidden,
+                        lang.pick("Show Hidden Files", "显示隐藏项"),
+                    )
+                    .changed()
+            {
                 visit = Some(files.directory.clone());
             }
-            menu_items(ui, pending, &[("在文件夹中打开…", Command::Folder)]);
+            menu_items(
+                ui,
+                pending,
+                &[(
+                    lang.pick("Open in Folder...", "在文件夹中打开…"),
+                    Command::Folder,
+                )],
+            );
         });
         if let Some(dir) = visit {
             files.visit(ui.ctx(), dir);
         }
         if local.is_none() {
             let action = match pane.map(|p| &p.target) {
-                Some(Target::Remote(Protocol::Ssh, _)) => Some(("打开 SFTP", Command::Sftp)),
-                Some(Target::Remote(Protocol::Sftp, _)) => Some(("上传文件…", Command::Upload)),
+                Some(target) if target.sftp_source().is_some() => {
+                    Some((lang.pick("Open SFTP", "打开 SFTP"), Command::Sftp))
+                }
+                Some(Target::Remote(Protocol::Sftp, _)) => {
+                    Some((lang.pick("Upload File...", "上传文件…"), Command::Upload))
+                }
                 _ => None,
             };
             if let (Some((label, cmd)), Some(id)) = (action, main) {
@@ -274,7 +358,10 @@ impl TerminalApp {
                 }
                 if cmd == Command::Upload
                     && ui
-                        .place(r.translate(vec2(0., 26.)), egui::Button::new("下载文件…"))
+                        .place(
+                            r.translate(vec2(0., 26.)),
+                            egui::Button::new(lang.pick("Download File...", "下载文件…")),
+                        )
                         .clicked()
                 {
                     self.run(ui.ctx(), Command::Focus(id));
@@ -285,22 +372,28 @@ impl TerminalApp {
                     ui,
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    "没有可用的文件管理器",
+                    lang.pick("No filer available", "没有可用的文件管理器"),
                     12.,
                     p.text,
                 );
             }
             return;
         }
-        files.poll();
+        files.poll(lang);
         ui.painter().rect_filled(rect, 0., p.canvas);
         let foot = bottom(&mut rect, 30.);
         let status = if files.loading.is_some() {
-            "正在读取…".to_owned()
+            lang.pick("Loading...", "正在读取…").to_owned()
         } else if files.total_size > 0 {
-            format!("{} 项 {}", files.entries.len(), bytes(files.total_size))
+            crate::language::local_format!(
+                lang,
+                "{} items  {}",
+                "{} 项 {}",
+                files.entries.len(),
+                bytes(files.total_size)
+            )
         } else {
-            format!("{} 项", files.entries.len())
+            crate::language::local_format!(lang, "{} items", "{} 项", files.entries.len())
         };
         clipped(
             ui,
@@ -312,18 +405,18 @@ impl TerminalApp {
         let open = tool(
             ui,
             p,
-            foot.right_center() - vec2(66., 0.),
+            foot.right_center() - vec2(68., 1.),
             ico::FOLDER_OPEN,
-            "在此目录打开本地终端",
+            lang.pick("Open Local Shell Here", "在此目录打开本地终端"),
             16.,
         )
         .clicked();
         if tool(
             ui,
             p,
-            foot.right_center() - vec2(41., 0.),
+            foot.right_center() - vec2(42., 1.),
             ico::MAP_PIN,
-            "复制目录路径",
+            lang.pick("Copy Directory Path", "复制目录路径"),
             15.,
         )
         .clicked()
@@ -334,9 +427,9 @@ impl TerminalApp {
         if tool(
             ui,
             p,
-            foot.right_center() - vec2(16., 0.),
+            foot.right_center() - vec2(16., 1.),
             ico::MAP_PIN_LINE,
-            "返回会话起始目录",
+            lang.pick("Go to Session Directory", "返回会话起始目录"),
             15.,
         )
         .clicked()
@@ -349,7 +442,15 @@ impl TerminalApp {
         }
         if open {
             let path = files.directory.clone();
-            self.open(ui.ctx(), Target::Local(self.cfg.shell, path), None);
+            self.open(
+                ui.ctx(),
+                Target::Local(
+                    self.cfg.shell,
+                    path,
+                    self.cfg.session_defaults.local.clone(),
+                ),
+                None,
+            );
         } else if let (Some(path), Some(id)) = (insert, main) {
             self.run(ui.ctx(), Command::Focus(id));
             self.insert_paths(vec![path]);
@@ -364,6 +465,7 @@ impl Files {
         p: Palette,
         mut rect: Rect,
     ) -> (Option<PathBuf>, Option<PathBuf>) {
+        let lang = crate::Language::current(ui.ctx());
         let mut insert = None;
         let mut enter = None;
         let header = top(&mut rect, 20.);
@@ -437,12 +539,12 @@ impl Files {
                         );
                     }
                     r.on_hover_text(label).context_menu(|ui| {
-                        if ui.button("复制路径").clicked() {
+                        if ui.button(lang.pick("Copy Path", "复制路径")).clicked() {
                             ui.ctx()
                                 .copy_text(entry.path.to_string_lossy().into_owned());
                             ui.close()
                         }
-                        if ui.button("插入路径").clicked() {
+                        if ui.button(lang.pick("Insert Path", "插入路径")).clicked() {
                             insert = Some(entry.path.clone());
                             ui.close();
                         }
@@ -451,9 +553,13 @@ impl Files {
             });
         let mut x = header.left() - output.state.offset.x;
         for (column, label, width) in [
-            (Column::Name, "名称", name_width),
-            (Column::Modified, "修改时间", 142.),
-            (Column::Size, "大小", table_width - name_width - 142.),
+            (Column::Name, lang.pick("Name", "名称"), name_width),
+            (Column::Modified, lang.pick("Modified", "修改时间"), 142.),
+            (
+                Column::Size,
+                lang.pick("Size", "大小"),
+                table_width - name_width - 142.,
+            ),
         ] {
             let area =
                 Rect::from_min_size(egui::pos2(x, header.top()), vec2(width, header.height()));
@@ -509,12 +615,17 @@ mod tests {
         fs::write(dir.path().join("a"), "data").unwrap();
         fs::create_dir(dir.path().join("folder")).unwrap();
         fs::write(dir.path().join(".hidden"), "data").unwrap();
-        let entries = list(dir.path(), false).unwrap();
+        let entries = list(dir.path(), false, crate::Language::default()).unwrap();
         assert_eq!(entries.len(), 2);
         assert!(entries[0].directory && entries[0].path.ends_with("folder"));
         assert!(!entries[1].directory && entries[1].path.ends_with("a"));
-        assert_eq!(list(dir.path(), true).unwrap().len(), 3);
-        assert!(list(&entries[1].path, false).is_err());
+        assert_eq!(
+            list(dir.path(), true, crate::Language::default())
+                .unwrap()
+                .len(),
+            3
+        );
+        assert!(list(&entries[1].path, false, crate::Language::default()).is_err());
     }
 
     #[test]
@@ -536,7 +647,7 @@ mod tests {
         assert!(tx.send(Err("stale".into())).is_ok());
         let deadline = Instant::now() + Duration::from_secs(4);
         while files.loading.is_some() && Instant::now() < deadline {
-            files.poll();
+            files.poll(crate::Language::default());
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(files.directory, latest);
@@ -555,7 +666,7 @@ mod tests {
             files.visit(&ctx, b.clone());
             let deadline = Instant::now() + Duration::from_secs(4);
             while files.loading.is_some() && Instant::now() < deadline {
-                files.poll();
+                files.poll(crate::Language::default());
                 std::thread::sleep(Duration::from_millis(1));
             }
             assert_eq!(files.directory, b);

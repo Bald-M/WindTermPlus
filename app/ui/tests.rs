@@ -3,11 +3,21 @@ use crate::{connection::Launch, session::size};
 use egui::{Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
 fn desk(program: &str, args: &[&str], cwd: PathBuf) -> (Context, TerminalApp) {
+    desk_in(program, args, cwd, crate::Language::SimplifiedChinese)
+}
+
+fn desk_in(
+    program: &str,
+    args: &[&str],
+    cwd: PathBuf,
+    language: crate::Language,
+) -> (Context, TerminalApp) {
     let ctx = Context::default();
     // No login profile or user configuration is involved.
     let mut app = TerminalApp::start(
         &ctx,
         Settings {
+            language,
             start_dir: "invalid".into(),
             ..Default::default()
         },
@@ -267,6 +277,77 @@ fn label_rect(output: &egui::FullOutput, label: &str) -> Option<Rect> {
         }
         _ => None,
     })
+}
+
+#[test]
+fn english_ui_switches_language_on_apply_without_restarting_the_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::default(),
+    );
+    app.path = Some(temp.path().join("prefs.json"));
+    // A disconnected drive in a previously saved profile must not prevent
+    // changing the UI language, or cause a fallback directory to be saved.
+    app.cfg.start_dir = temp.path().join("unmounted").to_string_lossy().into_owned();
+    let id = app.desk.active_id();
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let initial = window_frame(&ctx, &mut app, vec![]);
+    for name in [
+        "Session",
+        "Explorer",
+        "Filer",
+        "Outline",
+        "No session opened",
+        "Shell sessions",
+        "Ready",
+    ] {
+        assert!(label_rect(&initial, name).is_some(), "{name}");
+    }
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "Appearance");
+    activate(&ctx, &mut app, "English");
+    for _ in 0..2 {
+        modal_frame(&ctx, &mut app, vec![]);
+    }
+    let choices = modal_frame(&ctx, &mut app, vec![]);
+    let english = label_rect(&choices, "English").unwrap().center();
+    let chinese = label_rect(&choices, "简体中文").unwrap().center();
+    assert!((chinese.y - english.y - 20.).abs() < 3.);
+    activate(&ctx, &mut app, "简体中文");
+    activate(&ctx, &mut app, "Cancel");
+    assert!(!app.path.as_ref().unwrap().exists());
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "Appearance");
+    activate(&ctx, &mut app, "English");
+    activate(&ctx, &mut app, "简体中文");
+    activate(&ctx, &mut app, "Apply");
+    let translated = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&translated, "资源管理器").is_some());
+    assert!(label_rect(&translated, "Shell 会话").is_some());
+    assert!(label_rect(&translated, "Explorer").is_none());
+    assert_eq!(app.desk.active_id(), id);
+    let saved = Settings::read(app.path.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        saved.start_dir,
+        temp.path().join("unmounted").to_string_lossy()
+    );
+    assert_eq!(
+        serde_json::to_value(saved).unwrap()["language"],
+        "SimplifiedChinese"
+    );
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "外观");
+    activate(&ctx, &mut app, "简体中文");
+    activate(&ctx, &mut app, "English");
+    activate(&ctx, &mut app, "应用设置");
+    let restored = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&restored, "Explorer").is_some());
+    assert_eq!(app.desk.active_id(), id);
 }
 
 #[test]
@@ -723,19 +804,156 @@ fn resizing_and_visiting_defaults_keep_the_connection_draft() {
     assert!(label_rect(&enlarged, "新建会话").unwrap().center().y < initial.y - 20.);
     let defaults = label_rect(&enlarged, "编辑默认设置…").unwrap().center();
     window_click(&ctx, &mut app, defaults);
-    assert!(matches!(&app.dialog, Some(Dialog::Preferences { .. })));
-    activate(&ctx, &mut app, "关闭");
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::Server {
+            mode: SessionEdit::Defaults { parent: Some(_) },
+            ..
+        })
+    ));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "终端:(T)").is_some());
+    assert!(label_rect(&page, "主机:(H)").is_none());
+    activate(&ctx, &mut app, "取消");
     assert!(matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host=="host.test"));
     activate(&ctx, &mut app, "编辑默认设置…");
-    activate(&ctx, &mut app, "外观");
-    activate(&ctx, &mut app, "dige-black");
-    activate(&ctx, &mut app, "dige-white");
+    click_label(&ctx, &mut app, "验证");
+    click_label(&ctx, &mut app, "尝试密码认证");
     activate(&ctx, &mut app, "取消");
-    assert_eq!(app.cfg.theme, crate::settings::Theme::Dark);
-    assert!(matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host=="host.test"));
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host=="host.test" && draft.options.password)
+    );
     activate(&ctx, &mut app, "取消");
     assert!(app.dialog.is_none());
     assert_eq!(app.desk.panes.len(), 1);
+}
+
+#[test]
+fn default_session_sheet_saves_only_reusable_options_and_preserves_the_draft() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    let path = temp.path().join("settings.json");
+    app.path = Some(path.clone());
+    app.cfg.servers.push(Server {
+        host: "old.test".into(),
+        ..Default::default()
+    });
+    app.run(&ctx, Command::Connect);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![Event::Text("alice@pending.test".into())],
+    );
+    click_label(&ctx, &mut app, "Edit Default Settings...");
+    click_label(&ctx, &mut app, "Authentication");
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "Edit Default Settings...").is_none());
+    assert!(label_rect(&page, "New Session").is_none());
+    click_label(&ctx, &mut app, "Attempt password authentication");
+    click_label(&ctx, &mut app, "Save");
+    assert!(
+        matches!(&app.dialog,Some(Dialog::Server{draft,..}) if draft.host=="pending.test" && draft.user=="alice" && draft.options.password)
+    );
+    click_label(&ctx, &mut app, "Cancel");
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(!json.contains("pending.test") && !json.contains("alice"));
+    app.cfg = Settings::read(&path).unwrap();
+    assert_eq!(app.cfg.servers.len(), 1);
+    assert!(app.cfg.servers[0].options.password);
+    app.run(&ctx, Command::Connect);
+    assert!(
+        matches!(&app.dialog,Some(Dialog::Server{draft,..}) if !draft.options.password && draft.host.is_empty())
+    );
+    assert_eq!(app.desk.panes.len(), 1);
+}
+
+#[test]
+fn sysmon_switch_in_shell_defaults_does_not_change_ssh_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    app.path = Some(temp.path().join("settings.json"));
+    app.run(&ctx, Command::EditDefaults);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(330., 64.));
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let row = label_rect(&frame, "Sysmon:").unwrap();
+    window_click(&ctx, &mut app, egui::pos2(598., row.center().y));
+    click_label(&ctx, &mut app, "Save");
+    let cfg = Settings::read(app.path.as_ref().unwrap()).unwrap();
+    assert_ne!(
+        cfg.session_defaults.local,
+        crate::TerminalOptions::default()
+    );
+    assert_eq!(
+        cfg.session_defaults.ssh.terminal,
+        crate::TerminalOptions::default()
+    );
+    assert_eq!(app.desk.panes.len(), 1);
+}
+
+#[test]
+fn session_icon_palette_commits_only_the_chosen_session_on_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in("/bin/cat", &[], tmp.path().into(), crate::Language::English);
+    let path = tmp.path().join("settings.json");
+    app.path = Some(path.clone());
+    app.cfg.servers.push(Server {
+        host: "example.test".into(),
+        ..Default::default()
+    });
+    let old = app.cfg.servers[0].clone();
+    let id = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&id).unwrap().target = Target::Remote(Protocol::Ssh, old.clone());
+    for save in [false, true] {
+        app.run(&ctx, Command::Edit(0));
+        for _ in 0..3 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        window_click(&ctx, &mut app, egui::pos2(875., 195.));
+        for _ in 0..3 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        // Blue star, fourth row and fourth column.
+        window_click(&ctx, &mut app, egui::pos2(829., 323.));
+        assert!(matches!(&app.dialog, Some(Dialog::Server{draft,..}) if *draft != old));
+        assert_eq!(app.cfg.servers[0], old);
+        click_label(&ctx, &mut app, if save { "Save" } else { "Cancel" });
+        assert_eq!(path.exists(), save);
+    }
+    let stored = Settings::read(&path).unwrap();
+    assert_eq!(stored.servers, app.cfg.servers);
+    assert_eq!(
+        app.desk.panes[&id].target,
+        Target::Remote(Protocol::Ssh, stored.servers[0].clone())
+    );
+    assert!(app.desk.panes[&id].live());
+    assert_eq!(
+        serde_json::to_value(&stored).unwrap()["servers"][0]["options"]["terminal"]["icon"],
+        33
+    );
+    assert!(stored.session_defaults == Box::default());
+    assert_eq!(
+        stored.servers[0].args(Protocol::Ssh),
+        old.args(Protocol::Ssh)
+    );
 }
 
 #[test]
@@ -780,6 +998,33 @@ fn switching_ssh_to_sftp_saves_only_on_explicit_request() {
 }
 
 #[test]
+fn session_group_picker_offers_existing_groups_without_changing_saved_sessions() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.cfg.servers.push(Server {
+        host: "existing.test".into(),
+        group: "Test>Hosts".into(),
+        ..Default::default()
+    });
+    app.docks.filters[docks::Panel::Sessions as usize] = "hide the saved group".into();
+    app.run(&ctx, Command::Connect);
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(882., 253.));
+    click_label(&ctx, &mut app, "Test>Hosts");
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.group == "Test>Hosts")
+    );
+    click_label(&ctx, &mut app, "Cancel");
+    assert_eq!(app.cfg.servers.len(), 1);
+}
+
+#[test]
 fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::Connect);
@@ -789,7 +1034,10 @@ fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() 
     modal_frame(&ctx, &mut app, vec![Event::Text("node.test".into())]);
     activate(&ctx, &mut app, "Shell");
     let local = modal_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&local, "启动目录").is_some());
+    assert!(label_rect(&local, "分组:(G)").is_some());
+    activate(&ctx, &mut app, "进程");
+    let process = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&process, "工作目录:").is_some());
     activate(&ctx, &mut app, "SSH");
     let Some(Dialog::Server { draft, .. }) = &app.dialog else {
         panic!("missing draft")
@@ -852,6 +1100,28 @@ fn preferences_navigation_matches_the_mac_window_and_preserves_group_state() {
 }
 
 #[test]
+fn original_mixed_theme_is_available_and_persists_from_the_appearance_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    let path = temp.path().join("settings.json");
+    app.path = Some(path.clone());
+    app.cfg.start_dir = temp.path().to_string_lossy().into_owned();
+    app.run(&ctx, Command::Settings);
+    for label in ["Appearance", "dige-black", "dige-black-and-white", "Apply"] {
+        activate(&ctx, &mut app, label);
+    }
+    assert!(!ctx.style().visuals.dark_mode);
+    let stored = Settings::read(&path).unwrap();
+    assert_eq!(serde_json::to_value(stored.theme).unwrap(), "BlackAndWhite");
+    assert_eq!(app.cfg, stored);
+}
+
+#[test]
 fn applying_the_theme_from_a_small_preferences_window_saves_the_selected_value() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("settings.json");
@@ -874,6 +1144,7 @@ fn restoring_the_default_start_directory_clears_the_preferences_error() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.cfg.start_dir.clear();
     app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "本地终端…");
     activate(&ctx, &mut app, "主目录  ~");
     modal_frame(&ctx, &mut app, vec![Event::Text("x".into())]);
     activate(&ctx, &mut app, "应用设置");
@@ -899,7 +1170,7 @@ fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Pat
     app.run(ctx, Command::New);
     let id = app.desk.active_id().unwrap();
     let pane = app.desk.panes.get_mut(&id).unwrap();
-    pane.target = Target::Local(Shell::Sh, cwd.into());
+    pane.target = Target::Local(Shell::Sh, cwd.into(), Default::default());
     pane.session = Session::spawn(
         Launch {
             program: "/bin/cat".into(),
@@ -943,6 +1214,30 @@ fn session_toolbar_disconnect_preserves_the_tab_and_its_scrollback() {
 }
 
 #[test]
+fn disabled_sftp_hides_transfer_actions_and_cannot_create_a_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    let mut server = Server {
+        host: "example.test".into(),
+        ..Default::default()
+    };
+    app.desk.panes.get_mut(&main).unwrap().target = Target::Remote(Protocol::Ssh, server.clone());
+    let enabled = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&enabled, "打开 SFTP").is_some());
+    server.options.sftp = false;
+    app.cfg.servers.push(server.clone());
+    app.desk.panes.get_mut(&main).unwrap().target = Target::Remote(Protocol::Ssh, server);
+    let disabled = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&disabled, "打开 SFTP").is_none());
+    let n = app.desk.tabs.len();
+    app.run(&ctx, Command::Sftp);
+    app.run(&ctx, Command::Saved(0, Protocol::Sftp));
+    assert_eq!(app.desk.tabs.len(), n);
+    assert_eq!(app.desk.active_id(), Some(main));
+}
+
+#[test]
 fn file_manager_transfers_follow_the_main_session_even_when_dock_has_focus() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
@@ -955,6 +1250,46 @@ fn file_manager_transfers_follow_the_main_session_even_when_dock_has_focus() {
     let pos = label_rect(&out, "上传文件…").unwrap().center();
     window_click(&ctx, &mut app, pos);
     assert!(matches!(app.dialog, Some(Dialog::Transfer { id, .. }) if id == main));
+}
+
+#[test]
+fn session_preferences_submenu_opens_both_settings_sheets() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    for desired in ["Settings...", "Default Session Settings..."] {
+        for _ in 0..3 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        window_click(&ctx, &mut app, egui::pos2(22., 15.));
+        let menu = window_frame(&ctx, &mut app, vec![]);
+        let row = label_rect(&menu, "Preferences")
+            .expect("Preferences submenu")
+            .center();
+        for _ in 0..3 {
+            window_frame(&ctx, &mut app, vec![Event::PointerMoved(row)]);
+        }
+        let popup = window_frame(&ctx, &mut app, vec![]);
+        let item = label_rect(&popup, desired)
+            .expect("settings menu item")
+            .center();
+        window_click(&ctx, &mut app, item);
+        if desired == "Settings..." {
+            assert!(matches!(app.dialog, Some(Dialog::Preferences { .. })));
+        } else {
+            assert!(matches!(
+                app.dialog,
+                Some(Dialog::Server {
+                    mode: SessionEdit::Defaults { parent: None },
+                    ..
+                })
+            ));
+        }
+        app.dialog = None;
+    }
 }
 
 #[test]
@@ -1033,7 +1368,7 @@ fn shell_tree_shows_the_installed_macos_shells_and_opens_on_double_click() {
     assert_eq!(app.desk.focused, Group::Main);
     assert!(matches!(
         app.desk.active().unwrap().target,
-        Target::Local(Shell::Sh, _)
+        Target::Local(Shell::Sh, ..)
     ));
 }
 
@@ -1206,6 +1541,27 @@ fn expanded_sender_never_sends_unreviewed_keypresses_to_an_invisible_main_termin
 }
 
 #[test]
+fn clearing_the_filer_path_only_edits_the_field_until_enter() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("untouched"), "content").unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(86., 289.));
+    window_frame(&ctx, &mut app, vec![Event::Text("draft".into())]);
+    let edited = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&edited, "draft").is_some());
+    assert!(label_rect(&edited, "untouched").is_some());
+    assert!(!app.active().unwrap().text().contains("draft"));
+    window_click(&ctx, &mut app, egui::pos2(510., 200.));
+    let cancelled = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&cancelled, "draft").is_none());
+    assert!(label_rect(&cancelled, "untouched").is_some());
+}
+
+#[test]
 fn file_manager_sorts_on_the_header_and_inserts_a_quoted_path_in_the_main_pane() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "first").unwrap();
@@ -1253,4 +1609,269 @@ fn native_title_follows_the_main_tab_while_the_bottom_shell_takes_focus() {
     let out = window_frame(&ctx, &mut app, vec![]);
     assert!(out.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd|
         matches!(cmd, ViewportCommand::Title(title) if title == "本地测试 - WindTermPlus")));
+}
+
+fn click_label(ctx: &Context, app: &mut TerminalApp, label: &str) {
+    for _ in 0..3 {
+        window_frame(ctx, app, vec![]);
+    }
+    let out = window_frame(ctx, app, vec![]);
+    let rect = label_rect(&out, label).unwrap_or_else(|| panic!("missing {label}"));
+    window_click(ctx, app, rect.center());
+}
+
+#[test]
+fn authentication_editor_has_the_reference_controls_and_commits_only_on_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    app.path = Some(temp.path().join("settings.json"));
+    app.cfg.servers.push(Server {
+        host: "server.test".into(),
+        ..Default::default()
+    });
+    let id = app.desk.active_id();
+    for commit in [false, true] {
+        app.run(&ctx, Command::Edit(0));
+        click_label(&ctx, &mut app, "Authentication");
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        for label in [
+            "Connection",
+            "Proxy",
+            "Agent",
+            "Ciphers",
+            "Key Exchange",
+            "MAC Hashes",
+            "Public Keys",
+            "SFTP",
+            "X11",
+            "Automatic authentication methods:",
+            "Attempt password authentication",
+            "Attempt public-key authentication",
+            "Attempt keyboard-interactive authentication",
+            "Attempt gssapi-with-mic authentication",
+            "When session is authenticating:",
+            "Verifying the server's fingerprint",
+            "macOS",
+            "Linux",
+            "Windows",
+            "Identity file for authentication:",
+            "Execute command after authentication:",
+            "Saved automatic authentication:",
+            "View",
+            "Clear",
+            "Edit Default Settings...",
+            "Cancel",
+            "Save",
+        ] {
+            assert!(label_rect(&frame, label).is_some(), "{label}");
+        }
+        assert!(label_rect(&frame, "Session Settings").is_none());
+        let nav = label_rect(&frame, "Authentication").unwrap();
+        let heading = label_rect(&frame, "Automatic authentication methods:").unwrap();
+        assert!((heading.left() - nav.left() - 175.).abs() < 2.);
+        assert!((nav.center().y - heading.center().y - 284.).abs() < 2.);
+        click_label(&ctx, &mut app, "Attempt password authentication");
+        click_label(&ctx, &mut app, "Linux");
+        click_label(&ctx, &mut app, "macOS");
+        click_label(&ctx, &mut app, if commit { "Save" } else { "Cancel" });
+        assert!(app.dialog.is_none());
+        assert_eq!(app.desk.active_id(), id);
+        let argv = app.cfg.servers[0].args(Protocol::Ssh).unwrap();
+        assert_eq!(
+            argv.iter().any(|a| a == "PasswordAuthentication=no"),
+            commit
+        );
+        assert_eq!(app.path.as_ref().unwrap().exists(), commit);
+    }
+    assert_eq!(
+        Settings::read(app.path.as_ref().unwrap()).unwrap().servers,
+        app.cfg.servers
+    );
+}
+
+#[test]
+fn every_ssh_page_is_reachable_and_navigation_preserves_the_unsaved_host() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("demo@node.test".into())]);
+    for (i, caption) in [
+        "Host:",
+        "Answer back:",
+        "Bell styles:",
+        "Initial modes:",
+        "Backspace sends:",
+        "When the remote wants to read the clipboard:",
+        "Log types:",
+        "Columns:",
+        "Word Separators:",
+        "SSH",
+        "TCP connection options:",
+        "Proxy Type:",
+        "Automatic authentication methods:",
+        "Identity agent for authentication:",
+        "Ciphers order:",
+        "Key exchange order:",
+        "MAC hashes order:",
+        "Public keys order:",
+        "Automatically fix invalid path characters",
+        "X11 display:",
+        "Specify the protocol when dragging and dropping files:",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        window_click(&ctx, &mut app, egui::pos2(342., 126. + i as f32 * 24.));
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&frame, caption).is_some(), "page {i}: {caption}");
+        if i == 8 {
+            assert!(label_rect(&frame, r#"`!@#$^*()=[{]}|;:'",<>?"#).is_some());
+        }
+    }
+    window_click(&ctx, &mut app, egui::pos2(342., 126.));
+    click_label(&ctx, &mut app, "Save");
+    assert_eq!(app.cfg.servers.len(), 1);
+    assert_eq!(app.cfg.servers[0].host, "node.test");
+    assert_eq!(app.cfg.servers[0].user, "demo");
+}
+
+#[test]
+fn preferences_pages_are_navigable_and_appearance_changes_are_transactional() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    app.path = Some(temp.path().join("options.json"));
+    app.cfg.start_dir = temp.path().to_string_lossy().into_owned();
+    let base = app.cfg.clone();
+    app.run(&ctx, Command::Settings);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    for (n, caption) in [
+        "Startup",
+        "English",
+        "Proxy Type",
+        "Search Engines",
+        "Lock Screen",
+        "Tab Features",
+        "Paste Dialog",
+        "Completion",
+        "Capacity",
+        "Tracking Events",
+        "Spacing",
+        "Binary base:",
+        "Shape:",
+        "Default Font",
+        "Highlight the caret line",
+        "Wrap mode:",
+        "Widgets",
+        "Show hidden items",
+        "Show group title",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        window_click(&ctx, &mut app, egui::pos2(369., 93. + n as f32 * 24.));
+        let page = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&page, caption).is_some(), "{n}: {caption}");
+    }
+    window_click(&ctx, &mut app, egui::pos2(373., 429.));
+    click_label(&ctx, &mut app, "Highlight the caret line");
+    assert_eq!(app.cfg, base);
+    click_label(&ctx, &mut app, "Cancel");
+    assert_eq!(app.cfg, base);
+    app.run(&ctx, Command::Settings);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(373., 429.));
+    click_label(&ctx, &mut app, "Highlight the caret line");
+    click_label(&ctx, &mut app, "Apply");
+    assert!(app.dialog.is_none());
+    assert_ne!(app.cfg, base);
+    assert_eq!(Settings::read(app.path.as_ref().unwrap()).unwrap(), app.cfg);
+}
+
+#[test]
+fn application_page_offers_four_local_startup_slots_without_opening_remote_sessions() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Settings);
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let page = window_frame(&ctx, &mut app, vec![]);
+    for name in [
+        "Session 1:",
+        "Session 2:",
+        "Session 3:",
+        "Session 4:",
+        "Local Shell...",
+    ] {
+        assert!(label_rect(&page, name).is_some(), "{name}");
+    }
+    click_label(&ctx, &mut app, "A specific session or set of sessions");
+    let enabled = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&enabled, "Default shell").is_some());
+    click_label(&ctx, &mut app, "Local Shell...");
+    let defaults = window_frame(&ctx, &mut app, vec![]);
+    for name in ["Shell:", "Directory:", "Back"] {
+        assert!(label_rect(&defaults, name).is_some(), "{name}");
+    }
+    click_label(&ctx, &mut app, "Back");
+    click_label(&ctx, &mut app, "Cancel");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.desk.tabs.len(), 1);
+}
+
+#[test]
+fn unsupported_protocol_pages_show_their_settings_without_modifying_ssh() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("test.example".into())]);
+    for (x, row, caption) in [
+        (580., 10, "TCP connection options:"),
+        (707., 3, "Initial modes:"),
+        (839., 10, "Baud Rate:"),
+    ] {
+        window_click(&ctx, &mut app, egui::pos2(x, 92.));
+        window_click(&ctx, &mut app, egui::pos2(378., 126. + row as f32 * 24.));
+        let out = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&out, caption).is_some(), "{caption}");
+        window_click(&ctx, &mut app, egui::pos2(506., 154.));
+    }
+    window_click(&ctx, &mut app, egui::pos2(452., 92.));
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("missing draft")
+    };
+    assert_eq!(draft.host, "test.example");
+    assert_eq!(*draft.options, crate::SessionOptions::default());
 }

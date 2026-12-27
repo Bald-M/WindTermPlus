@@ -12,12 +12,12 @@ pub(super) enum Panel {
 
 impl Panel {
     pub const ALL: [Self; 4] = [Self::Explorer, Self::Files, Self::Sessions, Self::History];
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: crate::Language) -> &'static str {
         match self {
-            Self::Explorer => "资源管理器",
-            Self::Files => "文件管理器",
-            Self::Sessions => "会话",
-            Self::History => "历史命令",
+            Self::Explorer => lang.pick("Explorer", "资源管理器"),
+            Self::Files => lang.pick("Filer", "文件管理器"),
+            Self::Sessions => lang.pick("Session", "会话"),
+            Self::History => lang.pick("Outline", "历史命令"),
         }
     }
     pub fn color(self) -> u32 {
@@ -259,11 +259,31 @@ impl TerminalApp {
         mut rect: Rect,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
         let y = bar.center().y;
+        let sender_width = if lang == crate::Language::English {
+            93.
+        } else {
+            72.
+        };
         for (sender, offset, w, label, color, cmd) in [
-            (true, 0., 72., "发送", 0x9370db, Command::ShowSender),
-            (false, 72., 84., "Shell", 0xff1493, Command::ShowShell),
+            (
+                true,
+                0.,
+                sender_width,
+                lang.pick("Sender", "发送"),
+                0x9370db,
+                Command::ShowSender,
+            ),
+            (
+                false,
+                sender_width,
+                84.,
+                "Shell",
+                0xff1493,
+                Command::ShowShell,
+            ),
         ] {
             let area = Rect::from_min_size(bar.min + vec2(offset, 0.), vec2(w, bar.height()));
             let response = hit(ui, area, label);
@@ -276,7 +296,7 @@ impl TerminalApp {
                     p.tab()
                 },
             );
-            marker(ui, area.left_center() + vec2(14., 0.), color);
+            marker(ui, area.left_center() + vec2(14.5, -0.5), color);
             text(
                 ui,
                 area.left_center() + vec2(27., 0.),
@@ -299,7 +319,7 @@ impl TerminalApp {
             p,
             pos2(bar.right() - 48., y),
             glyph,
-            "展开或还原底部窗格",
+            lang.pick("Expand or Restore Bottom Panel", "展开或还原底部窗格"),
             11.,
         )
         .clicked()
@@ -314,7 +334,7 @@ impl TerminalApp {
             p,
             pos2(bar.right() - 29., y),
             ico::GEAR_SIX,
-            "配置",
+            lang.pick("Config", "配置"),
             12.,
         );
         egui::Popup::menu(&config).show(|ui| self.layout_menu(ui, pending));
@@ -323,7 +343,7 @@ impl TerminalApp {
             p,
             pos2(bar.right() - 10., y),
             ico::X,
-            "关闭底部窗格    ⇧⌘B",
+            lang.pick("Close Bottom Panel    ⇧⌘B", "关闭底部窗格    ⇧⌘B"),
             10.,
         )
         .clicked()
@@ -345,6 +365,7 @@ impl TerminalApp {
         panel: Panel,
         pending: &mut Option<Command>,
     ) {
+        let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, panel as usize);
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
         let title_width = match panel {
@@ -357,12 +378,12 @@ impl TerminalApp {
             0.,
             p.tab(),
         );
-        marker(ui, bar.left_center() + vec2(14., 0.), panel.color());
+        marker(ui, bar.left_center() + vec2(14.5, -0.5), panel.color());
         text(
             ui,
             bar.left_center() + vec2(27., 0.),
             Align2::LEFT_CENTER,
-            panel.label(),
+            panel.label(lang),
             12.,
             p.text,
         );
@@ -371,7 +392,7 @@ impl TerminalApp {
             p,
             bar.right_center() - vec2(29., 0.),
             ico::GEAR_SIX,
-            "配置",
+            lang.pick("Config", "配置"),
             12.,
         );
         egui::Popup::menu(&config).show(|ui| {
@@ -380,8 +401,8 @@ impl TerminalApp {
                     ui,
                     pending,
                     &[
-                        ("新建会话…", Command::Connect),
-                        ("新建本地终端", Command::New),
+                        (lang.pick("New Session...", "新建会话…"), Command::Connect),
+                        (lang.pick("New Local Shell", "新建本地终端"), Command::New),
                     ],
                 );
                 ui.separator();
@@ -393,7 +414,7 @@ impl TerminalApp {
             p,
             bar.right_center() - vec2(10., 0.),
             ico::X,
-            "关闭窗格",
+            lang.pick("Close Pane", "关闭窗格"),
             10.,
         )
         .clicked()
@@ -407,16 +428,19 @@ impl TerminalApp {
         let mut filter = top(&mut rect, if p.dark { 31. } else { 37. }).shrink2(vec2(4., 3.));
         if panel == Panel::Explorer {
             filter.max.y -= 3.;
+            filter = filter.expand2(vec2(2., 0.));
+        } else {
+            filter.min.y += 2.;
+            filter.max.y -= 1.;
         }
         if panel == Panel::History {
-            filter.max.y -= 1.;
             filter.max.x -= 26.;
             let more = tool(
                 ui,
                 p,
                 filter.right_center() + vec2(14., 0.),
                 ico::DOTS_THREE_VERTICAL,
-                "更多",
+                lang.pick("More", "更多"),
                 14.,
             );
             egui::Popup::menu(&more).show(|ui| {
@@ -426,14 +450,24 @@ impl TerminalApp {
                     menu_items(
                         ui,
                         &mut action,
-                        &[("查找…", Command::Find), ("清除回滚历史", Command::Clear)],
+                        &[
+                            (lang.pick("Find...", "查找…"), Command::Find),
+                            (
+                                lang.pick("Clear Scrollback", "清除回滚历史"),
+                                Command::Clear,
+                            ),
+                        ],
                     );
                     if let Some(command) = action {
                         self.run(ui.ctx(), Command::Focus(id));
                         *pending = Some(command);
                     }
                 } else {
-                    menu_items(ui, pending, &[("新建会话…", Command::Connect)]);
+                    menu_items(
+                        ui,
+                        pending,
+                        &[(lang.pick("New Session...", "新建会话…"), Command::Connect)],
+                    );
                 }
             });
         }
@@ -442,7 +476,7 @@ impl TerminalApp {
             p,
             filter,
             &mut self.docks.filters[panel as usize],
-            "筛选",
+            lang.pick("Filter", "筛选"),
         );
         let filter = self.docks.filters[panel as usize].trim().to_lowercase();
         let body = &mut sub_ui(ui, rect, "list");
@@ -455,16 +489,18 @@ impl TerminalApp {
             body.painter().rect_filled(rect, 0., p.canvas);
         }
         let empty = match panel {
-            Panel::Explorer if main.is_none() => Some("没有打开会话"),
+            Panel::Explorer if main.is_none() => {
+                Some(lang.pick("No session opened", "没有打开会话"))
+            }
             Panel::History if main.is_none_or(|pane| pane.session.is_err()) => {
-                Some("没有可用的历史命令")
+                Some(lang.pick("No outline available", "没有可用的历史命令"))
             }
             _ => None,
         };
         if let Some(label) = empty {
             text(
                 body,
-                rect.center(),
+                rect.center() - vec2(0., if panel == Panel::Explorer { 2. } else { 0. }),
                 Align2::CENTER_CENTER,
                 label,
                 12.,
@@ -476,6 +512,10 @@ impl TerminalApp {
             bar_width: 8.,
             ..egui::style::ScrollStyle::solid()
         };
+        if p.dark {
+            body.visuals_mut().widgets.inactive.bg_fill = theme::hex(0x454545);
+            body.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+        }
         ScrollArea::vertical()
             .stick_to_bottom(panel == Panel::History)
             .auto_shrink([false, false])
@@ -488,6 +528,7 @@ impl TerminalApp {
     }
 
     fn explorer(&self, ui: &mut Ui, p: Palette, filter: &str, pending: &mut Option<Command>) {
+        let lang = self.cfg.language;
         for tab in self.desk.tabs.iter().filter(|t| t.group == Group::Main) {
             for id in tab.root.ids() {
                 let pane = &self.desk.panes[&id];
@@ -507,8 +548,14 @@ impl TerminalApp {
                         ui,
                         pending,
                         &[
-                            ("复制会话", Command::Duplicate(id)),
-                            ("关闭窗格", Command::Close(id, false)),
+                            (
+                                lang.pick("Duplicate Session", "复制会话"),
+                                Command::Duplicate(id),
+                            ),
+                            (
+                                lang.pick("Close Pane", "关闭窗格"),
+                                Command::Close(id, false),
+                            ),
                         ],
                     )
                 });
@@ -517,6 +564,7 @@ impl TerminalApp {
     }
 
     fn sessions(&mut self, ui: &mut Ui, p: Palette, filter: &str, pending: &mut Option<Command>) {
+        let lang = self.cfg.language;
         let active = self
             .desk
             .current(Group::Main)
@@ -547,18 +595,20 @@ impl TerminalApp {
                 }
                 let center = folder.rect.left_center();
                 let open = !closed || !filter.is_empty();
-                text(
+                icons::triangle(
                     ui,
                     center + vec2(10., 0.),
-                    Align2::CENTER_CENTER,
-                    if open { "▼" } else { "▶" },
-                    9.,
-                    p.muted,
+                    open,
+                    if p.dark {
+                        theme::hex(0x7f7f7f)
+                    } else {
+                        p.muted
+                    },
                 );
                 folder_icon(ui, center + vec2(28., 0.));
                 clipped(
                     ui,
-                    folder.rect.with_min_x(center.x + 40.),
+                    folder.rect.with_min_x(center.x + 39.),
                     group,
                     12.,
                     p.text,
@@ -589,19 +639,43 @@ impl TerminalApp {
                     hint.push_str(&server.description);
                 }
                 response.on_hover_text(hint).context_menu(|ui| {
+                    let protocols = [
+                        (
+                            lang.pick("Open SSH", "打开 SSH"),
+                            Command::Saved(index, Protocol::Ssh),
+                        ),
+                        (
+                            lang.pick("Open SFTP", "打开 SFTP"),
+                            Command::Saved(index, Protocol::Sftp),
+                        ),
+                    ];
+                    menu_items(
+                        ui,
+                        pending,
+                        if server.options.sftp {
+                            &protocols
+                        } else {
+                            &protocols[..1]
+                        },
+                    );
                     menu_items(
                         ui,
                         pending,
                         &[
-                            ("打开 SSH", Command::Saved(index, Protocol::Ssh)),
-                            ("打开 SFTP", Command::Saved(index, Protocol::Sftp)),
-                            ("编辑连接…", Command::Edit(index)),
+                            (
+                                lang.pick("Edit Session...", "编辑连接…"),
+                                Command::Edit(index),
+                            ),
+                            (
+                                lang.pick("Delete Session...", "删除连接…"),
+                                Command::Delete(index),
+                            ),
                         ],
                     )
                 });
             }
         }
-        let group_name = "Shell sessions";
+        let group_name = lang.pick("Shell sessions", "Shell 会话");
         let group_match = matches(group_name);
         let shells = &self.docks.shells;
         if !group_match && !shells.iter().any(|s| matches(&s.label())) {
@@ -613,18 +687,20 @@ impl TerminalApp {
         }
         let open = self.docks.shells_open || !filter.is_empty();
         let center = folder.rect.left_center();
-        text(
+        icons::triangle(
             ui,
             center + vec2(10., 0.),
-            Align2::CENTER_CENTER,
-            if open { "▼" } else { "▶" },
-            9.,
-            p.muted,
+            open,
+            if p.dark {
+                theme::hex(0x7f7f7f)
+            } else {
+                p.muted
+            },
         );
         folder_icon(ui, center + vec2(28., 0.));
         clipped(
             ui,
-            folder.rect.with_min_x(center.x + 40.),
+            folder.rect.with_min_x(center.x + 39.),
             group_name,
             12.,
             p.text,
@@ -637,7 +713,7 @@ impl TerminalApp {
             if !group_match && !matches(&name) {
                 continue;
             }
-            let selected = matches!(active, Some(Target::Local(s, _)) if s.label() == name);
+            let selected = matches!(active, Some(Target::Local(s, ..)) if s.label() == name);
             let item = list_row(ui, p, &name, selected);
             let row = item.rect;
             shell_icon(ui, row.left_center() + vec2(48., 0.), &name);
@@ -645,7 +721,7 @@ impl TerminalApp {
             if double_click(&item, &name) {
                 *pending = Some(Command::NewShell(shell));
             }
-            item.on_hover_text("双击打开本地会话");
+            item.on_hover_text(lang.pick("Double-click to open a local shell", "双击打开本地会话"));
         }
     }
 
@@ -684,14 +760,14 @@ pub(super) fn filter_edit(
     value: &mut String,
     hint: &str,
 ) -> egui::Response {
-    let hint = egui::RichText::new(hint).color(if p.dark { theme::hex(0x555555) } else { p.text });
+    let hint = egui::RichText::new(hint).color(if p.dark { theme::hex(0x444444) } else { p.text });
     let response = ui.place(
         rect,
         egui::TextEdit::singleline(value)
             .hint_text(hint)
             .frame(false)
             .desired_width(rect.width())
-            .margin(egui::Margin::symmetric(3, 3))
+            .margin(egui::Margin::symmetric(4, 3))
             .char_limit(1024),
     );
     let color = if response.has_focus() {
