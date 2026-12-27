@@ -33,7 +33,7 @@ fn run(protocol: Protocol, trust_server: bool) {
     fs::write(root.join("pins"), format!("[127.0.0.1]:{port} {pin}")).unwrap();
     let folder = root.display();
     let operation = match protocol {
-        Protocol::Ssh => "/usr/bin/printf 'WTP-OK '; /bin/stty size".to_string(),
+        Protocol::Ssh => r#"/usr/bin/printf 'WTP-OK '; /bin/stty size; read -r line; /usr/bin/printf 'GOT:%s' "$line""#.to_string(),
         Protocol::Sftp => format!("internal-sftp -d {folder}"),
     };
     let user = Command::new("/usr/bin/id").arg("-un").output().unwrap();
@@ -119,8 +119,16 @@ ForceCommand {operation}
         fs::write(root.join("upload.txt"), data).unwrap();
         client.input(b"put upload.txt remote.bin\rget remote.bin result.bin\rbye\r".to_vec());
     }
+    let mut submitted = false;
     while !client.exited() && start.elapsed() < Duration::from_secs(12) {
         client.update_test();
+        if protocol == Protocol::Ssh
+            && trust_server
+            && !submitted
+            && client.text().contains("WTP-OK")
+        {
+            submitted = client.send_command("edited locally");
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let _ = sshd.kill();
@@ -131,6 +139,7 @@ ForceCommand {operation}
         assert!(!client.text().contains("WTP-OK"));
         assert!(client.text().contains("Host key verification failed"));
     } else if protocol == Protocol::Ssh {
+        assert!(submitted && client.text().contains("GOT:edited locally"));
         assert!(
             client.text().contains("WTP-OK 29 83"),
             "no authenticated remote PTY or size mismatch"

@@ -55,6 +55,7 @@ impl Native {
         add(&file, "关闭当前窗格", ClosePane, Some(KeyW), false)?;
         add(&file, "关闭标签页", CloseTab, Some(KeyW), true)?;
         // Leave the system copy/paste keystrokes to winit, including inside text fields.
+        add(&edit, "编辑命令", EditCommand, Some(KeyL), false)?;
         add(&edit, "复制", Command::Copy, None, false)?;
         add(&edit, "粘贴", Command::Paste, None, false)?;
         add(&edit, "全选", SelectAll, None, false)?;

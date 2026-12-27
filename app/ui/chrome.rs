@@ -17,7 +17,7 @@ impl TerminalApp {
                 }
                 let status = self.docks.layout.status.then(|| bottom(&mut area, 28.));
                 if self.docks.layout.quick {
-                    let quick = bottom(&mut area, 28.);
+                    let quick = bottom(&mut area, self.command_bar.height(self.desk.active_id()));
                     self.quickbar(ui, p, quick, pending);
                 }
                 if self.find.is_some() {
@@ -58,7 +58,12 @@ impl TerminalApp {
                 TogglePanel(panel),
             );
         }
-        toggle(ui, "快捷栏", self.docks.layout.quick, ToggleQuick);
+        toggle(
+            ui,
+            "快捷栏与命令输入框",
+            self.docks.layout.quick,
+            ToggleQuick,
+        );
         ui.separator();
         menu_items(
             ui,
@@ -91,6 +96,7 @@ impl TerminalApp {
             (
                 "编辑",
                 &[
+                    ("编辑命令    ⌘L", EditCommand),
                     ("复制    ⌘C", Copy),
                     ("粘贴    ⌘V", Paste),
                     ("清除回滚历史    ⌘K", Clear),
@@ -285,7 +291,7 @@ impl TerminalApp {
         }
     }
 
-    fn quickbar(&self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
+    fn quickbar(&mut self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
         let ui = &mut sub_ui(ui, rect, "quick");
         rule(ui, p, Rect::from_min_size(rect.min, vec2(rect.width(), 1.)));
         let pivot = rect.left_center() + vec2(26., 0.);
@@ -312,6 +318,8 @@ impl TerminalApp {
         mark(&[(-7., -6.), (4., -4.), (4., 4.), (-7., 6.)], p.panel);
         mark(&[(-5., -4.), (2., -3.), (2., 3.), (-5., 4.)], ink);
         egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
+        let command = Rect::from_min_max(rect.min + vec2(48., 0.), rect.max - vec2(46., 0.));
+        self.command_bar(ui, p, command);
         let config = tool(
             ui,
             p,
@@ -326,7 +334,7 @@ impl TerminalApp {
             p,
             rect.right_center() - vec2(10., 0.),
             ico::X,
-            "关闭快捷栏",
+            "关闭快捷栏与命令输入框",
             10.,
         )
         .clicked()

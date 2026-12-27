@@ -33,6 +33,9 @@ pub struct Settings {
     pub start_dir: String,
     pub scrollback: usize,
     pub servers: Vec<Server>,
+    pub paste_to_command_bar: bool,
+    pub private_commands: bool,
+    pub save_command_history: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +49,9 @@ impl Default for Settings {
             start_dir: String::new(),
             scrollback: 10_000,
             servers: Vec::new(),
+            paste_to_command_bar: false,
+            private_commands: false,
+            save_command_history: false,
         }
     }
 }
@@ -69,17 +75,23 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let parent = path.parent().ok_or("找不到配置文件目录")?;
-        let error = |e: std::io::Error| format!("无法保存设置 · {e}");
-        fs::create_dir_all(parent).map_err(error)?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(error)?;
-        temp.write_all(&bytes).map_err(error)?;
-        temp.as_file().sync_all().map_err(error)?;
-        temp.persist(path).map_err(|e| error(e.error))?;
-        Ok(())
+        save_private(path, &bytes).map_err(|e| format!("无法保存设置 · {e}"))
     }
 }
+
+pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("找不到配置文件目录"))?;
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -157,6 +157,8 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
         ("放大 / 缩小 / 复原", "⌘+   /   ⌘−   /   ⌘0"),
         ("左侧窗格 / 底部窗格", "⌘B   /   ⇧⌘B"),
         ("专注模式 / 偏好设置", "⇧⌘F   /   ⌘,"),
+        ("编辑命令 / 返回终端", "⌘L   /   Esc"),
+        ("执行 / 插入换行 / 历史", "回车   /   ⇧回车   /   ↑↓"),
         ("中断当前命令", "⌃C"),
     ] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
@@ -218,6 +220,7 @@ impl TerminalApp {
                 Dialog::Preferences { .. } => "",
                 Dialog::Rename { .. } => "重命名标签页",
                 Dialog::Paste { .. } => "确认粘贴到终端",
+                Dialog::Execute { .. } => "确认执行命令",
                 Dialog::Transfer { .. } => "SFTP 文件传输",
                 Dialog::Delete(_) => "删除保存的连接",
                 Dialog::Disconnect(_) => "断开会话",
@@ -242,6 +245,13 @@ impl TerminalApp {
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
+            if let Dialog::Execute { id, .. } = &dialog
+                && Some(*id) == self.desk.active_id()
+                && self.dialog.is_none()
+            {
+                self.edit_command(ctx, None);
+                ctx.request_discard("恢复命令输入框焦点");
+            }
             if session && let Some(Dialog::Preferences { parent, .. }) = &mut self.dialog {
                 *parent = Some(Box::new(dialog));
             } else if let Dialog::Preferences {
@@ -385,6 +395,21 @@ impl TerminalApp {
                     if let Some(tab) = self.desk.tabs.iter_mut().find(|t| t.active == *id) {
                         tab.custom_title = name.trim().into();
                     }
+                    ui.close();
+                }
+            }
+            Dialog::Execute { id, text } => {
+                if let Some(pane) = self.desk.panes.get(id) {
+                    let target = command_bar::destination(*id, &pane.target);
+                    ui.add(egui::Label::new(&target).truncate())
+                        .on_hover_text(target);
+                }
+                ui.label("将发送全部内容并回车。多行命令可能连续执行，请先核对。");
+                ScrollArea::vertical().max_height(160.).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).wrap());
+                });
+                if actions(ui, p, "确认执行") {
+                    self.execute_command(ctx, *id, text);
                     ui.close();
                 }
             }

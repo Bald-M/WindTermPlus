@@ -1,5 +1,6 @@
 mod chrome;
 mod command;
+mod command_bar;
 mod dialogs;
 mod docks;
 mod files;
@@ -54,6 +55,10 @@ enum Dialog {
         text: String,
         delivery: Option<sender::Options>,
     },
+    Execute {
+        id: u64,
+        text: String,
+    },
     Transfer {
         id: u64,
         draft: Transfer,
@@ -86,6 +91,7 @@ pub struct TerminalApp {
     focus_mode: focus::Mode,
     files: files::Files,
     sender: sender::Sender,
+    command_bar: command_bar::Bar,
     find: Option<Search>,
     dialog: Option<Dialog>,
     notice: Option<(String, Instant)>,
@@ -129,7 +135,7 @@ impl TerminalApp {
         theme::setup(ctx, cfg.theme);
         let mut desk = Workspace::default();
         desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
-        Self {
+        let mut app = Self {
             desk,
             cfg,
             path,
@@ -137,6 +143,7 @@ impl TerminalApp {
             focus_mode: Default::default(),
             files: Default::default(),
             sender: Default::default(),
+            command_bar: Default::default(),
             dialog: None,
             find: None,
             notice: None,
@@ -149,7 +156,9 @@ impl TerminalApp {
             quitting: false,
             #[cfg(target_os = "macos")]
             menu: None,
-        }
+        };
+        app.load_command_history();
+        app
     }
 
     fn editing(ctx: &Context) -> bool {
@@ -191,6 +200,7 @@ impl TerminalApp {
 
     fn close(&mut self, id: u64, whole: bool) {
         self.desk.close(id, whole);
+        self.command_bar.retain_panes(&self.desk);
         if self.desk.active_id().is_none() {
             self.desk.focused = if self.docks.layout.bottom
                 && !self.docks.layout.sending
@@ -334,8 +344,12 @@ impl TerminalApp {
             }
             return;
         }
-        if Self::editing(ctx)
-            || !self.terminal_visible()
+        if Self::editing(ctx) {
+            self.command_bar
+                .capture_switch(ctx, self.desk.active_id(), raw);
+            return;
+        }
+        if !self.terminal_visible()
             || (self.docks.layout.bottom && self.docks.layout.sending && self.sender.focus)
         {
             return;
@@ -345,7 +359,11 @@ impl TerminalApp {
         let mut pointer = false;
         let mut primary = None;
         let mut consume = false;
+        let mut local_edit = false;
         raw.events.retain(|event| {
+            if local_edit {
+                return true;
+            }
             match event {
                 Event::PointerButton {
                     pos,
@@ -393,6 +411,7 @@ impl TerminalApp {
                         if let Some(command) = command::shortcut(*key, *modifiers) {
                             self.run(ctx, command);
                             consume = self.dialog.is_some() || self.find.is_some();
+                            local_edit = command == Command::EditCommand;
                         } else if let Some(s) = self.active() {
                             let scroll = match (*key, modifiers.shift) {
                                 (Key::PageUp, true) => Some(Scroll::PageUp),
@@ -419,7 +438,12 @@ impl TerminalApp {
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {
-                        self.paste(text.clone());
+                        if self.cfg.paste_to_command_bar {
+                            self.edit_command(ctx, Some(text));
+                            local_edit = true;
+                        } else {
+                            self.paste(text.clone());
+                        }
                         consume = self.dialog.is_some();
                     }
                     _ => (),
@@ -427,7 +451,7 @@ impl TerminalApp {
             }
             !is_input
         });
-        if !pointer && !consume && !raw.dropped_files.is_empty() {
+        if !pointer && !consume && !local_edit && !raw.dropped_files.is_empty() {
             self.insert_paths(
                 raw.dropped_files
                     .iter()
@@ -510,8 +534,14 @@ impl eframe::App for TerminalApp {
         let mut pending = None;
         self.chrome(ctx, p, &mut pending);
 
+        let switch = self.command_bar.switch.take();
         if let Some(cmd) = pending {
             self.run(ctx, cmd);
+        } else if let Some(cmd) = switch
+            && self.dialog.is_none()
+        {
+            self.run(ctx, cmd);
+            self.edit_command(ctx, None);
         }
         let queued = std::mem::take(&mut self.click_input);
         if !queued.is_empty()

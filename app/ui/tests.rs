@@ -1254,3 +1254,5 @@ fn native_title_follows_the_main_tab_while_the_bottom_shell_takes_focus() {
     assert!(out.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd|
         matches!(cmd, ViewportCommand::Title(title) if title == "本地测试 - WindTermPlus")));
 }
+
+mod command_bar;
