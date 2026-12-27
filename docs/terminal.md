@@ -61,6 +61,12 @@
 
 从工具栏断开会话会结束当前进程并保留标签和回滚内容。会话退出后可查看最后的输出和状态，点击“重新打开”启动新进程。关闭仍在运行的会话会提示确认。请先在 Shell 或编辑器中保存工作。
 
+## SSH 服务器资源
+
+在 SSH 窗格底部点击 Sysmon 旁的 **Resources**（中文界面为「服务器资源」），左栏会切换到当前窗格的监控面板。按 ⌘B 隐藏或恢复面板，点击 × 恢复原侧栏。隐藏工具栏时先恢复工具栏。每个 SSH 窗格独立开关，只有面板可见时才会发起采样。首次采样后约两秒显示 CPU 和网速，选择网卡可切换流量曲线。SSH 耗时包含启动采样客户端和远端执行时间。
+
+每个 SSH 终端使用独立的临时 OpenSSH 控制套接字，覆盖该连接的 ControlMaster、ControlPath 和 ControlPersist 配置。采样通过同一连接的独立通道读取 Linux 的 /proc，需要 sh 和 awk。进程列表使用 procps 的 ps，按进程生命周期平均 CPU 排序，仅显示短名称。服务器限制多通道或不提供相关命令时可能无法采样。无需安装代理或再次输入密码。
+
 ## SSH 和 SFTP
 
 1. 按 `⌘N` 新建会话，在 **SSH → Session → Host** 填写主机名、SSH 别名、IPv4 或 IPv6 地址。支持 `用户@主机`，端口单独填写。标签、分组、描述和身份文件可留空。只传输文件时，打开 **SFTP → Open SFTP only**。主区地址栏也接受 `用户@主机`，回车先打开会话窗口核对参数。
@@ -143,6 +149,7 @@ done
 | [forms/](../app/ui/dialogs/forms/)、[options.rs](../app/connection/options.rs) | 偏好设置、会话属性和连接参数 |
 | [session.rs](../app/session.rs)、[session/](../app/session/) | 伪终端生命周期、回滚、选择、查找和真实会话测试 |
 | [chrome/](../app/ui/chrome/) | 菜单栏、标签栏、查找栏和状态栏 |
+| [monitor.rs](../app/monitor.rs)、[resources.rs](../app/ui/resources.rs) | SSH 服务器资源采样和监控面板 |
 | [docks.rs](../app/ui/docks.rs)、[panels.rs](../app/ui/docks/panels.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、侧栏面板、文件管理器和发送栏 |
 | [screen.rs](../app/ui/screen.rs)、[pointer.rs](../app/ui/screen/pointer.rs) | 终端可见网格、字符样式、光标、选区、鼠标协议 |
 | [connection.rs](../app/connection.rs)、[transfer.rs](../app/transfer.rs) | 本地和远程进程参数、传输路径及命令构造 |

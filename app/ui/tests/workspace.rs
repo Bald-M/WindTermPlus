@@ -275,3 +275,52 @@ fn native_title_follows_the_main_tab_while_the_bottom_shell_takes_focus() {
     assert!(out.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd|
         matches!(cmd, ViewportCommand::Title(title) if title == "本地测试 - WindTermPlus")));
 }
+
+#[test]
+fn resources_toggle_preserves_the_underlying_docks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let id = open_main_with_cat(&ctx, &mut app, dir.path());
+    let layout = app.docks.layout.visible;
+    assert!(
+        label_rect(
+            &window_frame(&ctx, &mut app, vec![]),
+            resources::label(app.cfg.language)
+        )
+        .is_none()
+    );
+    // Attach a waiting monitor to the isolated PTY without making a connection.
+    app.desk
+        .panes
+        .get_mut(&id)
+        .unwrap()
+        .session
+        .as_mut()
+        .unwrap()
+        .monitor = crate::monitor::Monitor::prepare(&mut Launch {
+        profile: Default::default(),
+        program: "/usr/bin/ssh".into(),
+        args: vec![],
+        cwd: dir.path().into(),
+    });
+    let button = label_rect(
+        &window_frame(&ctx, &mut app, vec![]),
+        resources::label(app.cfg.language),
+    )
+    .unwrap();
+    window_click(&ctx, &mut app, button.center());
+    let waiting = "等待 SSH 登录和首次采样…";
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, waiting).is_some());
+    app.run(&ctx, Command::ToggleSidebar);
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, waiting).is_none());
+    assert!(label_rect(&frame, "资源管理器").is_none());
+    app.run(&ctx, Command::ToggleSidebar);
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, waiting).is_some());
+    window_click(&ctx, &mut app, button.center());
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, "资源管理器").is_some());
+    assert_eq!(app.docks.layout.visible, layout);
+}

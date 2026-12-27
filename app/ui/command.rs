@@ -147,7 +147,13 @@ impl TerminalApp {
                 );
                 self.reveal_active();
             }
-            ToggleSidebar => self.docks.toggle_side(true),
+            ToggleSidebar => {
+                if let Some(m) = docks::open_monitor(&mut self.desk) {
+                    m.hidden ^= true;
+                } else {
+                    self.docks.toggle_side(true);
+                }
+            }
             ToggleRight => self.docks.toggle_side(false),
             TogglePanel(panel) => self.docks.toggle_panel(panel),
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,

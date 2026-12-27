@@ -71,6 +71,7 @@ pub struct Session {
     pub bell: Option<Instant>,
     pub profile: crate::TerminalOptions,
     pub lines: lines::Lines,
+    pub monitor: Option<Box<crate::monitor::Monitor>>,
 }
 
 fn cursor_shape(cursor: Cursor) -> CursorShape {
@@ -140,6 +141,8 @@ impl Session {
         settings: &Settings,
         ctx: &egui::Context,
     ) -> Result<Self, UiError> {
+        let mut cmd = cmd;
+        let monitor = crate::monitor::Monitor::prepare(&mut cmd);
         let mut options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -206,6 +209,7 @@ impl Session {
             bell: None,
             profile: cmd.profile,
             lines: Default::default(),
+            monitor,
         })
     }
 

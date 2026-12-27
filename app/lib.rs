@@ -3,6 +3,7 @@ mod input;
 mod language;
 mod layout;
 pub use language::Language;
+mod monitor;
 mod session;
 mod settings;
 mod transfer;

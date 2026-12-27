@@ -33,7 +33,12 @@ fn run(protocol: Protocol, trust_server: bool) {
     fs::write(root.join("pins"), format!("[127.0.0.1]:{port} {pin}")).unwrap();
     let folder = root.display();
     let operation = match protocol {
-        Protocol::Ssh => "/usr/bin/printf 'WTP-OK '; /bin/stty size".to_string(),
+        Protocol::Ssh => {
+            fs::write(root.join("sample"), include_str!("../monitor/sample.txt")).unwrap();
+            format!(
+                r#"if test -t 0; then /usr/bin/printf 'WTP-OK '; /bin/stty size; read answer; else /bin/cat '{folder}/sample'; fi"#
+            )
+        }
         Protocol::Sftp => format!("internal-sftp -d {folder}"),
     };
     let user = Command::new("/usr/bin/id").arg("-un").output().unwrap();
@@ -119,6 +124,24 @@ ForceCommand {operation}
         fs::write(root.join("upload.txt"), data).unwrap();
         client.input(b"put upload.txt remote.bin\rget remote.bin result.bin\rbye\r".to_vec());
     }
+    if trust_server && protocol == Protocol::Ssh {
+        let ctx = egui::Context::default();
+        while !client.exited() && start.elapsed() < Duration::from_secs(9) {
+            client.update_test();
+            // Wait until the PTY has printed its size before echoing any input.
+            if !client.text().contains("WTP-OK 29 83") {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let monitor = client.monitor.as_mut().unwrap();
+            monitor.poll(&ctx);
+            if monitor.sample.is_some() || monitor.failed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        client.input(b"done\r".to_vec());
+    }
     while !client.exited() && start.elapsed() < Duration::from_secs(12) {
         client.update_test();
         std::thread::sleep(Duration::from_millis(10));
@@ -131,6 +154,15 @@ ForceCommand {operation}
         assert!(!client.text().contains("WTP-OK"));
         assert!(client.text().contains("Host key verification failed"));
     } else if protocol == Protocol::Ssh {
+        let sample = client
+            .monitor
+            .as_ref()
+            .unwrap()
+            .sample
+            .as_ref()
+            .expect("no multiplexed sample");
+        assert_eq!(sample.ip, "192.0.2.21");
+        assert!(!client.text().contains("WTP1"));
         assert!(
             client.text().contains("WTP-OK 29 83"),
             "no authenticated remote PTY or size mismatch"

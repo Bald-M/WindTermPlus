@@ -10,6 +10,7 @@ mod icons;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
+mod resources;
 mod screen;
 mod sender;
 mod theme;
