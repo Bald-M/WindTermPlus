@@ -338,9 +338,14 @@ impl TerminalApp {
             Dialog::Preferences {
                 draft, error, page, ..
             } => {
+                let failed_dir = (!error.is_empty()).then(|| draft.start_dir.clone());
                 forms::preferences(ui, p, draft, page, error);
-                warning(ui, p, error);
                 let changed = *draft != self.cfg;
+                if failed_dir.is_some_and(|dir| !changed || dir != draft.start_dir) {
+                    error.clear();
+                    ctx.request_repaint();
+                }
+                warning(ui, p, error);
                 let apply = ui
                     .with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if changed { "应用设置" } else { "关闭" };

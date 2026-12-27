@@ -869,6 +869,32 @@ fn applying_the_theme_from_a_small_preferences_window_saves_the_selected_value()
     assert_eq!(Settings::read(&path).unwrap(), app.cfg);
 }
 
+#[test]
+fn restoring_the_default_start_directory_clears_the_preferences_error() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.start_dir.clear();
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "主目录  ~");
+    modal_frame(&ctx, &mut app, vec![Event::Text("x".into())]);
+    activate(&ctx, &mut app, "应用设置");
+    let warning = "请选择存在的目录或使用绝对路径";
+    let bad = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&bad, warning).is_some());
+    activate(&ctx, &mut app, "x");
+    let press = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    modal_frame(&ctx, &mut app, vec![press(Key::End), press(Key::Backspace)]);
+    let restored = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&restored, "关闭").is_some());
+    assert!(label_rect(&restored, warning).is_none());
+    assert!(app.cfg.start_dir.is_empty());
+}
+
 fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Path) -> u64 {
     app.run(ctx, Command::New);
     let id = app.desk.active_id().unwrap();
