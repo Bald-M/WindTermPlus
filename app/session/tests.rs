@@ -282,3 +282,18 @@ fn sftp_transfer_form_handles_spaces_globs_and_quotes_literally() {
         assert_eq!(std::fs::read(path).unwrap(), payload);
     }
 }
+
+#[test]
+fn command_history_joins_wrapped_echoes_and_excludes_hidden_text() {
+    let mut session = shell(
+        "printf 'test $ echo abcdefghijklmnopqrstuvwxyz\\r\\n100%% complete\\r\\ntest $ \\033[8mhidden\\033[0m\\r\\ntest $ '; read -r value",
+    );
+    session.resize(size(20, 8));
+    wait(&mut session, |s| s.text().contains("complete"));
+    let commands = session
+        .commands()
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>();
+    assert_eq!(commands, ["echo abcdefghijklmnopqrstuvwxyz", "..."]);
+}

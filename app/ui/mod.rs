@@ -1,10 +1,14 @@
 mod chrome;
 mod command;
 mod dialogs;
+mod docks;
+mod files;
+mod focus;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
 mod screen;
+mod sender;
 mod theme;
 mod widgets;
 
@@ -15,7 +19,7 @@ use crate::{
     session::Session,
     settings::Settings,
     transfer::{Direction, Transfer},
-    workspace::{Pane, Workspace, local},
+    workspace::{Group, Pane, Workspace, local},
 };
 use alacritty_terminal::{grid::Scroll, term::TermMode};
 use command::Command;
@@ -30,11 +34,13 @@ enum Dialog {
     Server {
         index: Option<usize>,
         draft: Server,
+        form: dialogs::ConnectionForm,
         error: String,
         focus: bool,
     },
     Preferences {
         draft: Settings,
+        page: dialogs::Page,
         error: String,
     },
     Rename {
@@ -45,6 +51,7 @@ enum Dialog {
     Paste {
         id: u64,
         text: String,
+        delivery: Option<sender::Options>,
     },
     Transfer {
         id: u64,
@@ -53,6 +60,8 @@ enum Dialog {
     },
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
+    Disconnect(u64),
+    Focus(focus::Profile),
     Help,
     Error(String),
 }
@@ -60,6 +69,10 @@ enum Dialog {
 #[derive(Default)]
 struct Search {
     query: String,
+    case_sensitive: bool,
+    regex: bool,
+    word: bool,
+    count: Option<usize>,
     miss: bool,
     focus: bool,
 }
@@ -68,13 +81,17 @@ pub struct TerminalApp {
     desk: Workspace,
     cfg: Settings,
     path: Option<PathBuf>,
-    sidebar: Option<bool>,
+    docks: docks::Docks,
+    focus_mode: focus::Mode,
+    files: files::Files,
+    sender: sender::Sender,
     find: Option<Search>,
     dialog: Option<Dialog>,
     notice: Option<(String, Instant)>,
     preedit: String,
     blink_start: Instant,
     last_focus: Option<u64>,
+    title: String,
     reveal_tab: bool,
     quitting: bool,
     #[cfg(target_os = "macos")]
@@ -109,18 +126,22 @@ impl TerminalApp {
     pub fn start(ctx: &Context, cfg: Settings, path: Option<PathBuf>) -> Self {
         theme::setup(ctx, cfg.theme);
         let mut desk = Workspace::default();
-        desk.open(local(&cfg, cfg.shell), &cfg, ctx, None);
+        desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
         Self {
             desk,
             cfg,
             path,
-            sidebar: None,
+            docks: Default::default(),
+            focus_mode: Default::default(),
+            files: Default::default(),
+            sender: Default::default(),
             dialog: None,
             find: None,
             notice: None,
             preedit: String::new(),
             blink_start: Instant::now(),
             last_focus: None,
+            title: String::new(),
             reveal_tab: true,
             quitting: false,
             #[cfg(target_os = "macos")]
@@ -128,9 +149,9 @@ impl TerminalApp {
         }
     }
 
-    fn sidebar_visible(&self, ctx: &Context) -> bool {
-        self.sidebar
-            .unwrap_or_else(|| ctx.content_rect().width() >= 840.)
+    fn editing(ctx: &Context) -> bool {
+        ctx.memory(|m| m.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
     }
 
     fn notify(&mut self, message: impl Into<String>) {
@@ -161,8 +182,35 @@ impl TerminalApp {
 
     fn open(&mut self, ctx: &Context, target: Target, axis: Option<Axis>) {
         self.desk.open(target, &self.cfg, ctx, axis);
+        self.reveal_active();
+        self.find = None;
+    }
+
+    fn close(&mut self, id: u64, whole: bool) {
+        self.desk.close(id, whole);
+        if self.desk.active_id().is_none() {
+            self.desk.focused = if self.docks.layout.bottom
+                && !self.docks.layout.sending
+                && self.desk.current(Group::Shell).is_some()
+            {
+                Group::Shell
+            } else {
+                Group::Main
+            };
+            self.docks.layout.expanded = false;
+        }
         self.reveal_tab = true;
         self.find = None;
+    }
+
+    fn reveal_active(&mut self) {
+        if self.desk.focused == Group::Shell {
+            self.docks.layout.bottom = true;
+            self.docks.layout.sending = false;
+        } else {
+            self.docks.layout.expanded = false;
+        }
+        self.reveal_tab = true;
     }
 
     fn active(&self) -> Option<&Session> {
@@ -183,7 +231,11 @@ impl TerminalApp {
             && self.desk.panes[&id].live()
         {
             if command::review_paste(&text) {
-                self.dialog = Some(Dialog::Paste { id, text });
+                self.dialog = Some(Dialog::Paste {
+                    id,
+                    text,
+                    delivery: None,
+                });
             } else if let Some(session) = self.active() {
                 session.paste(&text);
             }
@@ -261,6 +313,14 @@ impl TerminalApp {
         });
     }
 
+    fn terminal_visible(&self) -> bool {
+        let layout = self.docks.layout;
+        match self.desk.focused {
+            Group::Shell => layout.bottom && !layout.sending,
+            Group::Main => !layout.bottom || !layout.expanded,
+        }
+    }
+
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
@@ -269,6 +329,9 @@ impl TerminalApp {
             if raw.events.iter().any(|e|matches!(e,Event::Key{key:Key::F,pressed:true,modifiers,..} if modifiers.mac_cmd)){
                 search.focus=true;
             }
+            return;
+        }
+        if Self::editing(ctx) || !self.terminal_visible() {
             return;
         }
         let mut consume = false;
@@ -338,8 +401,10 @@ impl TerminalApp {
 
     fn update_focus(&mut self, ctx: &Context) {
         let focused = ctx.input(|i| i.focused)
+            && self.terminal_visible()
             && self.dialog.is_none()
             && self.find.is_none()
+            && !Self::editing(ctx)
             && !egui::Popup::is_any_open(ctx);
         let next = if focused { self.desk.active_id() } else { None };
         if self.last_focus == next {
@@ -386,13 +451,31 @@ impl eframe::App for TerminalApp {
             }
         }
         self.update_focus(ctx);
+        let title = self
+            .desk
+            .current(Group::Main)
+            .map(|tab| {
+                let title = tab.title(&self.desk.panes[&tab.active]);
+                let title: String = title
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(100)
+                    .collect();
+                format!("{title} - WindTermPlus")
+            })
+            .unwrap_or_else(|| "WindTermPlus".to_owned());
+        if self.title != title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
         let mut pending = None;
         self.chrome(ctx, p, &mut pending);
-        self.panes(ctx, p, &mut pending);
+
         if let Some(cmd) = pending {
             self.run(ctx, cmd);
         }
         self.dialogs(ctx, p);
+        self.send_next(ctx);
         self.notice(ctx, p);
     }
 }

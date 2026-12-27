@@ -46,7 +46,7 @@ impl Native {
         ])?;
         add(&app, "退出 WindTermPlus", Quit, Some(KeyQ), false)?;
         add(&file, "新建本地终端", New, Some(KeyT), false)?;
-        add(&file, "新建连接…", Connect, Some(KeyN), false)?;
+        add(&file, "新建会话…", Connect, Some(KeyN), false)?;
         add(&file, "在文件夹中打开…", Folder, Some(KeyO), false)?;
         file.append(&Standard::separator())?;
         add(&file, "左右分屏", Split(Axis::Across), Some(KeyD), false)?;
@@ -61,7 +61,11 @@ impl Native {
         edit.append(&Standard::separator())?;
         add(&edit, "查找…", Command::Find, Some(KeyF), false)?;
         add(&edit, "清除回滚历史", Clear, Some(KeyK), false)?;
-        add(&view, "切换侧边栏", ToggleSidebar, Some(KeyB), false)?;
+        add(&view, "切换左侧窗格", ToggleSidebar, Some(KeyB), false)?;
+        add(&view, "切换右侧窗格", ToggleRight, None, false)?;
+        add(&view, "切换底部窗格", ToggleBottom, Some(KeyB), true)?;
+        add(&view, "专注模式", FocusMode, Some(KeyF), true)?;
+        add(&view, "专注模式设置…", FocusSettings, None, false)?;
         add(&view, "切换窗格最大化", Maximize, None, false)?;
         add(
             &view,

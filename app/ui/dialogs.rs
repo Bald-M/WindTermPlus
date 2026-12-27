@@ -1,16 +1,15 @@
+mod forms;
 use super::{widgets::*, *};
-use crate::{
-    connection::expand_home,
-    settings::{Cursor, Theme},
-};
+use crate::{connection::expand_home, settings::Theme};
 use egui::{
     Align, Align2, Button, Frame, Layout, Margin, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as ico;
+pub(super) use forms::{ConnectionForm, Page};
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(19.).strong());
+        ui.label(RichText::new(label).size(14.).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add(Button::new(RichText::new(ico::X).size(17.).color(p.muted)).frame(false))
@@ -21,11 +20,10 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
             }
         });
     });
-    ui.add_space(5.);
 }
 
 fn caption(ui: &mut Ui, p: Palette, text: &str) {
-    ui.label(RichText::new(text).size(13.).color(p.muted));
+    ui.label(RichText::new(text).size(12.).color(p.muted));
 }
 
 fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
@@ -33,25 +31,17 @@ fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
         .char_limit(1024)
         .hint_text(hint)
         .desired_width(f32::INFINITY)
-        .margin(Margin::symmetric(9, 7))
-}
-
-fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
-    ui.horizontal(|ui| {
-        for (item, label) in options {
-            ui.selectable_value(value, *item, *label);
-        }
-    });
+        .margin(Margin::symmetric(5, 3))
 }
 
 fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
     ui.horizontal(|ui| {
-        let width = ui.available_width() - 45.;
-        ui.add(field(value, hint).desired_width(width - 18.));
+        let width = ui.available_width() - 33.;
+        ui.add(field(value, hint).desired_width(width - 10.));
         #[cfg(target_os = "macos")]
         if ui
             .add_sized(
-                [36., 32.],
+                [26., 23.],
                 Button::new(RichText::new(ico::FOLDER_OPEN).size(18.)),
             )
             .on_hover_text("浏览…")
@@ -77,102 +67,15 @@ fn warning(ui: &mut Ui, p: Palette, message: &str) {
 }
 
 fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
-    ui.add_space(8.);
+    ui.add_space(2.);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let submit = primary(ui, p, label, vec2(106., 34.)).clicked();
+        let submit = primary(ui, p, label, vec2(92., 24.)).clicked();
         if ui.button("取消").clicked() {
             ui.close();
         }
         submit
     })
     .inner
-}
-
-fn server_fields(ui: &mut Ui, p: Palette, draft: &mut Server, focus: &mut bool) {
-    choice(
-        ui,
-        &mut draft.protocol,
-        &[
-            (Protocol::Ssh, "SSH  终端"),
-            (Protocol::Sftp, "SFTP  文件传输"),
-        ],
-    );
-    ui.add_space(2.);
-    caption(ui, p, "主机地址或 SSH 别名");
-    let host = ui.add(field(&mut draft.host, "host.example.com"));
-    if *focus {
-        host.request_focus();
-        *focus = false;
-    }
-    ui.columns(2, |cols| {
-        caption(&mut cols[0], p, "用户名");
-        cols[0].add(field(&mut draft.user, "使用 SSH 配置"));
-        caption(&mut cols[1], p, "端口");
-        cols[1].add(field(&mut draft.port, "默认 22").char_limit(5));
-    });
-    caption(ui, p, "连接名称（可选）");
-    ui.add(field(&mut draft.name, "默认使用主机地址"));
-    caption(ui, p, "身份文件（可选）");
-    path_field(ui, &mut draft.identity, "使用系统 SSH 配置或代理", false);
-    caption(ui, p, "密码和密钥口令请在终端中输入，应用不会保存。");
-}
-
-fn preferences(ui: &mut Ui, p: Palette, cfg: &mut Settings) {
-    caption(ui, p, "外观");
-    choice(
-        ui,
-        &mut cfg.theme,
-        &[
-            (Theme::Dark, "深色"),
-            (Theme::Light, "浅色"),
-            (Theme::System, "跟随系统"),
-        ],
-    );
-    ui.horizontal(|ui| {
-        ui.label("终端字号");
-        ui.add(
-            egui::Slider::new(&mut cfg.font_size, 10.0..=32.0)
-                .step_by(1.)
-                .suffix(" pt"),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.label("光标");
-        choice(
-            ui,
-            &mut cfg.cursor,
-            &[
-                (Cursor::Bar, "竖线"),
-                (Cursor::Block, "方块"),
-                (Cursor::Underline, "下划线"),
-            ],
-        );
-        ui.checkbox(&mut cfg.blink, "闪烁");
-    });
-    ui.separator();
-    caption(ui, p, "默认终端");
-    choice(
-        ui,
-        &mut cfg.shell,
-        &[
-            (Shell::Login, "系统默认"),
-            (Shell::Zsh, "zsh"),
-            (Shell::Bash, "bash"),
-            (Shell::Sh, "sh"),
-        ],
-    );
-    caption(ui, p, "启动目录");
-    path_field(ui, &mut cfg.start_dir, "主目录  ~", true);
-    ui.horizontal(|ui| {
-        ui.label("历史行数");
-        ui.add(
-            egui::DragValue::new(&mut cfg.scrollback)
-                .range(100..=100000)
-                .speed(100.),
-        );
-        caption(ui, p, "仅保留在内存中");
-    });
-    caption(ui, p, "终端类型和目录对新会话生效。");
 }
 
 fn shortcuts(ui: &mut Ui, p: Palette) {
@@ -186,17 +89,18 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
         ("复制 / 粘贴 / 全选", "⌘C   /   ⌘V   /   ⌘A"),
         ("查找 / 清除回滚历史", "⌘F   /   ⌘K"),
         ("放大 / 缩小 / 复原", "⌘+   /   ⌘−   /   ⌘0"),
-        ("侧边栏 / 偏好设置", "⌘B   /   ⌘,"),
+        ("左侧窗格 / 底部窗格", "⌘B   /   ⇧⌘B"),
+        ("专注模式 / 偏好设置", "⇧⌘F   /   ⌘,"),
         ("中断当前命令", "⌃C"),
     ] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
-        text(ui, r.left_center(), Align2::LEFT_CENTER, name, 14., p.text);
+        text(ui, r.left_center(), Align2::LEFT_CENTER, name, 12., p.text);
         text(
             ui,
             r.right_center(),
             Align2::RIGHT_CENTER,
             keys,
-            14.,
+            12.,
             p.accent,
         );
     }
@@ -213,30 +117,37 @@ impl TerminalApp {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let frame = Frame::window(&ctx.style()).inner_margin(21);
+        let frame = Frame::window(&ctx.style()).inner_margin(9);
         let id = egui::Id::new(("dialog", std::mem::discriminant(&dialog)));
         let area = egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let response = egui::Modal::new(id)
             .area(area)
             .frame(frame)
             .show(ctx, |ui| {
-                ui.set_width(432.);
+                let width: f32 = match &dialog {
+                    Dialog::Server { .. } => 620.,
+                    Dialog::Preferences { .. } => 556.,
+                    _ => 432.,
+                };
+                ui.set_width(width.min(ctx.content_rect().width() - 32.));
                 let title = match &dialog {
-                    Dialog::Server { index: Some(_), .. } => "编辑连接",
-                    Dialog::Server { .. } => "新建连接",
-                    Dialog::Preferences { .. } => "偏好设置",
+                    Dialog::Server { index: Some(_), .. } => "会话设置",
+                    Dialog::Server { .. } => "新建会话",
+                    Dialog::Preferences { .. } => "终端设置",
                     Dialog::Rename { .. } => "重命名标签页",
                     Dialog::Paste { .. } => "确认粘贴到终端",
                     Dialog::Transfer { .. } => "SFTP 文件传输",
                     Dialog::Delete(_) => "删除保存的连接",
+                    Dialog::Disconnect(_) => "断开会话",
                     Dialog::ConfirmClose(None) => "退出 WindTermPlus",
                     Dialog::ConfirmClose(Some((_, true))) => "关闭标签页",
                     Dialog::ConfirmClose(Some(_)) => "关闭当前窗格",
+                    Dialog::Focus(_) => "专注模式",
                     Dialog::Help => "键盘快捷键",
                     Dialog::Error(_) => "遇到问题",
                 };
                 heading(ui, p, title);
-                ui.spacing_mut().item_spacing.y = 8.;
+                ui.spacing_mut().item_spacing.y = 5.;
                 self.dialog_body(ctx, ui, p, &mut dialog);
             });
         if !response.should_close() && self.dialog.is_none() {
@@ -257,10 +168,10 @@ impl TerminalApp {
                 draft,
                 error,
                 focus,
+                form,
             } => {
-                editor.show(ui, |ui| server_fields(ui, p, draft, focus));
+                forms::connection(ui, p, draft, form, index.is_some(), focus);
                 warning(ui, p, error);
-                ui.add_space(6.);
                 let mut connect = false;
                 let mut save = false;
                 ui.horizontal(|ui| {
@@ -273,14 +184,26 @@ impl TerminalApp {
                         ui.close();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        connect = primary(ui, p, "连接", vec2(96., 34.)).clicked();
-                        save = ui.add_sized([83., 34.], Button::new("保存")).clicked();
+                        connect = primary(ui, p, "连接", vec2(79., 24.)).clicked();
+                        if !form.local {
+                            save = ui.add_sized([79., 24.], Button::new("保存")).clicked();
+                        }
                         if ui.button("取消").clicked() {
                             ui.close();
                         }
                     });
                 });
                 if save || connect {
+                    if form.local {
+                        let path = expand_home(form.directory.trim());
+                        if !path.is_absolute() || !path.is_dir() {
+                            *error = "请选择存在的目录或使用绝对路径".into();
+                            return;
+                        }
+                        self.open(ctx, Target::Local(form.shell, path), None);
+                        ui.close();
+                        return;
+                    }
                     let server = draft.trimmed();
                     if let Err(e) = server.args(server.protocol) {
                         *error = e;
@@ -297,15 +220,15 @@ impl TerminalApp {
                             *error = e;
                             return;
                         }
-                        self.sidebar = Some(true);
+                        self.docks.show_sessions();
                     } else {
                         self.open(ctx, Target::Remote(server.protocol, server), None);
                     }
                     ui.close();
                 }
             }
-            Dialog::Preferences { draft, error } => {
-                editor.show(ui, |ui| preferences(ui, p, draft));
+            Dialog::Preferences { draft, error, page } => {
+                forms::preferences(ui, p, draft, page);
                 warning(ui, p, error);
                 if actions(ui, p, "应用设置") {
                     let path = expand_home(draft.start_dir.trim());
@@ -334,8 +257,11 @@ impl TerminalApp {
                     ui.close();
                 }
             }
-            Dialog::Paste { id, text } => {
-                ui.label("包含换行或大量文本。粘贴可能会直接执行其中的命令。");
+            Dialog::Paste { id, text, delivery } => {
+                if let Some(options) = delivery {
+                    ui.label(options.summary());
+                }
+                ui.label("请核对下方内容。换行可能会直接执行其中的命令。");
                 let preview = text.chars().take(850).collect::<String>();
                 Frame::NONE
                     .fill(p.canvas)
@@ -354,9 +280,14 @@ impl TerminalApp {
                 }
                 if actions(ui, p, "确认粘贴") {
                     if let Some(pane) = self.desk.panes.get(id)
+                        && pane.live()
                         && let Ok(s) = &pane.session
                     {
-                        s.paste(text);
+                        if let Some(options) = *delivery {
+                            self.sender.start(*id, std::mem::take(text), options);
+                        } else {
+                            s.paste(text);
+                        }
                     }
                     ui.close();
                 }
@@ -423,6 +354,23 @@ impl TerminalApp {
                     ui.close();
                 }
             }
+            Dialog::Focus(profile) => {
+                if profile.editor(ui, p) {
+                    self.enter_focus(ctx, *profile);
+                    ui.close();
+                }
+            }
+            Dialog::Disconnect(id) => {
+                ui.label("断开将结束当前进程，未保存的工作可能丢失。标签页及回滚历史将保留。");
+                if actions(ui, p, "断开") {
+                    if let Some(pane) = self.desk.panes.get_mut(id)
+                        && let Ok(session) = &mut pane.session
+                    {
+                        session.disconnect();
+                    }
+                    ui.close();
+                }
+            }
             Dialog::ConfirmClose(target) => {
                 ui.label(if target.is_none() {
                     "所有运行中的会话都将关闭。未保存的工作可能丢失。"
@@ -431,9 +379,7 @@ impl TerminalApp {
                 });
                 if actions(ui, p, if target.is_none() { "退出" } else { "关闭" }) {
                     if let Some((id, whole)) = *target {
-                        self.desk.close(id, whole);
-                        self.find = None;
-                        self.reveal_tab = true;
+                        self.close(id, whole);
                     } else {
                         self.quit(ctx);
                     }

@@ -204,3 +204,554 @@ fn sftp_drag_opens_the_transfer_form_and_needs_a_separate_enter() {
     }
     panic!("upload failed");
 }
+
+fn window_frame(ctx: &Context, app: &mut TerminalApp, events: Vec<Event>) -> egui::FullOutput {
+    use eframe::App;
+    let mut raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160., 740.))),
+        events,
+        ..Default::default()
+    };
+    app.raw_input_hook(ctx, &mut raw);
+    ctx.run(raw, |ctx| {
+        app.update(ctx, &mut eframe::Frame::_new_kittest())
+    })
+}
+
+fn window_click(ctx: &Context, app: &mut TerminalApp, pos: Pos2) {
+    for pressed in [true, false] {
+        window_frame(
+            ctx,
+            app,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+fn label_rect(output: &egui::FullOutput, label: &str) -> Option<Rect> {
+    output.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => {
+            let rect = t.visual_bounding_rect().intersect(s.clip_rect);
+            rect.is_positive().then_some(rect)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn first_window_keeps_the_shell_below_an_empty_main_area() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    for (label, x, y) in [
+        ("资源管理器", 50., 45.),
+        ("文件管理器", 50., 262.),
+        ("会话", 1005., 45.),
+        ("历史命令", 1016., 262.),
+        ("发送", 38., 479.),
+        ("Shell", 118., 479.),
+        ("就绪", 34., 726.),
+    ] {
+        assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text()==label && t.visual_bounding_rect().center().distance(egui::pos2(x,y)) < 8.)),
+            "{label} not in its dock");
+    }
+    assert!(label_rect(&frame, "没有打开会话").is_some());
+    let shell = app.active().unwrap().size;
+    assert_eq!((shell.num_lines, shell.num_cols), (9, 125));
+}
+
+#[test]
+fn new_tabs_and_the_docked_shell_keep_separate_grids_and_input() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let dock = app.desk.active_id().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    let grid = app.active().unwrap().size;
+    assert_eq!((grid.num_lines, grid.num_cols), (19, 77));
+    send(&ctx, &mut app, vec![Event::Text("MAIN".into()), enter()]);
+    wait_for_text(&app, "MAIN");
+    window_click(&ctx, &mut app, egui::pos2(430., 600.));
+    assert_eq!(app.desk.active_id(), Some(dock));
+    send(&ctx, &mut app, vec![Event::Text("DOCK".into()), enter()]);
+    wait_for_text(&app, "DOCK");
+    assert!(!app.active().unwrap().text().contains("MAIN"));
+    window_click(&ctx, &mut app, egui::pos2(430., 140.));
+    assert_eq!(app.desk.active_id(), Some(main));
+    assert!(!app.active().unwrap().text().contains("DOCK"));
+}
+
+#[test]
+fn session_filter_accepts_text_without_typing_into_the_shell() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.servers = ["alpha", "beta"]
+        .map(|host| Server {
+            host: host.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(1050., 72.));
+    window_frame(&ctx, &mut app, vec![Event::Text("beta".into())]);
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&output, "beta").is_some());
+    assert!(label_rect(&output, "alpha").is_none());
+    window_click(&ctx, &mut app, egui::pos2(420., 600.));
+    send(&ctx, &mut app, vec![Event::Text("safe".into()), enter()]);
+    wait_for_text(&app, "safe");
+    assert!(!app.active().unwrap().text().contains("beta"));
+}
+
+#[test]
+fn each_main_split_has_a_local_toolbar_and_close_target() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::New);
+    let left = app.desk.active_id().unwrap();
+    app.run(&ctx, Command::Split(Axis::Across));
+    let right = app.desk.active_id().unwrap();
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let output = window_frame(&ctx, &mut app, vec![]);
+    let a = label_rect(&output, "A").unwrap();
+    let b = label_rect(&output, "B").expect("the second view needs its own group controls");
+    assert!(a.center().x < 580. && b.center().x > 580.);
+    window_click(&ctx, &mut app, egui::pos2(280., 46.));
+    assert!(!app.desk.panes.contains_key(&left));
+    assert_eq!(app.desk.active_id(), Some(right));
+}
+
+#[test]
+fn address_bar_opens_a_reviewable_connection_without_writing_to_the_pty() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let before = app.active().unwrap().text();
+    window_click(&ctx, &mut app, egui::pos2(542., 68.));
+    window_frame(&ctx, &mut app, vec![Event::Text("dev@example.test".into())]);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("missing server editor")
+    };
+    assert_eq!((&*draft.user, &*draft.host), ("dev", "example.test"));
+    assert_eq!(app.desk.tabs.len(), 1);
+    assert_eq!(app.active().unwrap().text(), before);
+}
+
+#[test]
+fn closing_the_last_main_tab_leaves_the_docked_shell_accessible() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let shell = app.desk.active_id().unwrap();
+    app.run(&ctx, Command::New);
+    app.run(&ctx, Command::ClosePane);
+    assert_eq!(app.desk.active_id(), Some(shell));
+    app.run(&ctx, Command::ToggleBottom);
+    send(&ctx, &mut app, vec![Event::Text("hidden".into()), enter()]);
+    app.run(&ctx, Command::ToggleBottom);
+    send(&ctx, &mut app, vec![Event::Text("visible".into()), enter()]);
+    wait_for_text(&app, "visible");
+    assert!(!app.active().unwrap().text().contains("hidden"));
+}
+
+#[test]
+fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::Connect);
+    for _ in 0..3 {
+        modal_frame(&ctx, &mut app, vec![]);
+    }
+    modal_frame(&ctx, &mut app, vec![Event::Text("node.test".into())]);
+    activate(&ctx, &mut app, "Shell");
+    let local = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&local, "启动目录").is_some());
+    activate(&ctx, &mut app, "SSH");
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("missing draft")
+    };
+    assert_eq!(draft.host, "node.test");
+}
+
+#[test]
+fn preferences_select_a_page_without_changing_live_settings_before_apply() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let before = app.cfg.clone();
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "外观");
+    activate(&ctx, &mut app, "dige-white");
+    activate(&ctx, &mut app, "取消");
+    assert_eq!(app.cfg, before);
+    assert!(app.dialog.is_none());
+}
+
+fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Path) -> u64 {
+    app.run(ctx, Command::New);
+    let id = app.desk.active_id().unwrap();
+    let pane = app.desk.panes.get_mut(&id).unwrap();
+    pane.target = Target::Local(Shell::Sh, cwd.into());
+    pane.session = Session::spawn(
+        Launch {
+            program: "/bin/cat".into(),
+            args: vec![],
+            cwd: cwd.into(),
+        },
+        size(100, 24),
+        &app.cfg,
+        ctx,
+    );
+    for _ in 0..3 {
+        window_frame(ctx, app, vec![]);
+    }
+    id
+}
+
+#[test]
+fn session_toolbar_disconnect_preserves_the_tab_and_its_scrollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    let id = open_main_with_cat(&ctx, &mut app, dir.path());
+    send(&ctx, &mut app, vec![Event::Text("before".into()), enter()]);
+    wait_for_text(&app, "before");
+    window_click(&ctx, &mut app, egui::pos2(282., 75.));
+    assert_eq!(
+        app.desk.tabs.len(),
+        2,
+        "reconnect must not duplicate a live session"
+    );
+    window_click(&ctx, &mut app, egui::pos2(256., 75.));
+    activate(&ctx, &mut app, "取消");
+    assert!(app.desk.panes[&id].live());
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(256., 75.));
+    activate(&ctx, &mut app, "断开");
+    assert_eq!(app.desk.active_id(), Some(id));
+    assert!(!app.desk.panes[&id].live());
+    assert!(app.active().unwrap().text().contains("before"));
+    assert!(app.desk.panes[&dock].live());
+}
+
+#[test]
+fn file_manager_transfers_follow_the_main_session_even_when_dock_has_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    app.desk.panes.get_mut(&main).unwrap().target =
+        Target::Remote(Protocol::Sftp, Server::default());
+    app.run(&ctx, Command::Focus(dock));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let pos = label_rect(&out, "上传文件…").unwrap().center();
+    window_click(&ctx, &mut app, pos);
+    assert!(matches!(app.dialog, Some(Dialog::Transfer { id, .. }) if id == main));
+}
+
+#[test]
+fn menu_actions_and_layout_controls_work_with_the_terminal_in_focus() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(22., 15.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let pos = label_rect(&out, "新建会话…").expect("menu item").center();
+    window_click(&ctx, &mut app, pos);
+    assert!(matches!(app.dialog, Some(Dialog::Server { .. })));
+    activate(&ctx, &mut app, "取消");
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(183., 45.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "资源管理器").is_none());
+    assert!(label_rect(&out, "文件管理器").unwrap().center().y < 50.);
+}
+
+#[test]
+fn whole_word_search_counts_matches_without_matching_inside_words() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "echo 'cat Cat CAT bobcat cats'; read -r text"],
+        std::env::temp_dir(),
+    );
+    wait_for_text(&app, "cats");
+    app.run(&ctx, Command::Find);
+    app.find.as_mut().unwrap().word = true;
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![Event::Text("CAT".into())]);
+    window_click(&ctx, &mut app, egui::pos2(1093., 662.));
+    assert_eq!(app.find.as_ref().unwrap().count, Some(3));
+    window_click(&ctx, &mut app, egui::pos2(834., 662.));
+    window_click(&ctx, &mut app, egui::pos2(1093., 662.));
+    assert_eq!(app.find.as_ref().unwrap().count, Some(1));
+}
+
+#[test]
+fn sender_multiline_insert_requires_review_for_the_active_main_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    window_click(&ctx, &mut app, egui::pos2(45., 479.));
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(55., 531.));
+    window_frame(&ctx, &mut app, vec![Event::Paste("one\ntwo".into())]);
+    assert!(app.dialog.is_none());
+    window_click(&ctx, &mut app, egui::pos2(16., 506.));
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Paste { id, text, .. }) if *id == main && text == "one\ntwo")
+    );
+    assert!(!app.active().unwrap().text().contains("one"));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn shell_tree_shows_the_installed_macos_shells_and_opens_on_double_click() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(1030., 101.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    for name in ["bash", "csh", "dash", "ksh", "sh"] {
+        if std::path::Path::new("/bin").join(name).is_file() {
+            assert!(label_rect(&out, name).is_some(), "{name}");
+        }
+    }
+    let pos = label_rect(&out, "sh").unwrap().center();
+    window_click(&ctx, &mut app, pos);
+    assert_eq!(app.desk.focused, Group::Shell);
+    window_click(&ctx, &mut app, pos);
+    assert_eq!(app.desk.focused, Group::Main);
+    assert!(matches!(
+        app.desk.active().unwrap().target,
+        Target::Local(Shell::Sh, _)
+    ));
+}
+
+#[test]
+fn leaving_the_sender_cancels_pending_lines_instead_of_redirecting_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    app.run(&ctx, Command::ShowSender);
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(56., 533.));
+    window_frame(&ctx, &mut app, vec![Event::Paste("first\nsecond\n".into())]);
+    window_click(&ctx, &mut app, egui::pos2(16., 506.));
+    activate(&ctx, &mut app, "确认粘贴");
+    window_frame(&ctx, &mut app, vec![]);
+    wait_for_text(&app, "first");
+    assert!(!app.active().unwrap().text().contains("second"));
+    app.run(&ctx, Command::Focus(dock));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(!app.sender.running());
+    assert!(!app.active().unwrap().text().contains("second"));
+    app.run(&ctx, Command::Focus(main));
+    assert!(!app.active().unwrap().text().contains("second"));
+}
+
+#[test]
+fn focus_mode_offers_layout_controls_and_restores_a_hidden_sidebar_on_exit() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let dock = app.desk.active_id();
+    app.run(&ctx, Command::ToggleRight);
+    app.run(&ctx, Command::FocusMode);
+    for _ in 0..3 {
+        modal_frame(&ctx, &mut app, vec![]);
+    }
+    let out = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "全屏").is_some());
+    assert!(label_rect(&out, "菜单栏").is_some());
+    activate(&ctx, &mut app, "取消");
+    assert_eq!(app.desk.active_id(), dock);
+    app.run(&ctx, Command::FocusMode);
+    activate(&ctx, &mut app, "OK");
+    assert!(app.dialog.is_none());
+    app.run(&ctx, Command::ToggleRight);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "历史命令").is_some());
+    app.run(&ctx, Command::FocusMode);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "历史命令").is_none());
+    assert_eq!(app.desk.active_id(), dock);
+}
+
+#[test]
+fn collapsed_command_output_keeps_the_grid_and_pointer_selection_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &[
+            "-c",
+            "printf 'test $ ls\\r\\nfile.txt\\r\\ntest $ echo done\\r\\ndone\\r\\ntest $ '; read -r text",
+        ],
+        dir.path().into(),
+    );
+    wait_for_text(&app, "file.txt");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(
+        output
+            .shapes
+            .iter()
+            .any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+        if t.galley.text() == "l" && t.override_text_color == Some(theme::hex(0x66d9ef)))),
+        "default command echo should be highlighted"
+    );
+    let original = app.active().unwrap().text();
+    window_click(&ctx, &mut app, egui::pos2(124., 527.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "…").is_some(), "collapsed block indicator");
+    let start = egui::pos2(138., 563.);
+    let end = egui::pos2(167., 563.);
+    for (pos, pressed) in [(start, true), (end, true), (end, false)] {
+        let mut events = vec![Event::PointerMoved(pos)];
+        if pos == start || !pressed {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        window_frame(&ctx, &mut app, events);
+    }
+    assert_eq!(app.active().unwrap().copy().as_deref(), Some("done"));
+    assert_eq!(app.active().unwrap().text(), original);
+    window_click(&ctx, &mut app, egui::pos2(124., 527.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "…").is_none());
+}
+
+#[test]
+fn search_reveals_a_matching_line_inside_a_folded_block() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &[
+            "-c",
+            "printf 'test $ ls\\nfile.txt\\ntest $ '; read -r text",
+        ],
+        std::env::temp_dir(),
+    );
+    wait_for_text(&app, "file.txt");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(124., 527.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "…").is_some());
+    app.run(&ctx, Command::Find);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![Event::Text("file.txt".into())]);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "…").is_none());
+    assert_eq!(app.active().unwrap().copy().as_deref(), Some("file.txt"));
+}
+
+#[test]
+fn dragging_the_side_separator_resizes_the_live_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let from = egui::pos2(193.5, 190.);
+    let to = egui::pos2(273.5, 190.);
+    for (pos, pressed) in [(from, Some(true)), (to, None), (to, Some(false))] {
+        let mut events = vec![Event::PointerMoved(pos)];
+        if let Some(pressed) = pressed {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        window_frame(&ctx, &mut app, events);
+    }
+    window_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.active().unwrap().size.num_cols, 67);
+}
+
+#[test]
+fn expanded_sender_never_sends_unreviewed_keypresses_to_an_invisible_main_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    app.run(&ctx, Command::ShowSender);
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(1112., 480.));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(app.docks.layout.expanded);
+    send(
+        &ctx,
+        &mut app,
+        vec![Event::Text("unreviewed".into()), enter()],
+    );
+    app.run(&ctx, Command::New);
+    app.run(&ctx, Command::ClosePane);
+    send(&ctx, &mut app, vec![Event::Text("visible".into()), enter()]);
+    wait_for_text(&app, "visible");
+    assert!(!app.active().unwrap().text().contains("unreviewed"));
+}
+
+#[test]
+fn file_manager_sorts_on_the_header_and_inserts_a_quoted_path_in_the_main_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("alpha"), "first").unwrap();
+    std::fs::write(dir.path().join("zeta name"), "last").unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    app.run(&ctx, Command::Focus(dock));
+    let mut frame = window_frame(&ctx, &mut app, vec![]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while label_rect(&frame, "alpha").is_none() && Instant::now() < deadline {
+        std::thread::yield_now();
+        frame = window_frame(&ctx, &mut app, vec![]);
+    }
+    let before = label_rect(&frame, "alpha").expect("file entries");
+    assert!(before.top() < label_rect(&frame, "zeta name").unwrap().top());
+    let header = label_rect(&frame, "名称").unwrap();
+    window_click(&ctx, &mut app, header.center());
+    let sorted = window_frame(&ctx, &mut app, vec![]);
+    let file = label_rect(&sorted, "zeta name").expect("wide filename column");
+    assert!(file.top() < label_rect(&sorted, "alpha").unwrap().top());
+    for _ in 0..2 {
+        window_click(&ctx, &mut app, file.center());
+    }
+    assert_eq!(app.desk.active_id(), Some(main));
+    wait_for_text(&app, "zeta name'");
+    assert!(
+        !app.desk.panes[&dock]
+            .session
+            .as_ref()
+            .unwrap()
+            .text()
+            .contains("zeta")
+    );
+}
+
+#[test]
+fn native_title_follows_the_main_tab_while_the_bottom_shell_takes_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    app.desk.active_tab_mut().unwrap().custom_title = "本地测试".into();
+    app.run(&ctx, Command::Focus(dock));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(out.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd|
+        matches!(cmd, ViewportCommand::Title(title) if title == "本地测试 - WindTermPlus")));
+}

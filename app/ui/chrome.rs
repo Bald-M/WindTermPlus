@@ -1,598 +1,466 @@
-use super::{widgets::*, *};
-use egui::{Align2, Frame, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use super::{docks::Panel, widgets::*, *};
+use alacritty_terminal::grid::Dimensions;
+use egui::{Align2, CentralPanel, Frame, Rect, RichText, Ui, pos2, vec2};
 use egui_phosphor::regular as ico;
 
-fn side(ui: &mut Ui, p: Palette, cfg: &Settings, pending: &mut Option<Command>) {
-    use Command::*;
-    let rect = ui.max_rect();
-    let left = rect.left();
-    let top = rect.top();
-    let right = rect.right();
-    let bottom = rect.bottom();
-    let brand = Rect::from_min_size(rect.min + vec2(17., 15.), vec2(29., 29.));
-    mark(ui, p, brand);
-    let word = text(
-        ui,
-        brand.right_center() + vec2(8., 0.),
-        Align2::LEFT_CENTER,
-        "WindTerm",
-        19.,
-        p.text,
-    );
-    text(
-        ui,
-        word.right_center() + vec2(3., 0.),
-        Align2::LEFT_CENTER,
-        "Plus",
-        19.,
-        p.accent,
-    );
-    let body = Rect::from_min_max(pos2(left + 13., top + 60.), pos2(right - 13., bottom - 99.));
-    let mut content = ui.new_child(UiBuilder::new().max_rect(body));
-    let width = content.available_width();
-    content.spacing_mut().item_spacing.y = 3.;
-    if primary(
-        &mut content,
-        p,
-        &format!("{}   新建连接", ico::PLUS),
-        vec2(width, 36.),
-    )
-    .on_hover_text("SSH 或 SFTP 连接    ⌘N")
-    .clicked()
-    {
-        *pending = Some(Connect);
-    }
-    content.add_space(19.);
-    section(&mut content, p, "快速启动", None);
-    if row(
-        &mut content,
-        p,
-        ico::TERMINAL_WINDOW,
-        "本地终端",
-        &cfg.shell.label(),
-    )
-    .on_hover_text("打开默认终端    ⌘T")
-    .clicked()
-    {
-        *pending = Some(New);
-    }
-    if row(&mut content, p, ico::FOLDER_OPEN, "打开文件夹", "⌘O")
-        .on_hover_text("以此目录为工作目录")
-        .clicked()
-    {
-        *pending = Some(Folder);
-    }
-    content.add_space(17.);
-    section(&mut content, p, "已保存的连接", Some(cfg.servers.len()));
-    if cfg.servers.is_empty() {
-        let h = content.available_height().clamp(54., 118.);
-        let (area, _) = content.allocate_exact_size(vec2(width, h), Sense::hover());
-        let center = area.center();
-        if h > 80. {
-            text(
-                &content,
-                center - vec2(0., 24.),
-                Align2::CENTER_CENTER,
-                ico::HARD_DRIVES,
-                27.,
-                p.muted,
-            );
-        }
-        text(
-            &content,
-            center + vec2(0., if h > 80. { 5. } else { -9. }),
-            Align2::CENTER_CENTER,
-            "还没有保存的连接",
-            13.,
-            p.muted,
-        );
-        if hit(
-            &mut content,
-            Rect::from_center_size(
-                center + vec2(0., if h > 80. { 29. } else { 14. }),
-                vec2(125., 22.),
-            ),
-            "添加 SSH 主机",
-        )
-        .clicked()
-        {
-            *pending = Some(Connect);
-        }
-        text(
-            &content,
-            center + vec2(0., if h > 80. { 29. } else { 14. }),
-            Align2::CENTER_CENTER,
-            "添加 SSH 主机",
-            13.,
-            p.accent,
-        );
-    } else {
-        ScrollArea::vertical()
-            .id_salt("servers")
-            .auto_shrink([false, false])
-            .show(&mut content, |ui| {
-                for (index, server) in cfg.servers.iter().enumerate() {
-                    let response = row(
-                        ui,
-                        p,
-                        if server.protocol == Protocol::Ssh {
-                            ico::HARD_DRIVE
-                        } else {
-                            ico::FOLDERS
-                        },
-                        server.label(),
-                        server.protocol.label(),
-                    )
-                    .on_hover_text(format!("{}  ·  右键查看更多", server.host));
-                    if response.clicked() {
-                        *pending = Some(Saved(index, server.protocol));
-                    }
-                    response.context_menu(|ui| {
-                        for (label, cmd) in [
-                            ("打开 SSH", Saved(index, Protocol::Ssh)),
-                            ("打开 SFTP", Saved(index, Protocol::Sftp)),
-                            ("编辑连接…", Edit(index)),
-                        ] {
-                            if ui.button(label).clicked() {
-                                *pending = Some(cmd);
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
-    }
-    let foot = Rect::from_min_max(
-        pos2(left + 13., bottom - 89.),
-        pos2(right - 13., bottom - 8.),
-    );
-    divider(ui, p, Rect::from_min_size(foot.min, vec2(foot.width(), 1.)));
-    let mut footer = ui.new_child(UiBuilder::new().max_rect(foot.translate(vec2(0., 5.))));
-    footer.spacing_mut().item_spacing.y = 0.;
-    if row(&mut footer, p, ico::KEYBOARD, "键盘快捷键", "⌘/").clicked() {
-        *pending = Some(Help);
-    }
-    if row(&mut footer, p, ico::GEAR_SIX, "偏好设置", "⌘,").clicked() {
-        *pending = Some(Settings);
-    }
-    divider(
-        ui,
-        p,
-        Rect::from_min_size(rect.right_top() - vec2(1., 0.), vec2(1., rect.height())),
-    );
-}
-
-fn section(ui: &mut Ui, p: Palette, name: &str, count: Option<usize>) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 23.), Sense::hover());
-    text(
-        ui,
-        r.left_center() + vec2(8., 0.),
-        Align2::LEFT_CENTER,
-        name,
-        12.5,
-        p.muted,
-    );
-    if let Some(n) = count {
-        text(
-            ui,
-            r.right_center() - vec2(11., 0.),
-            Align2::RIGHT_CENTER,
-            &n.to_string(),
-            12.,
-            p.muted,
-        );
-    }
-}
-
-fn target_icon(target: &Target) -> &'static str {
-    match target {
-        Target::Local(..) => ico::TERMINAL,
-        Target::Remote(Protocol::Ssh, _) => ico::HARD_DRIVE,
-        Target::Remote(Protocol::Sftp, _) => ico::FOLDERS,
-    }
-}
+mod search;
+mod tabs;
 
 impl TerminalApp {
     pub(super) fn chrome(&mut self, ctx: &Context, p: Palette, pending: &mut Option<Command>) {
-        let frame = Frame::NONE.fill(p.panel);
-        if self.sidebar_visible(ctx) {
-            egui::SidePanel::left("sidebar")
-                .resizable(false)
-                .exact_width(224.)
-                .show_separator_line(false)
-                .frame(frame)
-                .show(ctx, |ui| side(ui, p, &self.cfg, pending));
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(p.panel))
+            .show(ctx, |ui| {
+                let mut area = ui.max_rect();
+                if self.docks.layout.menu {
+                    let menu = top(&mut area, 33.);
+                    self.menubar(ui, p, menu, pending);
+                }
+                if self.docks.layout.status {
+                    let status = bottom(&mut area, 28.);
+                    self.status(ui, p, status, pending);
+                }
+                if self.docks.layout.quick {
+                    let quick = bottom(&mut area, 28.);
+                    self.quickbar(ui, p, quick, pending);
+                }
+                if self.find.is_some() {
+                    let find = bottom(&mut area, 43.);
+                    self.searchbar(ui, p, find);
+                }
+                self.work_area(ui, p, area, pending);
+                self.reveal_tab = false;
+            });
+    }
+
+    pub(super) fn layout_menu(&self, ui: &mut Ui, pending: &mut Option<Command>) {
+        use Command::*;
+        menu_items(
+            ui,
+            pending,
+            &[
+                ("切换左侧窗格    ⌘B", ToggleSidebar),
+                ("切换右侧窗格", ToggleRight),
+                ("切换底部窗格    ⇧⌘B", ToggleBottom),
+            ],
+        );
+        ui.separator();
+        let mut toggle = |ui: &mut Ui, label: &str, mut checked: bool, cmd| {
+            if ui.checkbox(&mut checked, label).changed() {
+                *pending = Some(cmd);
+                ui.close();
+            }
+        };
+        for panel in Panel::ALL {
+            toggle(
+                ui,
+                panel.label(),
+                self.docks.layout.visible[panel as usize],
+                TogglePanel(panel),
+            );
         }
-        egui::TopBottomPanel::top("toolbar")
-            .exact_height(47.)
-            .show_separator_line(false)
-            .frame(frame)
-            .show(ctx, |ui| self.toolbar(ui, p, pending));
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(31.)
-            .show_separator_line(false)
-            .frame(frame)
-            .show(ctx, |ui| self.status(ui, p, pending));
-        if self.find.is_some() {
-            egui::TopBottomPanel::top("find")
-                .exact_height(46.)
-                .frame(frame)
-                .show(ctx, |ui| self.searchbar(ui, p));
+        toggle(ui, "快捷栏", self.docks.layout.quick, ToggleQuick);
+        ui.separator();
+        menu_items(
+            ui,
+            pending,
+            &[
+                ("发送", ShowSender),
+                ("Shell", ShowShell),
+                ("偏好设置…    ⌘,", Settings),
+            ],
+        );
+    }
+
+    fn menubar(&self, ui: &mut Ui, p: Palette, r: Rect, pending: &mut Option<Command>) {
+        use Command::*;
+        let ui = &mut sub_ui(ui, r, "wind-menu");
+        rule(
+            ui,
+            p,
+            Rect::from_min_size(r.left_bottom() - vec2(0., 1.), vec2(r.width(), 1.)),
+        );
+        let menus: [(&str, &[(&str, Command)]); 10] = [
+            (
+                "会话",
+                &[
+                    ("新建会话…    ⌘N", Connect),
+                    ("新建本地终端    ⌘T", New),
+                    ("在文件夹中打开…    ⌘O", Folder),
+                ],
+            ),
+            (
+                "编辑",
+                &[
+                    ("复制    ⌘C", Copy),
+                    ("粘贴    ⌘V", Paste),
+                    ("清除回滚历史    ⌘K", Clear),
+                ],
+            ),
+            ("搜索", &[("查找…    ⌘F", Find)]),
+            (
+                "选择",
+                &[("全选    ⌘A", SelectAll), ("复制选中内容    ⌘C", Copy)],
+            ),
+            (
+                "转到",
+                &[
+                    ("首行", ScrollTop),
+                    ("末行", ScrollBottom),
+                    ("下一个标签页    ⌃Tab", Cycle(1)),
+                    ("上一个标签页    ⇧⌃Tab", Cycle(-1)),
+                    ("下一个窗格    ⌘]", NextPane),
+                ],
+            ),
+            (
+                "查看",
+                &[
+                    ("放大    ⌘+", Zoom(1)),
+                    ("缩小    ⌘−", Zoom(-1)),
+                    ("实际大小    ⌘0", Zoom(0)),
+                    ("显示或隐藏时间戳", ToggleTime),
+                    ("显示或隐藏行号", ToggleNumbers),
+                ],
+            ),
+            (
+                "模式",
+                &[
+                    ("专注模式    ⇧⌘F", FocusMode),
+                    ("专注模式设置…", FocusSettings),
+                    ("切换全屏", Fullscreen),
+                ],
+            ),
+            (
+                "工具",
+                &[
+                    ("发送", ShowSender),
+                    ("Shell", ShowShell),
+                    ("偏好设置…    ⌘,", Settings),
+                ],
+            ),
+            (
+                "窗口",
+                &[
+                    ("左右分屏    ⌘D", Split(Axis::Across)),
+                    ("上下分屏    ⇧⌘D", Split(Axis::Down)),
+                    ("最大化或还原窗格    ⌘回车", Maximize),
+                    ("切换全屏", Fullscreen),
+                ],
+            ),
+            ("帮助", &[("键盘快捷键    ⌘/", Help)]),
+        ];
+        let y = r.center().y;
+        for (n, (label, actions)) in menus.iter().enumerate() {
+            let center = pos2(r.left() + 22.5 + n as f32 * 37., y);
+            let button = hit(ui, Rect::from_center_size(center, vec2(37., 28.)), label);
+            let popup = egui::Popup::menu(&button);
+            if button.hovered() || popup.is_open() {
+                ui.painter().rect_filled(button.rect, 0., p.hover);
+            }
+            text(ui, center, Align2::CENTER_CENTER, label, 12., p.text);
+            popup.show(|ui| {
+                menu_items(ui, pending, actions);
+                match *label {
+                    "查看" => {
+                        ui.separator();
+                        self.layout_menu(ui, pending);
+                    }
+                    "会话" => {
+                        ui.separator();
+                        let current = self.desk.active_id();
+                        let live = self.desk.active().is_some_and(Pane::live);
+                        for (label, available, action) in [
+                            ("断开会话", live, current.map(Disconnect)),
+                            ("重新连接会话", !live, current.map(Reconnect)),
+                        ] {
+                            if ui
+                                .add_enabled(
+                                    available && action.is_some(),
+                                    egui::Button::new(label),
+                                )
+                                .clicked()
+                            {
+                                *pending = action;
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        ui.menu_button("打开会话", |ui| self.session_items(ui, pending));
+                        menu_items(ui, pending, &[("偏好设置…    ⌘,", Settings)]);
+                        ui.separator();
+                        menu_items(
+                            ui,
+                            pending,
+                            &[
+                                ("关闭当前窗格    ⌘W", ClosePane),
+                                ("关闭标签页    ⇧⌘W", CloseTab),
+                                ("退出    ⌘Q", Quit),
+                            ],
+                        );
+                    }
+                    "工具" => {
+                        ui.separator();
+                        self.transfer_items(ui, pending);
+                    }
+                    "帮助" => {
+                        ui.separator();
+                        ui.hyperlink_to("WindTerm 项目", "https://github.com/kingToolbox/WindTerm");
+                    }
+                    _ => (),
+                }
+            });
+        }
+        let right = |x| pos2(r.right() - x, y);
+        let layout = tool(ui, p, right(17.), ico::BROWSER, "窗口布局", 13.);
+        egui::Popup::menu(&layout).show(|ui| self.layout_menu(ui, pending));
+        let focus = hit(
+            ui,
+            Rect::from_center_size(right(68.), vec2(78., 24.)),
+            "专注模式",
+        );
+        if focus.clicked() {
+            *pending = Some(FocusMode);
+        }
+        let ink = if self.focus_mode.active() {
+            p.on_accent
+        } else {
+            p.text
+        };
+        if self.focus_mode.active() || focus.hovered() {
+            ui.painter().rect_filled(
+                focus.rect,
+                0.,
+                if self.focus_mode.active() {
+                    p.accent
+                } else {
+                    p.hover
+                },
+            );
+        }
+        text(
+            ui,
+            right(93.),
+            Align2::CENTER_CENTER,
+            ico::FRAME_CORNERS,
+            13.,
+            ink,
+        );
+        text(ui, right(60.), Align2::CENTER_CENTER, "专注模式", 12., ink);
+        let tunnels = hit(
+            ui,
+            Rect::from_center_size(right(132.), vec2(49., 24.)),
+            "隧道",
+        );
+        text(
+            ui,
+            right(145.),
+            Align2::CENTER_CENTER,
+            ico::GIT_BRANCH,
+            12.,
+            p.muted,
+        );
+        text(ui, right(124.), Align2::CENTER_CENTER, "隧道", 12., p.text);
+        egui::Popup::menu(&tunnels).show(|ui| {
+            ui.label("可通过系统 SSH 配置中的主机别名使用隧道。");
+            menu_items(ui, pending, &[("新建 SSH 会话…", Connect)]);
+        });
+        if tool(ui, p, right(170.), ico::MAGNIFYING_GLASS, "查找    ⌘F", 13.).clicked() {
+            *pending = Some(Find);
         }
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, p: Palette, pending: &mut Option<Command>) {
-        use Command::*;
-        let bar = ui.max_rect();
-        let y = bar.center().y;
-        divider(
-            ui,
-            p,
-            Rect::from_min_size(bar.left_bottom() - vec2(0., 1.), vec2(bar.width(), 1.)),
+    fn transfer_items(&self, ui: &mut Ui, pending: &mut Option<Command>) {
+        match self.desk.active().map(|v| &v.target) {
+            Some(Target::Remote(Protocol::Ssh, _)) => {
+                menu_items(ui, pending, &[("打开 SFTP", Command::Sftp)])
+            }
+            Some(Target::Remote(Protocol::Sftp, _)) => menu_items(
+                ui,
+                pending,
+                &[
+                    ("上传文件…", Command::Upload),
+                    ("下载文件…", Command::Download),
+                ],
+            ),
+            _ => menu_items(ui, pending, &[("新建 SSH / SFTP 会话…", Command::Connect)]),
+        }
+    }
+
+    fn quickbar(&self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
+        let ui = &mut sub_ui(ui, rect, "quick");
+        rule(ui, p, Rect::from_min_size(rect.min, vec2(rect.width(), 1.)));
+        let pivot = rect.left_center() + vec2(26., 0.);
+        let button = hit(ui, Rect::from_center_size(pivot, vec2(36., 24.)), "快速");
+        if button.hovered() {
+            ui.painter().rect_filled(button.rect, 0., p.hover);
+        }
+        let mark = |points: &[(f32, f32)], color| {
+            ui.painter().add(egui::Shape::convex_polygon(
+                points.iter().map(|&(x, y)| pivot + vec2(x, y)).collect(),
+                color,
+                egui::Stroke::NONE,
+            ));
+        };
+        let ink = if p.dark {
+            p.muted
+        } else {
+            theme::hex(0xff0016)
+        };
+        mark(
+            &[(-7., -7.), (7., -7.), (7., 7.), (-7., 7.), (-7., -7.)],
+            ink,
         );
-        if icon(
+        mark(&[(-7., -6.), (4., -4.), (4., 4.), (-7., 6.)], p.panel);
+        mark(&[(-5., -4.), (2., -3.), (2., 3.), (-5., 4.)], ink);
+        egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
+        let config = tool(
             ui,
             p,
-            pos2(bar.left() + 22., y),
-            ico::SIDEBAR_SIMPLE,
-            "切换侧边栏    ⌘B",
+            rect.right_center() - vec2(29., 0.),
+            ico::GEAR_SIX,
+            "快捷栏配置",
+            12.,
+        );
+        egui::Popup::menu(&config).show(|ui| self.layout_menu(ui, pending));
+        if tool(
+            ui,
+            p,
+            rect.right_center() - vec2(10., 0.),
+            ico::X,
+            "关闭快捷栏",
+            10.,
         )
         .clicked()
         {
-            *pending = Some(ToggleSidebar);
+            *pending = Some(Command::ToggleQuick);
         }
-        let mut x = bar.right() - 22.;
-        for (glyph, label, cmd) in [
-            (ico::MAGNIFYING_GLASS, "查找    ⌘F", Find),
-            (ico::ROWS, "上下分屏    ⇧⌘D", Split(Axis::Down)),
-            (ico::COLUMNS, "左右分屏    ⌘D", Split(Axis::Across)),
-        ] {
-            if icon(ui, p, pos2(x, y), glyph, label).clicked() {
-                *pending = Some(cmd);
-            }
-            x -= 34.;
-        }
-        let divider_x = x + 10.;
-        divider(
-            ui,
-            p,
-            Rect::from_center_size(pos2(divider_x, y), vec2(1., 19.)),
-        );
-        let tab_rect = Rect::from_min_max(
-            pos2(bar.left() + 44., bar.top()),
-            pos2(divider_x - 67., bar.bottom()),
-        );
-        let mut list = ui.new_child(UiBuilder::new().max_rect(tab_rect));
-        list.set_clip_rect(tab_rect);
-        let width = if tab_rect.width() < 245. { 126. } else { 154. };
-        let tabs = ScrollArea::horizontal()
-            .id_salt("tabs")
-            .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(&mut list, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.;
-                    for (i, tab) in self.desk.tabs.iter().enumerate() {
-                        let id = tab.active;
-                        let pane = &self.desk.panes[&id];
-                        let name = if tab.custom_title.is_empty() {
-                            pane.target.name()
-                        } else {
-                            tab.custom_title.clone()
-                        };
-                        let selected = i == self.desk.selected;
-                        let (r, _) =
-                            ui.allocate_exact_size(vec2(width, bar.height()), Sense::hover());
-                        let r = Rect::from_min_max(
-                            pos2(r.left(), bar.top() + 6.),
-                            pos2(r.right(), bar.bottom()),
-                        );
-                        let main = hit(ui, Rect::from_min_max(r.min, r.max - vec2(30., 0.)), &name);
-                        if selected && self.reveal_tab {
-                            ui.scroll_to_rect(r, None);
-                        }
-                        let hover = ui.rect_contains_pointer(r);
-                        if selected || hover {
-                            ui.painter().rect_filled(
-                                r,
-                                egui::CornerRadius {
-                                    nw: 7,
-                                    ne: 7,
-                                    sw: 0,
-                                    se: 0,
-                                },
-                                if selected { p.canvas } else { p.hover },
-                            );
-                        }
-                        let tint = if !pane.live() {
-                            p.amber
-                        } else if selected {
-                            p.accent
-                        } else {
-                            p.muted
-                        };
-                        let glyph = if matches!(tab.root, Node::Split { .. }) {
-                            ico::COLUMNS
-                        } else {
-                            target_icon(&pane.target)
-                        };
-                        text(
-                            ui,
-                            r.left_center() + vec2(18., 0.),
-                            Align2::CENTER_CENTER,
-                            glyph,
-                            18.,
-                            tint,
-                        );
-                        clipped(
-                            ui,
-                            Rect::from_min_max(r.min + vec2(34., 0.), r.max - vec2(31., 0.)),
-                            &name,
-                            14.,
-                            if selected { p.text } else { p.muted },
-                        );
-                        if selected || hover {
-                            let close = hit(
-                                ui,
-                                Rect::from_center_size(
-                                    r.right_center() - vec2(16., 0.),
-                                    vec2(23., 23.),
-                                ),
-                                "关闭标签页",
-                            );
-                            if close.hovered() {
-                                ui.painter().rect_filled(close.rect, 5., p.hover);
-                            }
-                            text(
-                                ui,
-                                close.rect.center(),
-                                Align2::CENTER_CENTER,
-                                ico::X,
-                                13.,
-                                p.muted,
-                            );
-                            if close.on_hover_text("关闭标签页    ⇧⌘W").clicked() {
-                                *pending = Some(Close(id, true));
-                            }
-                        }
-                        if main.double_clicked() {
-                            *pending = Some(Rename(id));
-                        } else if main.clicked() {
-                            *pending = Some(Focus(id));
-                        } else if main.middle_clicked() {
-                            *pending = Some(Close(id, true));
-                        }
-                        let title = pane
-                            .session
-                            .as_ref()
-                            .map(|s| s.title.as_str())
-                            .unwrap_or_default();
-                        main.on_hover_text(format!("{name}  {title}\n双击重命名，右键查看更多"))
-                            .context_menu(|ui| {
-                                for (label, cmd) in [
-                                    ("重命名…", Rename(id)),
-                                    ("复制会话", Duplicate(id)),
-                                    ("关闭标签页", Close(id, true)),
-                                ] {
-                                    if ui.button(label).clicked() {
-                                        *pending = Some(cmd);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                    }
-                });
-            });
-        self.reveal_tab = false;
-        let left = tab_rect.left() + tabs.content_size.x.min(tab_rect.width());
-        if icon(ui, p, pos2(left + 19., y), ico::PLUS, "新建本地终端    ⌘T").clicked() {
-            *pending = Some(New);
-        }
-        let more = icon(
-            ui,
-            p,
-            pos2(left + 46., y),
-            ico::CARET_DOWN,
-            "选择终端或连接",
-        );
-        egui::Popup::menu(&more).show(|ui| {
-            ui.set_min_width(165.);
-            for shell in Shell::ALL {
-                let label = if shell == Shell::Login {
-                    format!("默认终端 · {}", shell.label())
-                } else {
-                    shell.label()
-                };
-                if ui.button(label).clicked() {
-                    *pending = Some(NewShell(shell));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("新建 SSH / SFTP 连接…").clicked() {
-                *pending = Some(Connect);
-                ui.close();
-            }
-            for (i, server) in self.cfg.servers.iter().enumerate() {
-                if ui
-                    .button(format!(
-                        "{}  ·  {}",
-                        server.protocol.label(),
-                        server.label()
-                    ))
-                    .clicked()
-                {
-                    *pending = Some(Saved(i, server.protocol));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("偏好设置…").clicked() {
-                *pending = Some(Settings);
-                ui.close();
-            }
-        });
     }
 
-    fn status(&self, ui: &mut Ui, p: Palette, pending: &mut Option<Command>) {
-        let r = ui.max_rect();
-        divider(ui, p, Rect::from_min_size(r.min, vec2(r.width(), 1.)));
-        let Some(pane) = self.desk.active() else {
-            return;
-        };
+    fn status(&self, ui: &mut Ui, p: Palette, r: Rect, pending: &mut Option<Command>) {
+        let ui = &mut sub_ui(ui, r, "status");
         let y = r.center().y;
-        let live = pane.live();
-        ui.painter().circle_filled(
-            pos2(r.left() + 16., y),
-            3.5,
-            if live { p.accent } else { p.amber },
-        );
-        let label = if live {
-            pane.target.kind()
+        let main = self
+            .desk
+            .current(Group::Main)
+            .map(|t| &self.desk.panes[&t.active]);
+        let found = self.find.as_ref().filter(|f| !f.query.is_empty());
+        let count = found.and_then(|f| f.count).map(|n| format!("找到 {n} 个"));
+        let (message, color) = if let Some(f) = found {
+            let (msg, bg) = if f.miss {
+                ("未找到", p.danger)
+            } else {
+                (count.as_deref().unwrap_or("已找到"), p.accent)
+            };
+            ui.painter().rect_filled(r, 0., bg);
+            (msg, p.on_accent)
+        } else if main.is_some_and(|v| !v.live()) {
+            ("已断开", p.amber)
         } else {
-            "已结束"
+            ("就绪", p.text)
         };
-        let info = text(
+        text(
             ui,
-            pos2(r.left() + 27., y),
+            pos2(r.left() + 22., y),
             Align2::LEFT_CENTER,
-            label,
-            12.5,
-            if live { p.accent } else { p.amber },
+            message,
+            12.,
+            color,
         );
-        let mut x = r.right() - 14.;
-        if let Ok(session) = &pane.session {
-            let sz = session.size;
-            let mut fields = vec![
-                format!("{} × {}", sz.num_cols, sz.num_lines),
-                "UTF-8".into(),
-            ];
-            if r.width() > 660. {
-                fields.push("xterm-256color".into());
-            }
-            for field in fields {
-                let label = text(ui, pos2(x, y), Align2::RIGHT_CENTER, &field, 12.5, p.muted);
-                x = label.left() - 18.;
-            }
-        }
-        let title = match &pane.target {
-            Target::Local(shell, _) => shell.label(),
-            Target::Remote(_, server) => {
-                if server.user.is_empty() {
-                    server.host.clone()
-                } else {
-                    format!("{}@{}", server.user, server.host)
-                }
-            }
-        };
-        let action = match pane.target {
-            Target::Remote(Protocol::Ssh, _) => Some((ico::FOLDERS, "打开 SFTP", Command::Sftp)),
-            Target::Remote(Protocol::Sftp, _) => {
-                Some((ico::UPLOAD_SIMPLE, "上传文件", Command::Upload))
-            }
-            _ => None,
-        };
-        if let Some((glyph, label, cmd)) = action {
-            let button = Rect::from_center_size(pos2(x - 47., y), vec2(90., 26.));
-            if hit(ui, button, label).clicked() {
-                *pending = Some(cmd);
+        let mut x = r.right() - 20.;
+        let lock = hit(
+            ui,
+            Rect::from_center_size(pos2(x - 25., y), vec2(60., 22.)),
+            "锁屏",
+        );
+        text(
+            ui,
+            pos2(x - 43., y),
+            Align2::CENTER_CENTER,
+            ico::LOCK_KEY,
+            15.,
+            p.amber,
+        );
+        text(
+            ui,
+            pos2(x - 5., y),
+            Align2::RIGHT_CENTER,
+            "锁屏",
+            12.,
+            color,
+        );
+        egui::Popup::menu(&lock).show(|ui| {
+            ui.label("按 ⌃⌘Q 锁定 macOS 屏幕。");
+        });
+        x -= 75.;
+        if r.width() > 735. {
+            let link = Rect::from_center_size(pos2(x - 65., y), vec2(138., 22.));
+            if hit(ui, link, "WindTerm Issues")
+                .on_hover_text("上游 WindTerm 问题跟踪")
+                .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/kingToolbox/WindTerm/issues",
+                ));
             }
             text(
                 ui,
-                button.center(),
+                link.left_center() + vec2(7., 0.),
                 Align2::CENTER_CENTER,
-                &format!("{glyph}  {label}"),
-                13.,
-                p.accent,
+                ico::BUG,
+                14.,
+                p.amber,
             );
-            x -= 98.;
-            if cmd == Command::Upload {
-                if icon(ui, p, pos2(x - 14., y), ico::DOWNLOAD_SIMPLE, "下载文件…").clicked()
-                {
-                    *pending = Some(Command::Download);
+            text(
+                ui,
+                link.right_center(),
+                Align2::RIGHT_CENTER,
+                "WindTerm Issues",
+                12.,
+                if found.is_some() { color } else { p.accent },
+            );
+            x -= 154.;
+        }
+        let date = chrono::Local::now().format("%Y/%-m/%-d %H:%M").to_string();
+        x = text(ui, pos2(x, y), Align2::RIGHT_CENTER, &date, 12., color).left() - 24.;
+        ui.ctx().request_repaint_after(Duration::from_secs(2));
+        if let Some(pane) = main
+            && let Ok(session) = &pane.session
+        {
+            let (row, col) = {
+                let term = session.grid.lock();
+                let point = term.grid().cursor.point;
+                (
+                    term.history_size() + point.line.0 as usize + 1,
+                    point.column.0,
+                )
+            };
+            let sz = session.size;
+            let system = if matches!(pane.target, Target::Local(..)) {
+                std::env::consts::OS
+            } else {
+                pane.target.kind()
+            };
+            let fields = [
+                system.into(),
+                format!("行 {row}  字符 {col}"),
+                format!("窗口 {}×{}", sz.num_lines, sz.num_cols),
+                "远程模式".into(),
+            ];
+            for field in fields {
+                if x < 130. {
+                    break;
                 }
-                x -= 36.;
+                let label = text(ui, pos2(x, y), Align2::RIGHT_CENTER, &field, 12., color);
+                if hit(ui, label, &field)
+                    .on_hover_text("终端设置    ⌘,")
+                    .clicked()
+                {
+                    *pending = Some(Command::Settings);
+                }
+                x = label.left() - 26.;
             }
-        }
-        clipped(
-            ui,
-            Rect::from_min_max(pos2(info.right() + 10., r.top()), pos2(x, r.bottom())),
-            &title,
-            12.5,
-            p.muted,
-        );
-    }
-
-    fn searchbar(&mut self, ui: &mut Ui, p: Palette) {
-        let r = ui.max_rect().shrink2(vec2(13., 6.));
-        let Some(search) = &mut self.find else {
-            return;
-        };
-        let y = r.center().y;
-        let width = (r.width() - 194.).clamp(120., 380.);
-        let field = Rect::from_min_size(r.min, vec2(width, 32.));
-        let input = ui.place(
-            field,
-            egui::TextEdit::singleline(&mut search.query)
-                .hint_text("在当前会话中查找")
-                .desired_width(width)
-                .margin(egui::Margin::symmetric(8, 6)),
-        );
-        if search.focus {
-            input.request_focus();
-            search.focus = false;
-        }
-        let prev = icon(
-            ui,
-            p,
-            pos2(r.right() - 82., y),
-            ico::CARET_UP,
-            "上一个    ⇧回车",
-        )
-        .clicked();
-        let next = icon(
-            ui,
-            p,
-            pos2(r.right() - 49., y),
-            ico::CARET_DOWN,
-            "下一个    回车",
-        )
-        .clicked();
-        let (enter, shift, escape) = ui.input(|i| {
-            (
-                i.key_pressed(Key::Enter),
-                i.modifiers.shift,
-                i.key_pressed(Key::Escape),
-            )
-        });
-        let close = icon(ui, p, pos2(r.right() - 14., y), ico::X, "关闭查找    Esc").clicked();
-        if let Some(s) = self.desk.active().and_then(|p| p.session.as_ref().ok()) {
-            if input.changed() || enter || prev || next {
-                let found = s.find(
-                    &search.query,
-                    prev || (enter && shift),
-                    prev || enter || next,
-                );
-                search.miss = !search.query.is_empty() && !found;
-                input.request_focus();
-            }
-            if search.miss {
-                text(
-                    ui,
-                    field.right_center() + vec2(12., 0.),
-                    Align2::LEFT_CENTER,
-                    "未找到",
-                    13.,
-                    p.amber,
-                );
-            }
-        }
-        if close || escape {
-            self.find = None;
-            ui.ctx().request_repaint();
         }
     }
-
     pub(super) fn notice(&mut self, ctx: &Context, p: Palette) {
         if let Some((message, at)) = &self.notice {
             if at.elapsed() >= Duration::from_secs(3) {

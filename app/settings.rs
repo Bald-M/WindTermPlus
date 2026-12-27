@@ -16,8 +16,8 @@ pub enum Theme {
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Cursor {
-    #[default]
     Bar,
+    #[default]
     Block,
     Underline,
 }
@@ -39,9 +39,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
-            font_size: 15.0,
-            cursor: Cursor::Bar,
-            blink: true,
+            font_size: 13.0,
+            cursor: Cursor::Block,
+            blink: false,
             shell: Shell::Login,
             start_dir: String::new(),
             scrollback: 10_000,

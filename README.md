@@ -4,7 +4,9 @@ WindTermPlus 是用 Rust 独立实现的桌面终端。当前版本面向 macOS�
 
 [使用与开发](docs/terminal.md) · [Rust 源码](app/) · [原版分析报告](docs/analysis.md) · [协作约定](AGENTS.md)
 
-![WindTermPlus 实际窗口中的本地 Shell 和 Vim 分屏，左侧使用示例连接](docs/images/terminal.png)
+![WindTermPlus 实际窗口中的本地 Shell 和只读 Vim 分屏，右侧为示例连接和历史命令](docs/images/terminal.png)
+
+[查看默认启动界面](docs/images/startup.png) · [查看会话窗口](docs/images/session.png)
 
 ## 运行 Rust 版
 
@@ -23,11 +25,12 @@ open dist/WindTermPlus.app
 
 脚本生成当前机器架构的 `dist/WindTermPlus.app` 和 `dist/WindTermPlus.zip`。使用本地临时签名，未进行 Apple 公证。构建不依赖原版 WindTerm、Qt、Ghidra 或 `workspace/` 中的文件。
 
-- 按 `⌘T` 打开本地终端，`⌘N` 新建 SSH 或 SFTP 连接，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。
+- 启动后可以直接在底部 Shell 输入命令。按 `⌘T` 在主区打开本地终端，或在右侧展开 `Shell sessions` 并双击 Shell 名称。
+- 按 `⌘N` 新建会话，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。拖动分隔线调整窗格大小。
 - 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
 - 连接使用系统 OpenSSH。应用只保存明确选择保存的连接参数和偏好设置。密码和密钥口令由系统客户端在终端中询问。
 
-当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
+当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
 
 ## 验证
 

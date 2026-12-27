@@ -4,6 +4,21 @@ use egui::{Key, Modifiers};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
     New,
+    DockShell,
+    ToggleRight,
+    ToggleBottom,
+    ToggleQuick,
+    TogglePanel(docks::Panel),
+    FocusMode,
+    FocusSettings,
+    Fullscreen,
+    ScrollTop,
+    ScrollBottom,
+    ShowSender,
+    ShowShell,
+    DismissTool,
+    ToggleTime,
+    ToggleNumbers,
     NewShell(Shell),
     Folder,
     Connect,
@@ -22,6 +37,7 @@ pub(super) enum Command {
     ClosePane,
     CloseTab,
     Close(u64, bool),
+    Disconnect(u64),
     Reconnect(u64),
     Rename(u64),
     Split(Axis),
@@ -48,7 +64,9 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
         Key::T => New,
         Key::N => Connect,
         Key::O => Folder,
+        Key::B if mods.shift => ToggleBottom,
         Key::B => ToggleSidebar,
+        Key::F if mods.shift => FocusMode,
         Key::F => Find,
         Key::Comma => Settings,
         Key::Slash | Key::Questionmark => Help,
@@ -104,7 +122,56 @@ impl TerminalApp {
                 #[cfg(not(target_os = "macos"))]
                 self.run(ctx, Settings);
             }
-            ToggleSidebar => self.sidebar = Some(!self.sidebar_visible(ctx)),
+            DockShell => {
+                self.desk.open_in(
+                    local(&self.cfg, self.cfg.shell),
+                    &self.cfg,
+                    ctx,
+                    None,
+                    Group::Shell,
+                );
+                self.reveal_active();
+            }
+            ToggleSidebar => self.docks.toggle_side(true),
+            ToggleRight => self.docks.toggle_side(false),
+            TogglePanel(panel) => self.docks.toggle_panel(panel),
+            ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
+            ToggleTime => self.docks.timestamp = !self.docks.timestamp,
+            ToggleNumbers => self.docks.numbers = !self.docks.numbers,
+            ToggleBottom | DismissTool | ShowSender | ShowShell => {
+                let show = match cmd {
+                    ToggleBottom => !self.docks.layout.bottom,
+                    DismissTool => false,
+                    _ => true,
+                };
+                self.docks.layout.bottom = show;
+                if cmd == ShowSender || cmd == ShowShell {
+                    self.docks.layout.sending = cmd == ShowSender;
+                    self.sender.focus = self.docks.layout.sending;
+                }
+                if !show || self.docks.layout.sending {
+                    self.desk.focused = Group::Main;
+                    self.docks.layout.expanded = false;
+                } else if self.desk.current(Group::Shell).is_some() {
+                    self.desk.focused = Group::Shell;
+                } else {
+                    self.run(ctx, DockShell);
+                }
+            }
+            FocusMode => self.toggle_focus(ctx),
+            FocusSettings => self.dialog = Some(Dialog::Focus(self.focus_mode.profile)),
+            Fullscreen => ctx.send_viewport_cmd(ViewportCommand::Fullscreen(
+                !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
+            )),
+            ScrollTop | ScrollBottom => {
+                if let Some(s) = self.active() {
+                    s.grid.lock().scroll_display(if cmd == ScrollTop {
+                        Scroll::Top
+                    } else {
+                        Scroll::Bottom
+                    });
+                }
+            }
             Connect | Edit(_) => {
                 let index = if let Edit(i) = cmd { Some(i) } else { None };
                 let draft = index
@@ -112,6 +179,7 @@ impl TerminalApp {
                     .cloned()
                     .unwrap_or_default();
                 self.dialog = Some(Dialog::Server {
+                    form: dialogs::ConnectionForm::new(&self.cfg),
                     index,
                     draft,
                     error: String::new(),
@@ -132,36 +200,47 @@ impl TerminalApp {
             Download => self.transfer(Direction::Download, None),
             Focus(id) => {
                 self.desk.focus(id);
-                self.reveal_tab = true;
+                self.reveal_active();
             }
-            Select(idx) => {
-                if idx < self.desk.tabs.len() {
-                    self.desk.selected = idx;
-                    self.reveal_tab = true;
-                }
-            }
-            Cycle(dir) => {
-                let len = self.desk.tabs.len();
-                if len > 0 {
-                    self.run(
-                        ctx,
-                        Select(
-                            (self.desk.selected as isize + dir).rem_euclid(len as isize) as usize
-                        ),
-                    );
+            Select(_) | Cycle(_) => {
+                let group = self.desk.focused;
+                let ids: Vec<_> = self
+                    .desk
+                    .tabs
+                    .iter()
+                    .filter(|t| t.group == group)
+                    .map(|t| t.active)
+                    .collect();
+                let index = match cmd {
+                    Select(idx) => idx,
+                    Cycle(dir) if !ids.is_empty() => {
+                        let current = ids.iter().position(|id| Some(*id) == active).unwrap_or(0);
+                        (current as isize + dir).rem_euclid(ids.len() as isize) as usize
+                    }
+                    _ => return,
+                };
+                if let Some(&id) = ids.get(index) {
+                    self.run(ctx, Focus(id));
                 }
             }
             NextPane => self.desk.cycle_pane(1),
             Maximize => {
-                if let Some(tab) = self.desk.tabs.get_mut(self.desk.selected)
+                if let Some(tab) = self.desk.active_tab_mut()
                     && matches!(tab.root, Node::Split { .. })
                 {
                     tab.maximized = !tab.maximized;
                 }
             }
             Duplicate(id) => {
-                if let Some(pane) = self.desk.panes.get(&id) {
-                    self.open(ctx, pane.target.clone(), None);
+                if let Some(tab) = self.desk.tabs.iter().find(|t| t.root.ids().contains(&id)) {
+                    let target = self.desk.panes[&id].target.clone();
+                    self.desk.open_in(target, &self.cfg, ctx, None, tab.group);
+                    self.reveal_active();
+                }
+            }
+            Disconnect(id) => {
+                if self.desk.panes.get(&id).is_some_and(Pane::live) {
+                    self.dialog = Some(Dialog::Disconnect(id));
                 }
             }
             Reconnect(id) => {
@@ -199,13 +278,11 @@ impl TerminalApp {
                 if live {
                     self.dialog = Some(Dialog::ConfirmClose(Some((id, whole))));
                 } else {
-                    self.desk.close(id, whole);
-                    self.reveal_tab = true;
-                    self.find = None;
+                    self.close(id, whole);
                 }
             }
             Rename(id) => {
-                if let Some(tab) = self.desk.tabs.iter().find(|t| t.active == id) {
+                if let Some(tab) = self.desk.tabs.iter().find(|t| t.root.ids().contains(&id)) {
                     self.dialog = Some(Dialog::Rename {
                         id,
                         name: tab.custom_title.clone(),
@@ -223,6 +300,7 @@ impl TerminalApp {
             Help => self.dialog = Some(Dialog::Help),
             Settings => {
                 self.dialog = Some(Dialog::Preferences {
+                    page: Default::default(),
                     draft: self.cfg.clone(),
                     error: String::new(),
                 })
@@ -259,7 +337,7 @@ impl TerminalApp {
             Zoom(delta) => {
                 let mut cfg = self.cfg.clone();
                 cfg.font_size = if delta == 0 {
-                    15.
+                    crate::settings::Settings::default().font_size
                 } else {
                     (cfg.font_size + delta as f32).clamp(10., 32.)
                 };

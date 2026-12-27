@@ -15,6 +15,7 @@ path = "app/main.rs"
 
 [dependencies]
 alacritty_terminal = { version = "0.26", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
 egui-phosphor = "0.11"

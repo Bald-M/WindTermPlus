@@ -18,6 +18,20 @@ fn key(key: Key, modifiers: Modifiers) -> Event {
     }
 }
 
+fn click(events: &mut Vec<Event>, x: f32, y: f32) {
+    let pos = egui::pos2(x, y);
+    events.push(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        events.push(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    events.push(Event::PointerGone);
+}
+
 struct Smoke {
     app: TerminalApp,
     started: Instant,
@@ -36,45 +50,147 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
-            ("demo", 0) => {
-                events.push(key(Key::D, cmd));
+            ("reference", 0) => Some("startup"),
+            ("reference", 1) => {
+                click(events, 1040., 100.);
                 None
             }
-            ("demo", 1) => {
-                line(
-                    "/usr/bin/vim -Nu NONE -n -i NONE -R -c 'syntax on' -c 'set number' connection.rs",
-                );
-                None
+            ("reference", 2 | 3) => {
+                click(events, 1034., 220.);
+                (self.step == 3).then_some("main")
             }
-            ("demo", 2) => {
-                events.push(key(Key::CloseBracket, cmd));
-                None
-            }
-            ("demo", 3) => {
+            ("reference", 4) => {
                 line("uname -srm");
                 None
             }
-            ("demo", 4) => {
-                line("echo $TERM");
+            ("reference", 5) => {
+                line("ls -F");
+                Some("active")
+            }
+            ("reference", 6) => {
+                events.push(key(Key::F, cmd));
                 None
             }
-            ("demo", 5) => {
+            ("reference", 7) => {
+                events.push(Event::Text("session".into()));
+                Some("search")
+            }
+            ("reference", 8) => {
+                events.push(esc);
+                None
+            }
+            ("reference", 9) => {
+                click(events, 45., 479.);
+                Some("sender")
+            }
+            ("reference", 10) => {
+                click(events, 22., 16.);
+                Some("session-menu")
+            }
+            ("reference", 11) => {
+                events.push(esc);
+                None
+            }
+            ("reference", 12) => {
+                click(events, 1100., 16.);
+                Some("focus-mode")
+            }
+            ("reference", 13) => {
+                events.push(esc);
+                None
+            }
+            ("reference", 14) => {
+                click(events, 120., 479.);
+                None
+            }
+            ("reference", 15) => {
+                click(events, 256., 75.);
+                Some("disconnect")
+            }
+            ("reference", 16) => {
+                events.push(esc);
+                None
+            }
+            ("reference", 17) => {
+                click(events, 318., 103.);
+                Some("folded")
+            }
+            ("reference", 18) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("reference", 19) => {
+                click(events, 323., 100.);
+                Some("shell-form")
+            }
+            ("reference", 20) => {
+                click(events, 529., 100.);
+                Some("sftp-form")
+            }
+            ("reference", _) => None,
+            ("demo", 0) => {
+                line("uname -srm");
+                None
+            }
+            ("demo", 1) => {
                 line("ls -F");
                 None
             }
+            ("demo", 2) => {
+                events.push(key(Key::T, cmd));
+                None
+            }
+            ("demo", 3) => {
+                events.push(key(Key::D, cmd));
+                None
+            }
+            ("demo", 4) => {
+                line(
+                    "/usr/bin/vim -Nu NONE -n -i NONE -R -c 'syntax on' -c 'set number' -c 'normal! 6Gzt' connection.rs",
+                );
+                None
+            }
+            ("demo", 5) => {
+                events.push(key(Key::CloseBracket, cmd));
+                None
+            }
             ("demo", 6) => {
-                line("ls -F ui");
+                line("uname -srm");
                 None
             }
             ("demo", 7) => {
-                line("printf '\\033[32m✓\\033[0m 中文输入\\n'");
+                line("echo $TERM");
                 None
             }
             ("demo", 8) => {
+                line("ls -F");
+                None
+            }
+            ("demo", 9) => {
+                line("ls -F ui");
+                None
+            }
+            ("demo", 10) => {
+                line("echo '✓ 中文输入'");
+                None
+            }
+            ("demo", 11) => {
                 line("stty size");
                 Some("workspace")
             }
             ("demo", _) => None,
+            ("denied", 0) => {
+                events.push(key(Key::T, cmd));
+                None
+            }
+            ("denied", 1 | 2) => {
+                click(events, 60., 323.);
+                (self.step == 2).then_some("denied")
+            }
+            ("denied", 3) => {
+                click(events, 121., 421.);
+                Some("denied-launch")
+            }
             ("error", 0) => Some("error"),
             ("error", 1) => {
                 events.push(key(Key::W, cmd));
@@ -96,6 +212,22 @@ impl Smoke {
             ("light", 3) => {
                 events.push(key(Key::Slash, cmd));
                 Some("shortcuts")
+            }
+            ("light", 4) => {
+                events.push(esc);
+                None
+            }
+            ("light", 5) => {
+                events.push(key(Key::T, cmd));
+                None
+            }
+            ("light", 6) => {
+                line("echo '你好，WindTermPlus'");
+                Some("light-active")
+            }
+            ("light", 7) => {
+                events.push(key(Key::D, cmd));
+                Some("light-split")
             }
             ("light", _) => None,
             (_, 0) => {
@@ -170,6 +302,14 @@ impl Smoke {
                 events.push(key(Key::N, cmd));
                 Some("narrow-connect")
             }
+            (_, 18) => {
+                events.push(esc);
+                None
+            }
+            (_, 19) => {
+                events.push(key(Key::Enter, cmd));
+                Some("narrow-main")
+            }
             _ => None,
         }
     }
@@ -177,6 +317,8 @@ impl Smoke {
 
 impl eframe::App for Smoke {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Drive a focused test window even when the OS gives another app the foreground.
+        raw.focused = true;
         raw.events.retain(|e| matches!(e, Event::Screenshot { .. }));
         raw.dropped_files.clear();
         for e in &raw.events {
@@ -204,13 +346,19 @@ impl eframe::App for Smoke {
                 self.since = Instant::now();
             }
         }
-        let delay = if self.step == 0 { 500 } else { 215 };
+        let delay = match (self.scenario.as_str(), self.step) {
+            (_, 0) => 500,
+            ("reference", 3) | ("denied", 2) => 70,
+            _ => 215,
+        };
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
-                "light" => 4,
-                "demo" => 9,
+                "reference" => 21,
+                "light" => 8,
+                "demo" => 12,
                 "error" => 2,
-                _ => 18,
+                "denied" => 4,
+                _ => 20,
             };
             if self.step >= end {
                 self.step = usize::MAX;
@@ -232,7 +380,7 @@ impl eframe::App for Smoke {
             return;
         }
         assert!(
-            self.started.elapsed() < Duration::from_secs(35),
+            self.started.elapsed() < Duration::from_secs(90),
             "window test timed out"
         );
         self.app.update(ctx, frame);
@@ -257,6 +405,18 @@ fn main() -> eframe::Result {
             "PS1='\\[\\033[36m\\]app\\[\\033[0m\\] $ '\n",
         )
         .unwrap();
+        fs::write(
+            temp.path().join(".zshrc"),
+            "PROMPT='test %F{#ff008f}%%%f '\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        if scenario == "denied" {
+            use std::os::unix::fs::PermissionsExt;
+            let path = temp.path().join("denied");
+            fs::create_dir(&path).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
         let status = Command::new(env::current_exe().unwrap())
             .arg(scenario)
             .env("WINDTERM_PLUS_TEST_CHILD", "1")
@@ -266,6 +426,8 @@ fn main() -> eframe::Result {
             .env("HISTFILE", "/dev/null")
             .env("INPUTRC", "/dev/null")
             .env_remove("VIMINIT")
+            .env_remove("SSH_AUTH_SOCK")
+            .env_remove("EXINIT")
             .env_remove("ENV")
             .env_remove("BASH_ENV")
             .status()
@@ -282,7 +444,9 @@ fn main() -> eframe::Result {
             .into_owned(),
         ..Settings::default()
     };
-    if scenario == "demo" {
+    if scenario == "reference" {
+        cfg.shell = Shell::Zsh;
+    } else if scenario == "demo" {
         cfg.servers = vec![
             Server {
                 name: "开发环境".into(),
@@ -304,10 +468,14 @@ fn main() -> eframe::Result {
             host: "example.test".into(),
             ..Default::default()
         });
+    } else if scenario == "denied" {
+        cfg.start_dir = env::var("HOME").unwrap();
     } else if scenario == "error" {
         cfg.start_dir = "invalid-directory".into();
     }
-    let size = if scenario == "demo" {
+    let size = if matches!(scenario.as_str(), "reference" | "light") {
+        [1160., 740.]
+    } else if scenario == "demo" {
         [1280., 725.]
     } else {
         [1120., 695.]

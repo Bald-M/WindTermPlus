@@ -1,4 +1,4 @@
-use super::theme::Palette;
+use super::theme::{Palette, hex};
 use crate::session::Session;
 use alacritty_terminal::{
     grid::Dimensions,
@@ -71,8 +71,8 @@ impl Screen {
                 fg = fg.lerp_to_gamma(bg, 0.35);
             }
             if selected {
-                bg = p.accent.lerp_to_gamma(p.canvas, 0.60);
-                fg = p.text;
+                bg = hex(0x0065e0);
+                fg = Color32::WHITE;
             }
             tiles.push(Tile {
                 col: indexed.point.column.0,
@@ -101,14 +101,18 @@ struct Metrics {
 }
 
 impl Metrics {
-    fn new(ui: &Ui, rect: Rect, font: &FontId) -> Self {
+    fn new(ui: &Ui, rect: Rect, font: &FontId, display: &Display<'_>) -> Self {
         let scale = ui.ctx().pixels_per_point();
         let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
-        let cell = vec2(
-            (glyph * scale).ceil() / scale,
-            (font.size * 1.42 * scale).ceil() / scale,
-        );
-        let area = rect.shrink2(vec2(13., 9.));
+        let cell = vec2((glyph * scale).ceil() / scale, (font.size * 1.38).round());
+        let mut area = rect;
+        // Preserve usable input columns when a split becomes too narrow for both margins.
+        let numbers = display.numbers && rect.width() >= cell.x * 18.;
+        let timestamp = display.timestamp && rect.width() >= cell.x * 40.;
+        let margin =
+            if timestamp { 11. * cell.x } else { 0. } + if numbers { 6. * cell.x + 1. } else { 4. };
+        area.min.x += margin;
+        area.max.x -= (rect.width() / 4.).min(SCROLLBAR);
         let cols = (area.width() / cell.x).floor().clamp(2., u16::MAX as f32) as usize;
         let rows = (area.height() / cell.y).floor().clamp(1., u16::MAX as f32) as usize;
         Self {
@@ -158,9 +162,14 @@ impl Metrics {
     }
 }
 
+mod lines;
 mod pointer;
 
+const SCROLLBAR: f32 = 18.;
+
 pub struct Display<'a> {
+    pub timestamp: bool,
+    pub numbers: bool,
     pub palette: Palette,
     pub font_size: f32,
     pub focused: bool,
@@ -178,7 +187,7 @@ pub fn show(
 ) -> egui::Response {
     let p = display.palette;
     let font = FontId::monospace(display.font_size);
-    let m = Metrics::new(ui, rect, &font);
+    let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
     let response = ui.interact(
         rect,
@@ -189,26 +198,39 @@ pub fn show(
     if display.enabled {
         pointer::interact(ui, &response, m, s);
     }
-    let (screen, blink, history) = {
-        let t = s.grid.lock();
+    let live = !s.exited();
+    let (mut screen, blink, history, observed) = {
+        let term = s.grid.lock();
+        let screen = Screen::capture(term.renderable_content(), p);
+        let row = screen.cursor.point.line.0 + screen.offset as i32;
+        let shown = screen
+            .tiles
+            .last()
+            .map_or(0, |v| v.row + 1)
+            .max((row + 1).max(0) as usize)
+            .min(m.rows);
+        let observed = s.lines.observe(&term, shown);
         (
-            Screen::capture(t.renderable_content(), p),
-            t.cursor_style().blinking,
-            t.history_size(),
+            screen,
+            term.cursor_style().blinking,
+            term.history_size(),
+            observed,
         )
     };
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
+    let view = lines::draw(ui, &mut screen, observed, m, rect, &display, live);
+    s.lines.sources = view.sources;
     let point = screen.cursor.point;
-    let row = point.line.0 + screen.offset as i32;
-    let visible = (0..m.rows as i32).contains(&row) && !s.exited();
+    let row = view.cursor_row;
+    let visible = (0..m.rows as i32).contains(&row) && live;
     let cursor = m.rect(point.column.0, row.max(0) as usize, false);
     let mut shape = screen.cursor.shape;
     if !visible {
         shape = CursorShape::Hidden;
     } else if shape != CursorShape::Hidden {
         if !display.focused {
-            shape = CursorShape::HollowBlock;
+            shape = CursorShape::Hidden;
         } else if blink && display.preedit.is_empty() {
             let phase = (display.blink_elapsed.as_millis() % 1100) as u64;
             if phase >= 600 {
@@ -254,7 +276,7 @@ pub fn show(
             paint.rect_stroke(
                 cursor,
                 0.,
-                Stroke::new(1.0_f32, p.muted),
+                Stroke::new(1.0_f32, screen.caret),
                 StrokeKind::Inside,
             );
         }
@@ -345,13 +367,14 @@ pub fn show(
         let height = (rect.height() * m.rows as f32 / total as f32).max(22.);
         let y =
             rect.top() + (rect.height() - height) * (1. - screen.offset as f32 / history as f32);
-        if screen.offset > 0 || response.hovered() {
-            paint.rect_filled(
-                Rect::from_min_size(pos2(rect.right() - 7., y), vec2(4., height)),
-                2.,
-                p.muted.gamma_multiply(0.5),
-            );
-        }
+        paint.rect_filled(
+            Rect::from_min_size(
+                pos2(m.area.right() + 1., y),
+                vec2((rect.right() - m.area.right() - 2.).max(1.), height),
+            ),
+            0.,
+            if p.dark { hex(0x454545) } else { hex(0xc6c6c6) },
+        );
     }
     response
 }

@@ -1,3 +1,4 @@
+pub(crate) mod lines;
 use crate::connection::Launch;
 use crate::settings::{Cursor, Settings};
 use alacritty_terminal::{
@@ -5,7 +6,7 @@ use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     event_loop::{EventLoop, EventLoopSender, Msg},
     grid::{Dimensions, Scroll},
-    index::{Boundary, Column, Direction, Point, Side},
+    index::{Boundary, Column, Direction, Line, Point, Side},
     selection::{Selection, SelectionType},
     sync::FairMutex,
     term::{Config, Osc52, TermMode, search::RegexSearch},
@@ -66,6 +67,7 @@ pub struct Session {
     pub size: WindowSize,
     pub status: Option<String>,
     pub bell: Option<Instant>,
+    pub lines: lines::Lines,
 }
 
 fn config(settings: &Settings) -> Config {
@@ -159,6 +161,7 @@ impl Session {
             title: String::new(),
             status: None,
             bell: None,
+            lines: Default::default(),
         })
     }
 
@@ -190,6 +193,13 @@ impl Session {
 
     pub fn exited(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    // Stop the PTY but retain its grid so the user can still copy the scrollback.
+    pub fn disconnect(&mut self) {
+        self.closed.store(true, Ordering::Release);
+        self.status = Some("会话已断开".into());
+        let _ = self.tx.send(Msg::Shutdown);
     }
 
     pub fn reconfigure(&self, settings: &Settings) {
@@ -239,6 +249,12 @@ impl Session {
         self.input(paste_bytes(text, self.mode()));
     }
 
+    pub fn scroll_to(&self, line: Line) {
+        let mut term = self.grid.lock();
+        let line = line.clamp(term.topmost_line(), term.bottommost_line());
+        term.scroll_to_point(Point::new(line, Column(0)));
+    }
+
     pub fn copy(&self) -> Option<String> {
         self.grid.lock().selection_to_string()
     }
@@ -257,14 +273,30 @@ impl Session {
         t.selection = Some(sel);
     }
 
+    #[cfg(test)]
     pub fn find(&self, text: &str, backwards: bool, next: bool) -> bool {
+        self.find_pattern(&regex::escape(text), backwards, next)
+    }
+
+    pub fn match_count(&self, pattern: &str) -> usize {
+        use alacritty_terminal::term::search::RegexIter;
+        let Ok(mut re) = RegexSearch::new(pattern) else {
+            return 0;
+        };
+        let term = self.grid.lock();
+        let start = Point::new(term.topmost_line(), Column(0));
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        RegexIter::new(start, end, Direction::Right, &term, &mut re).count()
+    }
+
+    pub fn find_pattern(&self, text: &str, backwards: bool, next: bool) -> bool {
         let mut t = self.grid.lock();
         let range = t.selection.as_ref().and_then(|s| s.to_range(&*t));
         t.selection = None;
         if text.is_empty() {
             return false;
         }
-        let Ok(mut re) = RegexSearch::new(&regex::escape(text)) else {
+        let Ok(mut re) = RegexSearch::new(text) else {
             return false;
         };
         let dir = if backwards {

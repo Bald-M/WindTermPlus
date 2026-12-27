@@ -1,0 +1,130 @@
+use super::*;
+
+impl TerminalApp {
+    pub(super) fn searchbar(&mut self, ui: &mut Ui, p: Palette, r: Rect) {
+        let Some(search) = &mut self.find else { return };
+        let ui = &mut sub_ui(ui, r, "find");
+        rule(ui, p, Rect::from_min_size(r.min, vec2(r.width(), 1.)));
+        let y = r.center().y;
+        text(
+            ui,
+            pos2(r.left() + 10., y),
+            Align2::LEFT_CENTER,
+            "查找:(F)",
+            12.,
+            p.text,
+        );
+        let field = Rect::from_min_max(
+            pos2(r.left() + 67., y - 12.),
+            pos2(r.right() - 284., y + 12.),
+        );
+        ui.painter().rect_filled(field, 0., p.field);
+        let input = ui.place(
+            field.with_max_x(field.right() - 86.),
+            egui::TextEdit::singleline(&mut search.query)
+                .frame(false)
+                .margin(egui::Margin::symmetric(6, 3))
+                .desired_width(field.width() - 90.)
+                .char_limit(1024),
+        );
+        if search.focus {
+            input.request_focus();
+            search.focus = false;
+        }
+        ui.painter().rect_stroke(
+            field,
+            0.,
+            egui::Stroke::new(1_f32, if input.has_focus() { p.accent } else { p.line }),
+            egui::StrokeKind::Inside,
+        );
+        let mut changed = input.changed();
+        for (x, label, hint, flag) in [
+            (70., ".*", "正则表达式", &mut search.regex),
+            (42., "Aa", "区分大小写", &mut search.case_sensitive),
+            (15., "W", "全词匹配", &mut search.word),
+        ] {
+            let button = Rect::from_center_size(field.right_center() - vec2(x, 0.), vec2(26., 20.));
+            let response = hit(ui, button, hint);
+            if *flag || response.hovered() {
+                ui.painter()
+                    .rect_filled(button, 0., if *flag { p.accent } else { p.line });
+            }
+            text(
+                ui,
+                button.center(),
+                Align2::CENTER_CENTER,
+                label,
+                12.,
+                if *flag { p.on_accent } else { p.text },
+            );
+            if response.on_hover_text(hint).clicked() {
+                *flag = !*flag;
+                changed = true;
+            }
+        }
+        let mut action = |offset, label| {
+            ui.place(
+                Rect::from_center_size(
+                    pos2(r.right() - offset, y),
+                    vec2(if offset == 67. { 85. } else { 78. }, 23.),
+                ),
+                egui::Button::new(label).truncate(),
+            )
+            .clicked()
+        };
+        let prev = action(237., "<");
+        let next = action(155., ">");
+        let all = action(67., "查找全部(A)");
+        let close = tool(
+            ui,
+            p,
+            pos2(r.right() - 10., y),
+            ico::X,
+            "关闭查找    Esc",
+            11.,
+        )
+        .clicked();
+        let (enter, shift, escape) = ui.input(|i| {
+            (
+                i.key_pressed(Key::Enter),
+                i.modifiers.shift,
+                i.key_pressed(Key::Escape),
+            )
+        });
+        if let Some(session) = self
+            .desk
+            .active()
+            .and_then(|pane| pane.session.as_ref().ok())
+            && (changed || enter || prev || next || all)
+        {
+            let mut pattern = if search.regex {
+                search.query.clone()
+            } else {
+                regex::escape(&search.query)
+            };
+            if search.word {
+                pattern = format!(r"(?-u:\b)(?:{pattern})(?-u:\b)");
+            }
+            // Override Alacritty's smart case when the query contains uppercase letters.
+            let flags = if search.case_sensitive { "-i" } else { "i" };
+            pattern = format!("(?{flags}:{pattern})");
+            if search.query.is_empty() {
+                pattern.clear();
+            }
+            let found =
+                session.find_pattern(&pattern, prev || (enter && shift), prev || next || enter);
+            search.miss = !search.query.is_empty() && !found;
+            search.count = if all && found {
+                Some(session.match_count(&pattern))
+            } else {
+                None
+            };
+            input.request_focus();
+        }
+        if close || escape {
+            input.surrender_focus();
+            self.find = None;
+            ui.ctx().request_repaint();
+        }
+    }
+}

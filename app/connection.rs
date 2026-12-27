@@ -121,13 +121,22 @@ pub fn expand_home(value: &str) -> PathBuf {
 pub enum Shell {
     #[default]
     Login,
-    Zsh,
     Bash,
+    Csh,
+    Dash,
+    Ksh,
     Sh,
+    Tcsh,
+    Zsh,
 }
 
 impl Shell {
-    pub const ALL: [Self; 4] = [Self::Login, Self::Zsh, Self::Bash, Self::Sh];
+    pub fn installed() -> impl Iterator<Item = Self> {
+        use Shell::*;
+        [Bash, Csh, Dash, Ksh, Sh, Tcsh, Zsh]
+            .into_iter()
+            .filter(|shell| std::path::Path::new(&shell.path()).is_file())
+    }
 
     pub fn path(self) -> String {
         match self {
@@ -147,7 +156,11 @@ impl Shell {
                 }),
             Self::Zsh => "/bin/zsh".into(),
             Self::Bash => "/bin/bash".into(),
+            Self::Csh => "/bin/csh".into(),
+            Self::Dash => "/bin/dash".into(),
+            Self::Ksh => "/bin/ksh".into(),
             Self::Sh => "/bin/sh".into(),
+            Self::Tcsh => "/bin/tcsh".into(),
         }
     }
 
@@ -191,6 +204,9 @@ impl Target {
                 if !cwd.is_absolute() || !cwd.is_dir() {
                     return Err("启动目录不存在或不是绝对路径".into());
                 }
+                // Alacritty's Unix child ignores chdir errors. Stat an entry inside
+                // the directory to check search permission without listing it.
+                std::fs::metadata(cwd.join(".")).map_err(|e| format!("无法进入启动目录 · {e}"))?;
                 Ok(Launch {
                     program: shell.path(),
                     args: vec!["-l".into()],
@@ -311,5 +327,19 @@ mod client_tests {
         for field in ["hostname example.test", "user demo", "port 2222"] {
             assert!(config.lines().any(|s| s == field));
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_terminal_in_a_non_searchable_directory_never_falls_back_to_the_app_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::metadata(blocked.join(".")).is_ok() {
+            return; // A privileged account may still enter the directory.
+        }
+        let target = Target::Local(Shell::Sh, blocked);
+        assert!(target.launch().is_err());
     }
 }

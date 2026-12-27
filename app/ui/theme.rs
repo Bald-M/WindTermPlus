@@ -15,6 +15,11 @@ pub const fn hex(rgb: u32) -> Color32 {
 pub struct Palette {
     pub dark: bool,
     pub canvas: Color32,
+    pub foreground: Color32,
+    pub field: Color32,
+    pub caret_line: Color32,
+    pub caret_margin: Color32,
+    pub inactive_tab: Color32,
     pub panel: Color32,
     pub raised: Color32,
     pub line: Color32,
@@ -33,48 +38,62 @@ impl Palette {
         if dark {
             Self {
                 dark,
-                canvas: hex(0x101419),
-                panel: hex(0x171c23),
-                raised: hex(0x1d242d),
-                line: hex(0x2b333d),
-                hover: hex(0x29333d),
-                text: hex(0xe0e6ef),
-                muted: hex(0x99a7b9),
-                accent: hex(0x5ae0bd),
-                on_accent: hex(0x102a26),
-                selected: hex(0x173b38),
-                danger: hex(0xff8d98),
-                amber: hex(0xecc782),
+                canvas: hex(0x1c1c1c),
+                foreground: hex(0xf8f8f2),
+                field: hex(0x333333),
+                caret_line: hex(0x31313b),
+                caret_margin: hex(0x282832),
+                inactive_tab: hex(0x333333),
+                panel: hex(0x1c1c1c),
+                raised: hex(0x1c1c1c),
+                line: hex(0x444444),
+                hover: hex(0x333333),
+                text: hex(0xbbbbbb),
+                muted: hex(0xa1a1a1),
+                accent: hex(0x007acc),
+                on_accent: Color32::WHITE,
+                selected: hex(0x282828),
+                danger: hex(0xff398d),
+                amber: hex(0xffa500),
             }
         } else {
             Self {
                 dark,
-                canvas: hex(0xfdfefe),
-                panel: hex(0xf1f4f7),
-                raised: hex(0xffffff),
-                line: hex(0xd8dfe5),
-                hover: hex(0xe4e9ef),
-                text: hex(0x1c2b3a),
-                muted: hex(0x536676),
-                accent: hex(0x007961),
+                canvas: Color32::WHITE,
+                foreground: hex(0x333333),
+                field: Color32::WHITE,
+                caret_line: hex(0xe1ebeb),
+                caret_margin: hex(0xefeff9),
+                inactive_tab: hex(0xdfdfdf),
+                panel: hex(0xececec),
+                raised: hex(0xececec),
+                line: hex(0xc0c0c0),
+                hover: hex(0xd9d9d9),
+                text: hex(0x333333),
+                muted: hex(0x303030),
+                accent: hex(0x007acc),
                 on_accent: Color32::WHITE,
-                selected: hex(0xd2f1e7),
-                danger: hex(0xba2a3d),
-                amber: hex(0x936413),
+                selected: hex(0xdfdfdf),
+                danger: hex(0xb3004f),
+                amber: hex(0x996000),
             }
         }
+    }
+
+    pub fn tab(self) -> Color32 {
+        if self.dark { self.panel } else { hex(0xf5f5f5) }
     }
 
     pub fn ansi(self, index: usize) -> Color32 {
         let base = if self.dark {
             [
-                0x343d4a, 0xff8292, 0x87dba0, 0xffd289, 0x80b5ff, 0xc8a2fa, 0x68d7dc, 0xc5d1de,
-                0x788799, 0xff9ca9, 0xa5f0ae, 0xffe798, 0xa0caff, 0xe7b7ff, 0x86eced, 0xf7f9ff,
+                0x333333, 0xc4265e, 0x86b42b, 0xd0a500, 0x3465a4, 0x8c6bc8, 0x56adbc, 0xe3e3dd,
+                0x666666, 0xf92672, 0xa6e22e, 0x9e862f, 0x819aff, 0xae81ff, 0x66d9ef, 0xf8f8f2,
             ]
         } else {
             [
-                0x18202a, 0xb6213b, 0x147043, 0x965308, 0x2159ba, 0x843ba4, 0x04747e, 0xd3dae2,
-                0x5d6c79, 0xd83349, 0x058338, 0xaa640e, 0x1c70ce, 0xa037aa, 0x0a7f8b, 0xf6f6f6,
+                0x272822, 0xdc322f, 0x32cd32, 0xffd700, 0x3465a4, 0xd33682, 0x3a96dd, 0xd3d3d3,
+                0x333333, 0xff7882, 0x3cb371, 0xd2691e, 0x80baff, 0xd778ff, 0x78ffff, 0x708090,
             ]
         };
         match index {
@@ -86,11 +105,11 @@ impl Palette {
             }
             232..=255 => Color32::from_gray(8 + 10 * (index - 232) as u8),
             257 => self.canvas,
-            258 => self.accent,
+            258 => hex(0xffa500),
             259..=266 => hex(base[index - 259]).lerp_to_gamma(self.canvas, 0.35),
             267 if self.dark => Color32::WHITE,
             268 => self.muted,
-            _ => self.text,
+            _ => self.foreground,
         }
     }
 
@@ -129,9 +148,13 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
     // Resolve system fonts locally. No proprietary fonts are shipped with the app.
     let mut add = |path: &str, name: &str, families: &[FontFamily], first: bool| {
         if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.into(), FontData::from_owned(bytes).into());
+            let mut font = FontData::from_owned(bytes);
+            // Match Hiragino's baseline to Roboto Mono, including mixed CJK prompts.
+            if path.ends_with("Hiragino Sans GB.ttc") {
+                font.tweak.y_offset_factor = 0.27;
+                font.tweak.scale = 0.96;
+            }
+            fonts.font_data.insert(name.into(), font.into());
             for family in families {
                 let names = fonts.families.entry(family.clone()).or_default();
                 if first {
@@ -165,6 +188,17 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         &[Proportional, Monospace],
         false,
     );
+    fonts.font_data.insert(
+        "Roboto Mono".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf")).into(),
+    );
+    for family in [Monospace, Proportional] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, "Roboto Mono".into());
+    }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -172,26 +206,28 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         let p = Palette::new(variant == egui::Theme::Dark);
         ctx.style_mut_of(variant, |style| {
             for (key, size) in [
-                (TextStyle::Body, 14.),
-                (TextStyle::Button, 14.),
+                (TextStyle::Body, 12.),
+                (TextStyle::Button, 12.),
                 (TextStyle::Small, 12.),
-                (TextStyle::Heading, 19.),
+                (TextStyle::Heading, 14.),
             ] {
                 style.text_styles.insert(key, FontId::proportional(size));
             }
-            style.spacing.item_spacing = egui::vec2(8., 7.);
-            style.spacing.button_padding = egui::vec2(12., 7.);
-            style.spacing.interact_size.y = 30.;
+            style.spacing.item_spacing = egui::vec2(6., 5.);
+            style.spacing.button_padding = egui::vec2(6., 3.);
+            style.spacing.interact_size.y = 23.;
             style.interaction.tooltip_delay = 0.45;
             let v = &mut style.visuals;
             v.panel_fill = p.panel;
             v.window_fill = p.raised;
             v.window_stroke = Stroke::new(1.0_f32, p.line);
-            v.window_corner_radius = 12.into();
+            v.window_corner_radius = 4.into();
+            v.menu_corner_radius = 2.into();
+            v.window_shadow = egui::Shadow::NONE;
             v.extreme_bg_color = p.canvas;
             v.faint_bg_color = p.panel;
-            v.selection.bg_fill = p.selected;
-            v.selection.stroke = Stroke::new(1.0_f32, p.accent);
+            v.selection.bg_fill = p.accent;
+            v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
             v.hyperlink_color = p.accent;
             v.override_text_color = Some(p.text);
             v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.line);
@@ -201,7 +237,7 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
                 &mut v.widgets.active,
                 &mut v.widgets.open,
             ] {
-                w.corner_radius = 6.into();
+                w.corner_radius = 1.into();
                 w.expansion = 0.;
                 w.bg_stroke = Stroke::new(1.0_f32, p.line);
                 w.fg_stroke = Stroke::new(1.4_f32, p.text);
@@ -250,8 +286,8 @@ mod tests {
         assert_ne!(dark.canvas, light.canvas);
         for p in [light, dark] {
             assert_eq!(p.ansi(257), p.canvas);
-            assert_eq!(p.ansi(256), p.text);
-            assert_eq!(p.ansi(258), p.accent);
+            assert_eq!(p.ansi(256), p.foreground);
+            assert_eq!(p.ansi(258), hex(0xffa500));
             assert_ne!(p.canvas, p.text);
         }
     }

@@ -37,7 +37,18 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
     let modifiers = 8 * u8::from(mods.alt) + 16 * u8::from(mods.ctrl);
     let hover = response.hovered() || response.contains_pointer();
     let history = s.grid.lock().history_size();
-    let gutter = |pos: Pos2| history > 0 && pos.x >= response.rect.right() - 9.;
+    let cell_at = |pos| {
+        let (x, row, side) = m.at(pos);
+        let y = s
+            .lines
+            .sources
+            .get(row)
+            .copied()
+            .unwrap_or(row)
+            .min(m.rows - 1);
+        (x, y, side)
+    };
+    let gutter = |pos: Pos2| history > 0 && pos.x >= m.area.right();
     if hover {
         let icon = if reports || pos.is_some_and(gutter) {
             egui::CursorIcon::Default
@@ -56,7 +67,10 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
             PointerButton::Secondary => 2,
             _ => continue,
         };
-        let (x, y, side) = m.at(pos);
+        let (x, y, side) = cell_at(pos);
+        if pressed && pos.x < m.area.left() {
+            continue;
+        }
         if pressed && code == 0 && gutter(pos) {
             state.scrolling = true;
         } else if (pressed && reports) || (!pressed && state.reporting == Some(code)) {
@@ -89,7 +103,7 @@ pub(super) fn interact(ui: &Ui, response: &egui::Response, m: Metrics, s: &Sessi
         }
     }
     if let Some(pos) = pos {
-        let (x, y, side) = m.at(pos);
+        let (x, y, side) = cell_at(pos);
         if state.scrolling && history > 0 {
             let height =
                 (response.rect.height() * m.rows as f32 / (history + m.rows) as f32).max(22.);

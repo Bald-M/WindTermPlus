@@ -24,17 +24,36 @@ impl Pane {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Group {
+    #[default]
+    Main,
+    Shell,
+}
+
 pub struct Tab {
+    pub group: Group,
     pub root: Node,
     pub active: u64,
     pub custom_title: String,
     pub maximized: bool,
 }
 
+impl Tab {
+    pub fn title(&self, pane: &Pane) -> String {
+        if self.custom_title.is_empty() {
+            pane.target.name()
+        } else {
+            self.custom_title.clone()
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Workspace {
     pub tabs: Vec<Tab>,
-    pub selected: usize,
+    pub focused: Group,
+    selected: [Option<usize>; 2],
     pub panes: BTreeMap<u64, Pane>,
     sequence: u64,
 }
@@ -44,8 +63,21 @@ pub fn local(cfg: &Settings, shell: Shell) -> Target {
 }
 
 impl Workspace {
+    pub fn index(&self, group: Group) -> Option<usize> {
+        self.selected[group as usize]
+    }
+
+    pub fn current(&self, group: Group) -> Option<&Tab> {
+        self.tabs.get(self.index(group)?)
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
+        let index = self.index(self.focused)?;
+        self.tabs.get_mut(index)
+    }
+
     pub fn active_id(&self) -> Option<u64> {
-        self.tabs.get(self.selected).map(|t| t.active)
+        Some(self.current(self.focused)?.active)
     }
     pub fn active(&self) -> Option<&Pane> {
         self.panes.get(&self.active_id()?)
@@ -57,16 +89,29 @@ impl Workspace {
         ctx: &egui::Context,
         axis: Option<Axis>,
     ) -> u64 {
+        self.open_in(target, cfg, ctx, axis, Group::Main)
+    }
+
+    pub fn open_in(
+        &mut self,
+        target: Target,
+        cfg: &Settings,
+        ctx: &egui::Context,
+        axis: Option<Axis>,
+        group: Group,
+    ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
         self.panes.insert(id, Pane::new(target, cfg, ctx));
-        if let (Some(axis), Some(tab)) = (axis, self.tabs.get_mut(self.selected)) {
+        if let (Some(axis), Some(tab)) = (axis, self.active_tab_mut()) {
             tab.root.split(tab.active, id, axis);
             tab.active = id;
             tab.maximized = false;
         } else {
-            self.selected = self.tabs.len();
+            self.focused = group;
+            self.selected[group as usize] = Some(self.tabs.len());
             self.tabs.push(Tab {
+                group,
                 root: Node::Pane(id),
                 active: id,
                 custom_title: String::new(),
@@ -83,13 +128,14 @@ impl Workspace {
             .enumerate()
             .find(|(_, t)| t.root.ids().contains(&id))
         {
-            self.selected = i;
+            self.focused = tab.group;
+            self.selected[tab.group as usize] = Some(i);
             tab.active = id;
         }
     }
 
     pub fn cycle_pane(&mut self, offset: isize) {
-        if let Some(tab) = self.tabs.get_mut(self.selected) {
+        if let Some(tab) = self.active_tab_mut() {
             let ids = tab.root.ids();
             let index = ids.iter().position(|id| *id == tab.active).unwrap_or(0);
             tab.active = ids[(index as isize + offset).rem_euclid(ids.len() as isize) as usize];
@@ -106,8 +152,16 @@ impl Workspace {
             for item in ids {
                 self.panes.remove(&item);
             }
-            if self.selected > idx || self.selected >= self.tabs.len() {
-                self.selected = self.selected.saturating_sub(1);
+            for group in [Group::Main, Group::Shell] {
+                let selection = &mut self.selected[group as usize];
+                *selection = match *selection {
+                    Some(n) if n == idx => self.tabs[..idx]
+                        .iter()
+                        .rposition(|t| t.group == group)
+                        .or_else(|| self.tabs.iter().position(|t| t.group == group)),
+                    Some(n) if n > idx => Some(n - 1),
+                    other => other,
+                };
             }
         } else {
             self.panes.remove(&id);

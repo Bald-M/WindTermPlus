@@ -22,6 +22,7 @@ contents="$stage/WindTermPlus.app/Contents"
 icons="$stage/WindTermPlus.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$icons"
 install -m 755 "$target_dir/release/windterm-plus" "$contents/MacOS/WindTermPlus"
+install -m 644 assets/fonts/OFL.txt "$contents/Resources/RobotoMono-OFL.txt"
 install -m 644 assets/Info.plist "$contents/Info.plist"
 for key in CFBundleVersion CFBundleShortVersionString; do
     plutil -replace "$key" -string "$version" "$contents/Info.plist"
