@@ -9,3 +9,5 @@
 src/** -text linguist-vendored
 docs/upstream/** -text linguist-vendored
 benchmarks/** -text linguist-vendored
+
+*.rs text eol=lf

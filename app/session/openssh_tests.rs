@@ -1,0 +1,159 @@
+//! Opt-in localhost integration. Each test accepts one socket and hands it to
+//! sshd in inetd mode. No system configuration, login keys or agents are changed.
+use super::*;
+use crate::connection::{Protocol, Server, Target};
+use std::{
+    fs,
+    net::TcpListener,
+    os::fd::OwnedFd,
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+fn run(protocol: Protocol, trust_server: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for key in ["host", "client"] {
+        let status = Command::new("/usr/bin/ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(root.join(key))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let public = if trust_server {
+        "host.pub"
+    } else {
+        "client.pub"
+    };
+    let pin = fs::read_to_string(root.join(public)).unwrap();
+    fs::write(root.join("pins"), format!("[127.0.0.1]:{port} {pin}")).unwrap();
+    let folder = root.display();
+    let operation = match protocol {
+        Protocol::Ssh => "/usr/bin/printf 'WTP-OK '; /bin/stty size".to_string(),
+        Protocol::Sftp => format!("internal-sftp -d {folder}"),
+    };
+    let user = Command::new("/usr/bin/id").arg("-un").output().unwrap();
+    let username = String::from_utf8(user.stdout).unwrap();
+    let user = username.trim();
+    let daemon = root.join("server.conf");
+    fs::write(
+        &daemon,
+        format!(
+            r#"HostKey "{folder}/host"
+AuthorizedKeysFile "{folder}/client.pub"
+ListenAddress 127.0.0.1
+PermitRootLogin no
+UsePAM no
+AllowUsers {user}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+PermitUserRC no
+DisableForwarding yes
+Subsystem sftp internal-sftp
+ForceCommand {operation}
+"#
+        ),
+    )
+    .unwrap();
+    let config = root.join("client.conf");
+    fs::write(
+        &config,
+        format!(
+            r#"Host *
+    StrictHostKeyChecking yes
+    UserKnownHostsFile "{folder}/pins"
+    BatchMode yes
+    IdentitiesOnly yes
+    IdentityAgent none
+    ConnectTimeout 6
+"#
+        ),
+    )
+    .unwrap();
+    let server = Server {
+        host: "127.0.0.1".into(),
+        port: port.to_string(),
+        user: user.into(),
+        identity: root.join("client").to_string_lossy().into_owned(),
+        ..Server::default()
+    };
+    let mut launch = Target::Remote(protocol, server).launch().unwrap();
+    launch.cwd = root.into();
+    launch
+        .args
+        .splice(0..0, ["-F".into(), config.to_string_lossy().into_owned()]);
+    let mut client = Session::spawn(
+        launch,
+        size(83, 29),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    let start = Instant::now();
+    let socket = loop {
+        if let Ok((socket, _)) = listener.accept() {
+            break socket;
+        }
+        assert!(
+            !client.exited() && start.elapsed() < Duration::from_secs(7),
+            "OpenSSH did not connect"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    drop(listener);
+    let mut sshd = Command::new("/usr/sbin/sshd")
+        .args(["-i", "-e", "-f"])
+        .arg(daemon)
+        .stdin(Stdio::from(OwnedFd::from(socket.try_clone().unwrap())))
+        .stdout(Stdio::from(OwnedFd::from(socket)))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let data = b"terminal test\xff\x00\n";
+    if protocol == Protocol::Sftp {
+        fs::write(root.join("upload.txt"), data).unwrap();
+        client.input(b"put upload.txt remote.bin\rget remote.bin result.bin\rbye\r".to_vec());
+    }
+    while !client.exited() && start.elapsed() < Duration::from_secs(12) {
+        client.update_test();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = sshd.kill();
+    let _ = sshd.wait();
+    client.update_test();
+    assert!(client.exited(), "client timed out");
+    if !trust_server {
+        assert!(!client.text().contains("WTP-OK"));
+        assert!(client.text().contains("Host key verification failed"));
+    } else if protocol == Protocol::Ssh {
+        assert!(
+            client.text().contains("WTP-OK 29 83"),
+            "no authenticated remote PTY or size mismatch"
+        );
+    } else {
+        assert_eq!(fs::read(root.join("result.bin")).unwrap(), data);
+    }
+}
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn real_ssh_session_has_a_remote_pty() {
+    run(Protocol::Ssh, true);
+}
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn changed_host_key_is_rejected() {
+    run(Protocol::Ssh, false);
+}
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn authenticated_sftp_round_trip() {
+    run(Protocol::Sftp, true);
+}

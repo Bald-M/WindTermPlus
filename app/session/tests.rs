@@ -1,0 +1,284 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+fn shell(script: &str) -> Session {
+    let cmd = Launch {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script.into()],
+        cwd: std::env::temp_dir(),
+    };
+    Session::spawn(
+        cmd,
+        size(80, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap()
+}
+
+fn wait(session: &mut Session, until: impl Fn(&Session) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < deadline {
+        session.update_test();
+        if until(session) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    panic!("timed out, got: {:?}", session.text());
+}
+
+#[test]
+fn real_pty_interactive_input_ansi_unicode_and_exit() {
+    let mut s = shell(
+        "test -t 0 && test -t 1 || exit 7; printf 'READY\\n'; read -r text; printf '\\033[32m收到 %s\\033[0m\\n' \"$text\"",
+    );
+    wait(&mut s, |s| s.text().contains("READY"));
+    s.input("terminal 你好\r".as_bytes().to_vec());
+    wait(&mut s, |s| {
+        s.exited() && s.text().contains("收到 terminal 你好")
+    });
+    assert!(!s.text().contains("[32m"));
+}
+
+#[test]
+fn resizing_updates_the_child_tty() {
+    let mut s = shell("stty size; read -r text; stty size");
+    wait(&mut s, |s| s.text().contains("24 80"));
+    s.resize(size(101, 32));
+    s.input(b"\r".to_vec());
+    wait(&mut s, |s| s.text().contains("32 101"));
+}
+
+#[test]
+fn paste_preserves_brackets_without_allowing_embedded_end_sequence() {
+    assert_eq!(
+        paste_bytes("é\r\nb\n", TermMode::empty()),
+        "é\rb\r".as_bytes()
+    );
+    let bytes = paste_bytes("one\x1b[201~\ntwo\x03", TermMode::BRACKETED_PASTE);
+    assert_eq!(bytes, b"\x1b[200~one[201~\ntwo\x1b[201~");
+}
+
+#[test]
+fn a_real_session_can_find_literal_text_in_scrollback() {
+    let cmd = Launch {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "printf 'one a.b\\r\\ntwo\\r\\nthree\\r\\n'".into(),
+        ],
+        cwd: std::env::temp_dir(),
+    };
+    let mut s = Session::spawn(
+        cmd,
+        size(30, 2),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut s, Session::exited);
+    assert!(s.exited());
+    assert!(s.find("a.b", false, false));
+    assert_eq!(s.copy().as_deref(), Some("a.b"));
+    assert!(s.grid.lock().grid().display_offset() > 0);
+    assert!(!s.find("one.*", false, false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sftp_roundtrip_through_a_local_subsystem() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("source ' 中文.txt");
+    let payload = b"windterm plus\0\xff\r\n";
+    std::fs::write(&file, payload).unwrap();
+    let cmd = Launch {
+        program: "/usr/bin/sftp".into(),
+        args: vec![
+            "-F".into(),
+            "/dev/null".into(),
+            "-D".into(),
+            "/usr/libexec/sftp-server".into(),
+        ],
+        cwd: temp.path().into(),
+    };
+    let mut client = Session::spawn(
+        cmd,
+        size(100, 20),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    let arg = crate::input::file_arg(file.to_str().unwrap(), true).unwrap();
+    client
+        .input(format!("put {arg} remote.bin\rget remote.bin downloaded.bin\rbye\r").into_bytes());
+    wait(&mut client, Session::exited);
+    assert!(
+        client.exited() && temp.path().join("downloaded.bin").exists(),
+        "{}",
+        client.text()
+    );
+    assert_eq!(
+        std::fs::read(temp.path().join("downloaded.bin")).unwrap(),
+        payload
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn interactive_readline_preserves_multibyte_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let launch = Launch {
+        program: "/usr/bin/env".into(),
+        args: vec![
+            format!("HOME={}", dir.path().display()),
+            "HISTFILE=/dev/null".into(),
+            "INPUTRC=/dev/null".into(),
+            "/bin/bash".into(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-i".into(),
+        ],
+        cwd: std::env::temp_dir(),
+    };
+    let mut session = Session::spawn(
+        launch,
+        size(80, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    session.input("printf 'ok:%s\\n' '中文✓'\rexit\r".as_bytes().to_vec());
+    wait(&mut session, Session::exited);
+    assert!(
+        session.text().contains("ok:中文✓"),
+        "interactive UTF-8 input was not preserved"
+    );
+}
+
+#[test]
+fn scrollback_retention_is_bounded_under_heavy_output() {
+    let cfg = Settings {
+        scrollback: 200,
+        ..Settings::default()
+    };
+    let launch = Launch {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "i=1; while [ $i -le 25000 ]; do echo data-$i; i=$((i+1)); done".into(),
+        ],
+        cwd: std::env::temp_dir(),
+    };
+    let mut session =
+        Session::spawn(launch, size(66, 24), &cfg, &egui::Context::default()).unwrap();
+    wait(&mut session, Session::exited);
+    assert_eq!(session.grid.lock().history_size(), 200);
+    assert!(session.text().contains("data-25000"));
+    assert!(!session.text().contains("data-13000"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn vim_uses_the_alternate_screen_and_restores_the_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let launch=Launch{program:"/bin/sh".into(),args:vec!["-c".into(),r#"export HOME="$PWD"; echo BEFORE; /usr/bin/vim -Nu NONE -n -i NONE -U NONE sample.txt; echo AFTER"#.into()],cwd:temp.path().into()};
+    let mut session = Session::spawn(
+        launch,
+        size(88, 22),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut session, |s| {
+        s.mode().contains(TermMode::ALT_SCREEN) && s.text().contains("sample.txt")
+    });
+    session.input("i第一行\rsecond\x1b:wq\r".as_bytes().to_vec());
+    wait(&mut session, Session::exited);
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("sample.txt")).unwrap(),
+        "第一行\nsecond\n"
+    );
+    assert!(!session.mode().contains(TermMode::ALT_SCREEN));
+    assert!(session.text().contains("BEFORE") && session.text().contains("AFTER"));
+    assert!(!session.text().contains("second"));
+}
+
+#[test]
+fn control_c_interrupts_the_foreground_job() {
+    let cmd = Launch {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "trap 'echo INTERRUPTED; exit 0' INT; echo READY; read -r input".into(),
+        ],
+        cwd: std::env::temp_dir(),
+    };
+    let mut session = Session::spawn(
+        cmd,
+        size(66, 20),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut session, |s| s.text().contains("READY"));
+    session.input(crate::input::key(
+        egui::Key::C,
+        egui::Modifiers::CTRL,
+        session.mode(),
+    ));
+    wait(&mut session, Session::exited);
+    assert!(session.text().contains("INTERRUPTED"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sftp_transfer_form_handles_spaces_globs_and_quotes_literally() {
+    use crate::transfer::{Direction, Transfer};
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("file 中文 [1] \"notes\".txt");
+    let dst = temp.path().join("out ' 示例.txt");
+    let payload = b"SFTP transfer";
+    std::fs::write(&src, payload).unwrap();
+    let remote = "file [x] quotation ' demo.txt".to_string();
+    let put = Transfer {
+        direction: Direction::Upload,
+        local: src.to_string_lossy().into_owned(),
+        remote: remote.clone(),
+    };
+    let get = Transfer {
+        direction: Direction::Download,
+        local: dst.to_string_lossy().into_owned(),
+        remote: remote.clone(),
+    };
+    let launch = Launch {
+        program: "/usr/bin/sftp".into(),
+        args: vec![
+            "-F".into(),
+            "/dev/null".into(),
+            "-D".into(),
+            "/usr/libexec/sftp-server".into(),
+        ],
+        cwd: temp.path().into(),
+    };
+    let mut client = Session::spawn(
+        launch,
+        size(108, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    client.input(
+        format!(
+            "{}\r{}\rbye\r",
+            put.command().unwrap(),
+            get.command().unwrap()
+        )
+        .into_bytes(),
+    );
+    wait(&mut client, Session::exited);
+    assert!(client.exited() && dst.exists(), "{}", client.text());
+    for path in [temp.path().join(remote), dst] {
+        assert_eq!(std::fs::read(path).unwrap(), payload);
+    }
+}

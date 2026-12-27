@@ -59,3 +59,6 @@ __pycache__/
 *.swp
 *~
 .claude/settings.local.json
+
+# Rust application builds
+/target/

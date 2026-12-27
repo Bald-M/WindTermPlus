@@ -1,5 +1,7 @@
 # WindTerm 2.6.0 反编译报告（REA 流程 + 开源片段对照 + 全量伪代码）
 
+> 本报告的可编译性结论和第 7 节的路线评估针对原版 WindTerm。独立的 Rust 版已可构建，详见[使用与开发](terminal.md)。
+>
 > 目标：本机 `/Applications/WindTerm.app`（Info.plist 写 2.6.0、二进制自报 2.7.0，macOS x86_64）
 > 方法：REA（reverse-engineer-anything）流程 + 完整符号表驱动 + 数据/资源层解析 + Ghidra 12.2 无头伪代码（官方包缺 macOS 反编译器，用包内源码自建）
 > 开源对照：`https://github.com/kingtoolbox/windterm`（master，`src/` 下 Pty、Onigmo、libssh、Protocols、Widgets、Utility）

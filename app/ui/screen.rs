@@ -1,0 +1,397 @@
+use super::theme::Palette;
+use crate::session::Session;
+use alacritty_terminal::{
+    grid::Dimensions,
+    index::{Column, Point, Side},
+    term::{
+        RenderableContent, RenderableCursor, TermMode,
+        cell::{Cell, Flags},
+    },
+    vte::ansi::{Color, CursorShape, NamedColor},
+};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2, pos2, vec2};
+
+struct Tile {
+    col: usize,
+    row: usize,
+    cell: Cell,
+    fg: Color32,
+    bg: Color32,
+}
+
+struct Screen {
+    tiles: Vec<Tile>,
+    cursor: RenderableCursor,
+    offset: usize,
+    canvas: Color32,
+    caret: Color32,
+}
+
+use crate::input;
+use alacritty_terminal::{
+    event::WindowSize,
+    grid::Scroll,
+    selection::{Selection, SelectionType},
+    term::viewport_to_point,
+};
+use egui::{FontId, PointerButton, Sense, Stroke, StrokeKind, Ui};
+use std::time::Duration;
+
+impl Screen {
+    // Snapshot only visible, non-empty cells so layout and painting never block the PTY reader.
+    fn capture(content: RenderableContent<'_>, p: Palette) -> Self {
+        let resolve = |color| p.resolve(color, content.colors);
+        let canvas = resolve(Color::Named(NamedColor::Background));
+        let mut tiles = Vec::new();
+        for indexed in content.display_iter {
+            let c = indexed.cell;
+            if c.flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            let selected = content.selection.is_some_and(|s| {
+                s.contains_cell(&indexed, content.cursor.point, content.cursor.shape)
+            });
+            if c.c == ' '
+                && !selected
+                && c.bg == Color::Named(NamedColor::Background)
+                && !c
+                    .flags
+                    .intersects(Flags::INVERSE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT)
+            {
+                continue;
+            }
+            let mut fg = resolve(c.fg);
+            let mut bg = resolve(c.bg);
+            if c.flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if c.flags.contains(Flags::DIM) {
+                fg = fg.lerp_to_gamma(bg, 0.35);
+            }
+            if selected {
+                bg = p.accent.lerp_to_gamma(p.canvas, 0.60);
+                fg = p.text;
+            }
+            tiles.push(Tile {
+                col: indexed.point.column.0,
+                row: (indexed.point.line.0 + content.display_offset as i32) as usize,
+                cell: c.clone(),
+                fg,
+                bg,
+            });
+        }
+        Self {
+            tiles,
+            cursor: content.cursor,
+            offset: content.display_offset,
+            canvas,
+            caret: resolve(Color::Named(NamedColor::Cursor)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Metrics {
+    area: Rect,
+    cell: Vec2,
+    cols: usize,
+    rows: usize,
+}
+
+impl Metrics {
+    fn new(ui: &Ui, rect: Rect, font: &FontId) -> Self {
+        let scale = ui.ctx().pixels_per_point();
+        let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
+        let cell = vec2(
+            (glyph * scale).ceil() / scale,
+            (font.size * 1.42 * scale).ceil() / scale,
+        );
+        let area = rect.shrink2(vec2(13., 9.));
+        let cols = (area.width() / cell.x).floor().clamp(2., u16::MAX as f32) as usize;
+        let rows = (area.height() / cell.y).floor().clamp(1., u16::MAX as f32) as usize;
+        Self {
+            area,
+            cell,
+            cols,
+            rows,
+        }
+    }
+
+    fn size(self) -> WindowSize {
+        WindowSize {
+            num_cols: self.cols as u16,
+            num_lines: self.rows as u16,
+            cell_width: self.cell.x.round() as u16,
+            cell_height: self.cell.y.round() as u16,
+        }
+    }
+
+    fn at(self, pos: Pos2) -> (usize, usize, Side) {
+        let mut delta = pos - self.area.min;
+        delta.x /= self.cell.x;
+        delta.y /= self.cell.y;
+        let col = (delta.x as usize).min(self.cols - 1);
+        let row = (delta.y as usize).min(self.rows - 1);
+        (
+            col,
+            row,
+            if delta.x - col as f32 >= 0.5 {
+                Side::Right
+            } else {
+                Side::Left
+            },
+        )
+    }
+
+    fn rect(self, col: usize, row: usize, wide: bool) -> Rect {
+        let pos = self.area.min + vec2(self.cell.x * col as f32, self.cell.y * row as f32);
+        Rect::from_min_size(
+            pos,
+            if wide {
+                vec2(2. * self.cell.x, self.cell.y)
+            } else {
+                self.cell
+            },
+        )
+    }
+}
+
+mod pointer;
+
+pub struct Display<'a> {
+    pub palette: Palette,
+    pub font_size: f32,
+    pub focused: bool,
+    pub enabled: bool,
+    pub preedit: &'a str,
+    pub blink_elapsed: Duration,
+}
+
+pub fn show(
+    ui: &mut Ui,
+    id: u64,
+    rect: Rect,
+    s: &mut Session,
+    display: Display<'_>,
+) -> egui::Response {
+    let p = display.palette;
+    let font = FontId::monospace(display.font_size);
+    let m = Metrics::new(ui, rect, &font);
+    s.resize(m.size());
+    let response = ui.interact(
+        rect,
+        ui.id().with(("terminal", id)),
+        Sense::click_and_drag(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Panel, true, "终端窗格"));
+    if display.enabled {
+        pointer::interact(ui, &response, m, s);
+    }
+    let (screen, blink, history) = {
+        let t = s.grid.lock();
+        (
+            Screen::capture(t.renderable_content(), p),
+            t.cursor_style().blinking,
+            t.history_size(),
+        )
+    };
+    let paint = ui.painter_at(rect);
+    paint.rect_filled(rect, 0., screen.canvas);
+    let point = screen.cursor.point;
+    let row = point.line.0 + screen.offset as i32;
+    let visible = (0..m.rows as i32).contains(&row) && !s.exited();
+    let cursor = m.rect(point.column.0, row.max(0) as usize, false);
+    let mut shape = screen.cursor.shape;
+    if !visible {
+        shape = CursorShape::Hidden;
+    } else if shape != CursorShape::Hidden {
+        if !display.focused {
+            shape = CursorShape::HollowBlock;
+        } else if blink && display.preedit.is_empty() {
+            let phase = (display.blink_elapsed.as_millis() % 1100) as u64;
+            if phase >= 600 {
+                shape = CursorShape::Hidden;
+            }
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(if phase < 600 {
+                    600 - phase
+                } else {
+                    1100 - phase
+                }));
+        }
+    }
+
+    for t in &screen.tiles {
+        if t.bg != screen.canvas {
+            paint.rect_filled(
+                m.rect(t.col, t.row, t.cell.flags.contains(Flags::WIDE_CHAR)),
+                0.,
+                t.bg,
+            );
+        }
+    }
+    match shape {
+        CursorShape::Block => {
+            paint.rect_filled(cursor, 0., screen.caret);
+        }
+        CursorShape::Beam => {
+            paint.rect_filled(
+                Rect::from_min_size(cursor.min, vec2(1.8, cursor.height())),
+                0.,
+                screen.caret,
+            );
+        }
+        CursorShape::Underline => {
+            paint.hline(
+                cursor.x_range(),
+                cursor.bottom() - 1.,
+                Stroke::new(2.0_f32, screen.caret),
+            );
+        }
+        CursorShape::HollowBlock => {
+            paint.rect_stroke(
+                cursor,
+                0.,
+                Stroke::new(1.0_f32, p.muted),
+                StrokeKind::Inside,
+            );
+        }
+        CursorShape::Hidden => (),
+    }
+    let mut glyphs = std::collections::HashMap::new();
+    for t in &screen.tiles {
+        let flags = t.cell.flags;
+        if flags.contains(Flags::HIDDEN) {
+            continue;
+        }
+        let cell = m.rect(t.col, t.row, flags.contains(Flags::WIDE_CHAR));
+        let fg = if shape == CursorShape::Block && t.col == point.column.0 && t.row == row as usize
+        {
+            screen.canvas
+        } else {
+            t.fg
+        };
+        if t.cell.c != ' ' {
+            let italic = flags.contains(Flags::ITALIC);
+            let layout = || {
+                let mut text = t.cell.c.to_string();
+                if let Some(z) = t.cell.zerowidth() {
+                    text.extend(z);
+                }
+                let job = egui::text::LayoutJob::single_section(
+                    text,
+                    egui::TextFormat {
+                        font_id: font.clone(),
+                        italics: italic,
+                        ..Default::default()
+                    },
+                );
+                paint.layout_job(job)
+            };
+            let glyph = if t.cell.zerowidth().is_some() {
+                layout()
+            } else {
+                glyphs
+                    .entry((t.cell.c, italic))
+                    .or_insert_with(layout)
+                    .clone()
+            };
+            let origin = pos2(cell.left(), cell.center().y - glyph.size().y * 0.5);
+            if flags.contains(Flags::BOLD) {
+                paint.galley_with_override_text_color(origin + vec2(0.5, 0.), glyph.clone(), fg);
+            }
+            paint.galley_with_override_text_color(origin, glyph, fg);
+        }
+        if flags.intersects(Flags::ALL_UNDERLINES) {
+            paint.hline(cell.x_range(), cell.bottom() - 2., Stroke::new(1.0_f32, fg));
+            if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                paint.hline(cell.x_range(), cell.bottom() - 4., Stroke::new(1.0_f32, fg));
+            }
+        }
+        if flags.contains(Flags::STRIKEOUT) {
+            paint.hline(cell.x_range(), cell.center().y, Stroke::new(1.0_f32, fg));
+        }
+    }
+    if display.focused && !s.exited() {
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                rect,
+                cursor_rect: cursor.intersect(rect),
+            })
+        });
+        if !display.preedit.is_empty() {
+            let galley = paint.layout_no_wrap(display.preedit.into(), font, p.text);
+            let pos = pos2(
+                cursor
+                    .left()
+                    .min(rect.right() - galley.size().x - 4.)
+                    .max(rect.left()),
+                cursor.top(),
+            );
+            let area = Rect::from_min_size(pos, galley.size());
+            paint.rect_filled(area.expand(2.), 2., p.raised);
+            paint.hline(
+                area.x_range(),
+                area.bottom(),
+                Stroke::new(1.5_f32, p.accent),
+            );
+            paint.galley(pos, galley, p.text);
+        }
+    }
+    if history > 0 {
+        let total = history + m.rows;
+        let height = (rect.height() * m.rows as f32 / total as f32).max(22.);
+        let y =
+            rect.top() + (rect.height() - height) * (1. - screen.offset as f32 / history as f32);
+        if screen.offset > 0 || response.hovered() {
+            paint.rect_filled(
+                Rect::from_min_size(pos2(rect.right() - 7., y), vec2(4., height)),
+                2.,
+                p.muted.gamma_multiply(0.5),
+            );
+        }
+    }
+    response
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::{
+        Term,
+        event::VoidListener,
+        term::{Config, test::TermSize},
+        vte::ansi::Processor,
+    };
+
+    #[test]
+    fn capture_preserves_wide_combining_and_truecolor_cells() {
+        let mut t = Term::new(Config::default(), &TermSize::new(20, 5), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut t, "\x1b[38;2;25;68;200m中e\u{301}\x1b[7mX".as_bytes());
+        let p = Palette::new(true);
+        let s = Screen::capture(t.renderable_content(), p);
+        assert_eq!(s.tiles.len(), 3);
+        assert_eq!(s.tiles[0].cell.c, '中');
+        assert_eq!(s.tiles[0].fg, Color32::from_rgb(25, 68, 200));
+        assert_eq!(s.tiles[1].col, 2);
+        assert_eq!(s.tiles[1].cell.zerowidth(), Some(&['\u{301}'][..]));
+        assert_eq!(s.tiles[2].bg, s.tiles[0].fg);
+        assert_eq!(s.cursor.point.column.0, 4);
+    }
+
+    #[test]
+    fn pointer_maps_to_nearest_cell_even_when_dragged_outside() {
+        let m = Metrics {
+            area: Rect::from_min_size(pos2(10., 12.), vec2(100., 60.)),
+            cell: vec2(10., 20.),
+            cols: 10,
+            rows: 3,
+        };
+        assert_eq!(m.at(pos2(11., 13.)), (0, 0, Side::Left));
+        assert_eq!(m.at(pos2(25., 36.)), (1, 1, Side::Right));
+        assert_eq!(m.at(pos2(200., 150.)), (9, 2, Side::Right));
+        assert_eq!(m.at(pos2(-30., -9.)), (0, 0, Side::Left));
+    }
+}

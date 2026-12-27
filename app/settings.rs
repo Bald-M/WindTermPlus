@@ -1,0 +1,137 @@
+use crate::connection::{Server, Shell};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Bar,
+    Block,
+    Underline,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub font_size: f32,
+    pub cursor: Cursor,
+    pub blink: bool,
+    pub shell: Shell,
+    pub start_dir: String,
+    pub scrollback: usize,
+    pub servers: Vec<Server>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            font_size: 15.0,
+            cursor: Cursor::Bar,
+            blink: true,
+            shell: Shell::Login,
+            start_dir: String::new(),
+            scrollback: 10_000,
+            servers: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn path() -> Option<PathBuf> {
+        dirs::config_dir().map(|base| base.join("WindTermPlus/settings.json"))
+    }
+
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(format!("无法读取设置 · {e}")),
+        };
+        let mut config: Self =
+            serde_json::from_slice(&bytes).map_err(|e| format!("配置文件格式有误 · {e}"))?;
+        config.font_size = config.font_size.clamp(10., 32.);
+        config.scrollback = config.scrollback.clamp(100, 100_000);
+        Ok(config)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let parent = path.parent().ok_or("找不到配置文件目录")?;
+        let error = |e: std::io::Error| format!("无法保存设置 · {e}");
+        fs::create_dir_all(parent).map_err(error)?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(error)?;
+        temp.write_all(&bytes).map_err(error)?;
+        temp.as_file().sync_all().map_err(error)?;
+        temp.persist(path).map_err(|e| error(e.error))?;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_round_trip_without_terminal_output_or_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("subdir/settings.json");
+        let mut saved = Settings::read(&path).unwrap();
+        assert!(!path.exists());
+        saved.font_size = 17.0;
+        saved.servers.push(Server {
+            name: "工作".into(),
+            host: "office".into(),
+            ..Default::default()
+        });
+        saved.save(&path).unwrap();
+        assert_eq!(Settings::read(&path).unwrap(), saved);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(!json.contains("password") && !json.contains("scrollback_text"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_preferences_are_not_silently_treated_as_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        std::fs::write(&path, "{bad").unwrap();
+        assert!(Settings::read(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{bad");
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn sftp_profiles_keep_their_default_protocol_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        fs::write(&path,r#"{"servers":[{"protocol":"Sftp","host":"files.example.test"},{"host":"shell.example.test"}]}"#).unwrap();
+        Settings::read(&path).unwrap().save(&path).unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(stored["servers"][0]["protocol"], "Sftp");
+        assert_eq!(stored["servers"][1]["protocol"], "Ssh");
+    }
+}

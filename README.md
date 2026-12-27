@@ -1,16 +1,48 @@
 # WindTermPlus
 
-WindTermPlus 用符号表、Ghidra 伪代码和上游公开源码交叉分析 macOS 版 WindTerm。仓库提供分析工具、报告和部分上游源码，无法直接编译完整的 WindTerm 应用。
+WindTermPlus 是用 Rust 独立实现的桌面终端。当前版本面向 macOS，支持本地 Shell、SSH、SFTP、多标签、可拖动分屏、回滚搜索、中文输入和深浅主题。主程序使用 eframe / egui 绘制界面，由 alacritty_terminal 处理伪终端和 VT 序列。
 
-[分析报告](docs/analysis.md) · [复现指南](docs/reproduction.md) · [上游组件](src/README.md) · [协作约定](AGENTS.md)
+[使用与开发](docs/terminal.md) · [Rust 源码](app/) · [原版分析报告](docs/analysis.md) · [协作约定](AGENTS.md)
 
-## 快速开始
+![WindTermPlus 实际窗口中的本地 Shell 和 Vim 分屏，左侧使用示例连接](docs/images/terminal.png)
 
-在仓库根目录运行以下命令。测试使用临时目录和小样本，无需安装 WindTerm 或 Ghidra。完整测试需要 Python 3.8 以上、Git 和 `c++filt`，缺少 `c++filt` 时会跳过符号处理测试。
+## 运行 Rust 版
+
+准备 Rust 1.88 或更新版本和 Xcode Command Line Tools。在仓库根目录运行以下命令。首次构建需要下载 Cargo 依赖。
 
 ```bash
+cargo run --locked --release
+```
+
+生成可双击的 macOS 应用和压缩包。
+
+```bash
+./scripts/build-macos.sh
+open dist/WindTermPlus.app
+```
+
+脚本生成当前机器架构的 `dist/WindTermPlus.app` 和 `dist/WindTermPlus.zip`。使用本地临时签名，未进行 Apple 公证。构建不依赖原版 WindTerm、Qt、Ghidra 或 `workspace/` 中的文件。
+
+- 按 `⌘T` 打开本地终端，`⌘N` 新建 SSH 或 SFTP 连接，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。
+- 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
+- 连接使用系统 OpenSSH。应用只保存明确选择保存的连接参数和偏好设置。密码和密钥口令由系统客户端在终端中询问。
+
+当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
+
+## 验证
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
 python3 -B -m unittest discover -s tests -v
 ```
+
+[验证指南](docs/terminal.md#验证真实会话)还包含本机 SSH 登录、SFTP 往返、主机密钥变化以及桌面截图测试。
+
+## 独立的原版分析工具
+
+仓库还保留了对 macOS 版 WindTerm 的符号表、Ghidra 伪代码和公开源码的交叉分析。分析工具的 Python 测试使用临时目录，完整运行需要 Python 3.8 以上、Git 和 `c++filt`。
 
 已有本机分析数据时，可以直接查询函数。新克隆的仓库不包含 `workspace/`，请先按[复现指南](docs/reproduction.md)准备数据。
 
@@ -23,6 +55,10 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 
 | 路径 | 用途 |
 |---|---|
+| [app/](app/) | Rust 桌面应用、会话管理、终端显示和单元测试 |
+| [Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock) | 构建入口与依赖版本 |
+| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据和 macOS 打包脚本 |
+| [examples/](examples/) | 使用隔离 Shell 的桌面验证程序 |
 | [tools/](tools/) | Python 数据处理、查询工具和 Ghidra 脚本 |
 | [tests/](tests/) | 验证目录布局、工具读写和 Git 忽略规则 |
 | [docs/](docs/) | 分析报告、复现步骤和[上游说明与配图](docs/upstream/) |
@@ -31,7 +67,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 | [.github/](.github/) | Pull Request 模板 |
 | `workspace/` | 仅本地保存的符号、资源、伪代码、Ghidra 工程、工具链链接和日志 |
 
-## 分析快照
+## 原版 WindTerm 分析快照
 
 目标应用的 `Info.plist` 标注 2.6.0，二进制自报 2.7.0。此次分析记录了 **27,417 个函数（27,423 个已定义函数地址的 100.0%）**，分布在 **748 个伪代码文件**（`workspace/decompiled/`）中；自研类清单覆盖率为 **96.1%**（10,163 / 10,574）。
 
@@ -41,9 +77,9 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 |---|---|---|
 | 函数地址覆盖 | 27,417 / 27,423 = 100.0% | 二进制里每个已定义函数都有伪代码（6 个第三方函数 pcode 失败） |
 | 自研类清单覆盖 | 10,163 / 10,574 = 96.1% | 类清单口径，余下是符号表碎片与折叠桩 |
-| 源码可编译度 | **0%** | 伪代码不是 C：`clang -fsyntax-only` 只通过 2 / 748 个文件 |
+| 原版伪代码的语法检查 | 2 / 748 | `clang -fsyntax-only` 只通过 2 / 748 个文件 |
 
-`workspace/` 里的语料是**可读的二进制事实记录**，用于读逻辑、查偏移、核对常量，不能直接参与编译。仓库里 WindTerm 自有源码只有 `src/` 约 2,900 行（Pty、Protocols、Widgets、Utility），没有应用级构建文件。要"能编译、能运行、能二次开发"，需要按[分析报告](docs/analysis.md)第 7.1、7.2 节的构建就绪矩阵与路线新建工程。
+这些统计仅描述原版二进制的分析结果。上游 `src/` 仅包含部分组件，无法单独编译出原版应用。Rust 版的构建入口在 [app/main.rs](app/main.rs)，不编译原版的伪代码或 C++ 快照。
 
 目标清单和完成记录的地址集合一致。有 57 个地址在两张表中的类名不同，均有同址别名。核对时以函数头的 `entry` 地址为准。详细数据、架构和局限见[分析报告](docs/analysis.md)。
 

@@ -1,0 +1,169 @@
+use crate::{
+    connection::{Shell, Target, expand_home},
+    layout::{Axis, Node},
+    session::{Session, size},
+    settings::Settings,
+};
+use eframe::egui;
+use std::collections::BTreeMap;
+
+pub struct Pane {
+    pub target: Target,
+    pub session: Result<Session, String>,
+}
+
+impl Pane {
+    pub fn new(target: Target, cfg: &Settings, ctx: &egui::Context) -> Self {
+        let session = target
+            .launch()
+            .and_then(|cmd| Session::spawn(cmd, size(96, 28), cfg, ctx));
+        Self { target, session }
+    }
+    pub fn live(&self) -> bool {
+        self.session.as_ref().is_ok_and(|s| !s.exited())
+    }
+}
+
+pub struct Tab {
+    pub root: Node,
+    pub active: u64,
+    pub custom_title: String,
+    pub maximized: bool,
+}
+
+#[derive(Default)]
+pub struct Workspace {
+    pub tabs: Vec<Tab>,
+    pub selected: usize,
+    pub panes: BTreeMap<u64, Pane>,
+    sequence: u64,
+}
+
+pub fn local(cfg: &Settings, shell: Shell) -> Target {
+    Target::Local(shell, expand_home(cfg.start_dir.trim()))
+}
+
+impl Workspace {
+    pub fn active_id(&self) -> Option<u64> {
+        self.tabs.get(self.selected).map(|t| t.active)
+    }
+    pub fn active(&self) -> Option<&Pane> {
+        self.panes.get(&self.active_id()?)
+    }
+    pub fn open(
+        &mut self,
+        target: Target,
+        cfg: &Settings,
+        ctx: &egui::Context,
+        axis: Option<Axis>,
+    ) -> u64 {
+        self.sequence += 1;
+        let id = self.sequence;
+        self.panes.insert(id, Pane::new(target, cfg, ctx));
+        if let (Some(axis), Some(tab)) = (axis, self.tabs.get_mut(self.selected)) {
+            tab.root.split(tab.active, id, axis);
+            tab.active = id;
+            tab.maximized = false;
+        } else {
+            self.selected = self.tabs.len();
+            self.tabs.push(Tab {
+                root: Node::Pane(id),
+                active: id,
+                custom_title: String::new(),
+                maximized: false,
+            });
+        }
+        id
+    }
+
+    pub fn focus(&mut self, id: u64) {
+        if let Some((i, tab)) = self
+            .tabs
+            .iter_mut()
+            .enumerate()
+            .find(|(_, t)| t.root.ids().contains(&id))
+        {
+            self.selected = i;
+            tab.active = id;
+        }
+    }
+
+    pub fn cycle_pane(&mut self, offset: isize) {
+        if let Some(tab) = self.tabs.get_mut(self.selected) {
+            let ids = tab.root.ids();
+            let index = ids.iter().position(|id| *id == tab.active).unwrap_or(0);
+            tab.active = ids[(index as isize + offset).rem_euclid(ids.len() as isize) as usize];
+        }
+    }
+
+    pub fn close(&mut self, id: u64, whole_tab: bool) {
+        let Some(idx) = self.tabs.iter().position(|t| t.root.ids().contains(&id)) else {
+            return;
+        };
+        let mut tab = self.tabs.remove(idx);
+        let ids = tab.root.ids();
+        if whole_tab || ids.len() == 1 {
+            for item in ids {
+                self.panes.remove(&item);
+            }
+            if self.selected > idx || self.selected >= self.tabs.len() {
+                self.selected = self.selected.saturating_sub(1);
+            }
+        } else {
+            self.panes.remove(&id);
+            tab.root = tab.root.remove(id).expect("split kept at least one pane");
+            if tab.active == id {
+                let index = ids.iter().position(|p| *p == id).unwrap_or(0);
+                tab.active = tab.root.ids()[index.min(ids.len() - 2)];
+            }
+            tab.maximized = false;
+            self.tabs.insert(idx, tab);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn missing() -> Target {
+        Target::Local(Shell::Sh, "invalid relative path".into())
+    }
+
+    #[test]
+    fn closing_tabs_preserves_the_selected_session() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let a = desk.open(missing(), &cfg, &ctx, None);
+        let b = desk.open(missing(), &cfg, &ctx, None);
+        let c = desk.open(missing(), &cfg, &ctx, None);
+        assert_eq!(desk.active_id(), Some(c));
+        desk.close(a, true);
+        assert_eq!(desk.active_id(), Some(c));
+        desk.focus(b);
+        desk.close(c, true);
+        assert_eq!(desk.active_id(), Some(b));
+        desk.close(b, false);
+        assert!(desk.tabs.is_empty() && desk.panes.is_empty() && desk.active_id().is_none());
+    }
+
+    #[test]
+    fn split_focus_close_and_maximize_are_scoped_to_their_tab() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let a = desk.open(missing(), &cfg, &ctx, None);
+        let b = desk.open(missing(), &cfg, &ctx, Some(Axis::Across));
+        let c = desk.open(missing(), &cfg, &ctx, Some(Axis::Down));
+        assert_eq!(desk.tabs[0].root.ids(), [a, b, c]);
+        assert_eq!(desk.active_id(), Some(c));
+        desk.tabs[0].maximized = true;
+        desk.close(b, false);
+        assert!(!desk.tabs[0].maximized);
+        assert_eq!(desk.active_id(), Some(c));
+        desk.cycle_pane(1);
+        assert_eq!(desk.active_id(), Some(a));
+        desk.close(a, true);
+        assert!(desk.tabs.is_empty() && desk.panes.is_empty());
+    }
+}
