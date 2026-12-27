@@ -78,13 +78,13 @@ fi
 ```bash
 # 自研代码（默认清单）
 "$HEADLESS" "$PWD/workspace/ghidra_project" WT \
-  -process WindTerm -noanalysis -scriptPath "$PWD/tools" \
+  -process WindTerm -noanalysis -scriptPath "$PWD/tools/ghidra" \
   -postScript DecompileList.java "$PWD/workspace/targets/decompile_targets.tsv" \
   "$PWD/workspace/decompiled_run"
 
 # 追加第三方分桶，直到 pending targets=0（本快照实测：13,581 + 13,842 个地址，13,836 成功、6 个 pcode 失败）
 "$HEADLESS" "$PWD/workspace/ghidra_project" WT \
-  -process WindTerm -noanalysis -scriptPath "$PWD/tools" \
+  -process WindTerm -noanalysis -scriptPath "$PWD/tools/ghidra" \
   -postScript DecompileList.java "$PWD/workspace/targets/decompile_targets_all.tsv" \
   "$PWD/workspace/decompiled_run"
 ```
@@ -115,7 +115,7 @@ own classes: 714  inventory functions: 10574  decompiled headers=... matched-in-
 - `python3 -B tools/term_groups.py` 用本机 WindTerm 的 `xterm-256color.term` 对照 `SuperTerm` 和 `SuperCommander`，也可传入其他 `.term` 文件路径。
 - `tools/jsonish.py` 读取含注释的资源文件。`workspace/resources/` 中的本机快照有 526 条动作和 531 条键位记录。
 - `tools/meta_dump.py` 与 `tools/qmeta_strings.py` 用于核对 Qt 元数据。前者把结果写入 `workspace/meta/`。
-- `tools/DecompileSymbols.java` 和 `tools/patterns*.txt` 保留了旧版按模式选取目标的方式。当前流程使用 `tools/DecompileList.java`。
+- `tools/ghidra/DecompileSymbols.java` 和 `tools/ghidra/patterns*.txt` 保留了旧版按模式选取目标的方式。当前流程使用 `tools/ghidra/DecompileList.java`。
 
 ## 覆盖与可编译性检查
 

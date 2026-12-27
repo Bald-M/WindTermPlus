@@ -138,14 +138,16 @@ done
 
 | 位置 | 职责 |
 |---|---|
-| [main.rs](../app/main.rs)、[ui/](../app/ui/) | eframe 桌面窗口、菜单、事件派发、表单和界面 |
+| [main.rs](../app/main.rs)、[ui.rs](../app/ui.rs)、[ui/](../app/ui/) | eframe 桌面窗口、菜单、事件派发、表单和界面 |
 | [language.rs](../app/language.rs)、[core_text.rs](../app/ui/core_text.rs)、[icons/](../app/ui/icons/) | 界面语言、macOS 字体栅格化和图标 |
 | [forms/](../app/ui/dialogs/forms/)、[options.rs](../app/connection/options.rs) | 偏好设置、会话属性和连接参数 |
 | [session.rs](../app/session.rs)、[session/](../app/session/) | 伪终端生命周期、回滚、选择、查找和真实会话测试 |
-| [docks.rs](../app/ui/docks.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、文件管理器和发送栏 |
+| [chrome/](../app/ui/chrome/) | 菜单栏、标签栏、查找栏和状态栏 |
+| [docks.rs](../app/ui/docks.rs)、[panels.rs](../app/ui/docks/panels.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、侧栏面板、文件管理器和发送栏 |
 | [screen.rs](../app/ui/screen.rs)、[pointer.rs](../app/ui/screen/pointer.rs) | 终端可见网格、字符样式、光标、选区、鼠标协议 |
 | [connection.rs](../app/connection.rs)、[transfer.rs](../app/transfer.rs) | 本地和远程进程参数、传输路径及命令构造 |
 | [input.rs](../app/input.rs) | 键盘、鼠标转义序列和文件参数引用 |
 | [workspace.rs](../app/workspace.rs)、[layout.rs](../app/layout.rs) | 标签与窗格状态、分屏树和关闭后的布局恢复 |
 | [settings.rs](../app/settings.rs) | 用户偏好与连接配置 |
+| [ui/tests/](../app/ui/tests/) | 按功能分组的界面交互测试 |
 | [desktop.rs](../examples/desktop.rs)、[build-macos.sh](../scripts/build-macos.sh) | 桌面验证和 macOS 打包 |

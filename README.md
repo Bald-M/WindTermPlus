@@ -64,7 +64,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 | [Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock) | 构建入口与依赖版本 |
 | [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据和 macOS 打包脚本 |
 | [examples/](examples/) | 使用隔离 Shell 的桌面验证程序 |
-| [tools/](tools/) | Python 数据处理、查询工具和 Ghidra 脚本 |
+| [tools/](tools/)、[tools/ghidra/](tools/ghidra/) | Python 数据处理和查询工具、Ghidra 脚本 |
 | [tests/](tests/) | 验证目录布局、工具读写和 Git 忽略规则 |
 | [docs/](docs/) | 分析报告、复现步骤和[上游说明与配图](docs/upstream/) |
 | [src/](src/) | 上游公开的 Pty、Protocols、Utility、Widgets、Onigmo 和 libssh 代码快照 |
