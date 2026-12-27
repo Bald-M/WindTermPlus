@@ -2,7 +2,7 @@
 // files, resumably.
 //
 // Headless usage:
-//   -process -noanalysis -scriptPath tools -postScript DecompileList.java \
+//   -process -noanalysis -scriptPath tools/ghidra -postScript DecompileList.java \
 //       <targets.tsv> <outdir> [limit]
 //
 // targets.tsv lines: addr<TAB>label<TAB>demangled  (addr = lowercase hex, no 0x)
