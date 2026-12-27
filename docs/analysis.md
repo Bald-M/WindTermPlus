@@ -148,22 +148,26 @@ main()                                            0x1000cb5f0  (workspace/decomp
 
 ---
 
-## 6. 反编译代码（Ghidra 12.2 无头，**全量**）
+## 6. 反编译代码（Ghidra 12.2 无头，**覆盖全部函数地址**）
 
 ### 6.1 产出规模
 
 | 指标 | 数值 |
 |---|---|
-| `workspace/decompiled/` 文件数 | **738**（730 类 + `Ssh::*` 6 + `main` + `global_static_init`；含 `QtPrivate__QFunctorSlotObject.c` 一个 trampoline 汇总文件） |
-| 反编译函数数 | **13,581** |
-| 语料体积 | 43 MB 伪代码 |
-| 自研类函数覆盖 | **10,163 / 10,574 = 96.1%**（`workspace/coverage.tsv`） |
-| 二进制内已定义函数地址 | 27,423（其余为 std/boost/Qt 模板实例、Onigmo/pcre2/spdlog/xxHash 内部） |
-| 单文件最大 | `TextView.c` 454 函数、`Editor.c` 429、`Document.c` 425、`SuperTerm.c` 392、`SuperCommander.c` 272 |
+| 函数地址覆盖 | **27,417 / 27,423 = 100.0%**（`coverage.py` 首行输出；缺口 6 个为 Ghidra pcode 失败的第三方函数，见下） |
+| `workspace/decompiled/` 文件数 | **748**（730 自研类 + `Ssh::*` 6 + `main` + `global_static_init` + `foreign_*` 10 个第三方分桶） |
+| 反编译函数数 | **27,417** |
+| 语料体积 | 93 MB 伪代码 |
+| 自研类函数覆盖 | **10,163 / 10,574 = 96.1%**（类清单口径，见 `workspace/coverage.tsv`；余下为符号表碎片，无业务逻辑） |
+| 二进制内已定义函数地址 | 27,423（含 std/boost/Qt 模板实例、Onigmo/pcre2/spdlog/xxHash 内部） |
+| 单文件最大（自研） | `TextView.c` 454 函数、`Editor.c` 429、`Document.c` 425、`SuperTerm.c` 392、`SuperCommander.c` 272 |
+| 第三方分桶 | `foreign_free.c` 6,581、`foreign_std.c` 2,837、`foreign_qt.c` 1,566、`foreign_boost.c` 1,341、`foreign_yaml.c` 432、`foreign_json.c` 386、`foreign_spdlog.c` 179、`foreign_thunks.c` 454、`foreign_fmt.c`、`foreign_misc.c` |
 | 额外收录 | `Ssh::Session/Channel/Sftp/Factory` 113、`_GLOBAL__sub_I_*` 37 个静态初始化器、`main`、`QtPrivate::QFunctorSlotObject`/`FunctorCall` 647 |
-| 索引 | `workspace/decompiled/_index.md`（按函数数排序）、`workspace/decompiled/_names.tsv`（16,875 条标识符 ↔ 原始签名） |
+| 索引 | `workspace/decompiled/_index.md`（按函数数排序）、`workspace/decompiled/_names.tsv`（24,091 条标识符 ↔ 原始签名） |
 
-未覆盖的 4% 是**符号表里的假类名**（`inventory.py` 从跨行符号名切出来的碎片，如 `QChar, Qt`、`thunk to QWidget`）、被 ICF 折叠到同一地址的空函数、以及仅存在于 vtable 的内联桩，不含真实业务逻辑。
+6 个未恢复地址：`100000000`（Mach-O 头/`start` 桩）与 5 个第三方函数（`1005e52e0`、`10064b800`、`100765000`、`100800720`、`100805040`），Ghidra 报 `pcode error: Unable to resolve constructor`，均在 `foreign_free` 分桶，不属自研代码。
+
+> 口径提醒：这一节的所有百分比都是**反编译覆盖率**。它不等于源码还原度，也不等于可编译度——见 §6.10。
 
 ### 6.2 可读性处理（自动化流水线）
 
@@ -312,22 +316,67 @@ _ssh_userauth_password(*this, /*auth_fn*/0, pwd.constData());
 2. **虚调用**：经虚表的调用在伪代码里表现为 `(*(code**)(obj))(...)` + `UNK_100ac*` 指针，具体落到哪个 override 需按 vtable 布局推。
 3. **ICF 折叠**：317 个地址被多个符号共用（最多 138 个），函数体真实但「属于哪个类」只在别名注释里体现。
 4. **内联**：lambda、模板实例被大量内联，名字留在符号表但函数体已并入调用者；`doAction` 的哈希分派表就是内联后的形态。
-5. **未反编译部分**：std/boost/Qt 模板实例、Onigmo/pcre2/spdlog/xxHash 内部（有上游源码，见 `src/`）、Objective-C/Qt 框架内部。
+5. **第三方代码**：std/boost/Qt 模板实例、Onigmo/pcre2/spdlog/xxHash 内部已按命名空间分桶收录（`foreign_*.c`），但它们是 Ghidra 伪代码，且多数有上游源码（`src/`），分析价值低于自研部分。
 6. 伪代码里 `WARNING: Could not recover jumptable at …` ×2,916、`WARNING: Treating indirect jump as call` ×2,919，集中在跨 TU static 构造与跳转表，属 Ghidra 对 `-noanalysis` 导入的已知限制；重跑 `-process` 带分析会改善但需数小时。
 7. **Qt 模板 trampoline 已单独收录**（626+21），因为 `QTimer::singleShot`/`QObject::connect` 的回调 lambda 会被内联进 `QtPrivate::QFunctorSlotObject<…>::impl` —— 见 §6.3，`SuperApplication::setup()` 的真实执行路径就在这些 trampoline 里。
+
+### 6.10 覆盖 ≠ 可编译（重要口径）
+
+2026-12-27 复核：`clang -fsyntax-only -x c` 逐文件检查 `workspace/decompiled/*.c`，**748 个文件中只有 2 个通过**（`int_QtMetaTypePrivate__QSequentialIterableImpl.c`、`void_const__QtMetaTypePrivate__QSequentialIterableImpl.c`，都是几乎空的 trampoline 文件），其余 746 个在语法层就失败。
+
+这不是"反编译漏了函数"，而是**Ghidra 伪代码本身不是 C**：
+
+| 伪代码里的东西 | 原因 |
+|---|---|
+| `undefined8`、`undefined1`、`undefined4`、`code`、`byte` | Ghidra 的准类型，没有任何头文件定义它们 |
+| `CONCAT44`、`SUB168`、`LOCK()/UNLOCK()`、`in_stack_…` | 反编译器为合并寄存器/栈片段造的宏 |
+| 所有跨文件调用（`SuperTerm_readText(...)`、`QString_fromLatin1_helper(...)`） | 只有名字，没有声明；参数个数与顺序来自调用约定 |
+| `param_1[0x11]`、`*(long *)(this + 0x70)` | 结构体布局未知，字段用偏移代替 |
+| `(*(code *)PTR_xxx)(...)`、`UNK_100ac…` | 虚调用/间接跳转目标未解析 |
+
+因此本仓库的语料定位是**可读的二进制事实记录**：用来读逻辑、查偏移、核对常量、交叉验证上游源码。它能回答"这个函数做了什么"，不能直接替代源码参与编译。
+
+要把 `src/` 加上伪代码变成能编、能跑的 WindTerm，缺的不是覆盖率，而是**从零重建的源码工程**（类型/结构体/类声明/构建系统/Qt 环境），见 §7 的构建就绪矩阵。
 
 ---
 
 ## 7. 可行性结论
 
-1. **可读性极高**：未 strip，符号完整，类/方法/命名空间直接可读，等于拿到「头文件级」结构；本轮已把 13,581 个函数的伪代码整理成按类命名、可检索的语料（738 个文件，96.1% 自研函数覆盖）。
-2. **数据驱动部分不需要逆向**：`.term`、`wind.actions`、`wind.keymaps`、`schemes/*`、`commands/**` 都是明文，改这些即可定制行为（终端能力、快捷键、补全、折叠、触发器）。
+1. **可读性极高**：未 strip，符号完整，类/方法/命名空间直接可读，等于拿到「头文件级」结构；分析侧已把 **27,417 个函数（100.0% 的函数地址）** 整理成按类命名、可检索的语料。
+2. **数据驱动部分不需要逆向**：`.term`、`wind.actions`、`wind.keymaps`、`schemes/*`、`commands/**` 都是明文，改这些即可定制行为（终端能力、快捷键、补全、折叠、触发器）—— 这是当前唯一零成本可定制的路径。
 3. **加密体系已完全还原**（源码 + 二进制 + 伪代码三方互证），可写独立工具解/加密 WindTerm 配置字段。
-4. **无授权校验**：不存在 license/序列号逻辑，无需 patch 即可长期使用；二次开发/重打包仅受 Qt/libssh 等第三方许可约束。
-5. **反编译完成度**：自研类函数 96.1% 有伪代码；剩余 4% 为符号表碎片与折叠桩，无业务逻辑。若需 100% 覆盖，可对 `-process` 加分析后重跑（预计数小时）。
-6. **限制**：无 DWARF，结构体布局需按构造/使用点推断；虚分派目标需按 vtable 推。
+4. **无授权校验**：不存在 license/序列号逻辑，无需 patch 即可长期使用。
+5. **反编译完成度**：函数地址 100.0%（27,417/27,423，6 个第三方 pcode 失败）；自研类清单 96.1%，余下是符号表碎片。
+6. **源码可编译度：0%**。仓库里 WindTerm 自有源码只有 `src/` 的 10 个 cpp / 15 个头 / 约 2,900 行（Pty、Protocols、Widgets、Utility），且没有应用级构建文件；二进制里自研代码约 10,574 个函数。伪代码不是 C（§6.10），不构成可编译源码。
+7. **限制**：无 DWARF，结构体布局需按构造/使用点推断；虚分派目标需按 vtable 推。
 
----
+### 7.1 构建就绪矩阵
+
+| 编译 WindTerm.app 需要 | 现状 | 补齐方式 |
+|---|---|---|
+| 应用级 `CMakeLists.txt` / 构建目标 | ❌ 不存在（只有 `src/libssh/CMakeLists.txt`） | 新建；需覆盖 Qt5 Widgets/Network/Qml/Svg/SerialPort/Multimedia/PrintSupport |
+| Qt 5.15 开发环境（含 `QFrame`、`QtGlobal` 等头文件） | ❌ 本机未安装（`pkg-config Qt5Core` 失败，无 `~/Qt`） | `brew install qt@5`（x86_64 需 Rosetta 下安装，或改 arm64 构建） |
+| `main` / `SuperApplication` / `MainWindow` | ❌ 仅伪代码 | 按 §6.3 重建骨架 |
+| `SuperTerm` / `SuperCommander` / `TerminalScreen`（VT 内核） | ❌ 仅伪代码 + `.term` 数据 | 自研实现，控制序列由 `.term` 驱动 |
+| `SuperSession` / `SshBridge` / `Ssh::*`（SSH 会话层） | ⚠️ `src/libssh` 是改进版 libssh 0.95，WindTerm 的包装层仅伪代码 | 复用 `src/libssh`，重写包装层 |
+| `Editor` / `Document` / `TextView`（Scintilla 魔改） | ❌ 仅伪代码；Scintilla 本体可从上游取 | 取 Scintilla 5.x，重写 `C*`/`Super*` 能力层 |
+| `Pty` / `Protocols` / `Utility` / `Widgets` | ✅ `src/` 有源码（约 2,900 行） | 直接编；`Utility` 依赖 Qt + OpenSSL |
+| Onigmo（编辑器正则） | ✅ `src/Onigmo` 57 个 `.c` | 直接编 |
+| 资源与数据（`.term`/主题/语言/命令定义） | ✅ 从 `.app` 里可原样取出 | 作为运行时资源打包 |
+
+结论：分析工作已经到位；**"能编译、能运行、能二次开发"是另一个工程**，取决于是否要按 §7.1 逐模块重建（参见下方规模估计）。
+
+### 7.2 若要重建，规模与路线
+
+自研代码规模：10,574 个函数 / 714 个类，按伪代码平均规模粗估约 25–40 万行 C++。三条路线：
+
+| 路线 | 做法 | 代价 | 适用 |
+|---|---|---|---|
+| A. 数据/脚本层定制 | 只改 `wind.actions`/`wind.keymaps`/`.term`/主题/命令定义 | 低（小时级） | 定制快捷键、终端能力、自动化 |
+| B. 最小可运行终端 | 自写 Qt5 窗口 + `src/Pty` + 自己实现的 VT 解析（按 `.term` 语义）+ 文件传输 | 中（人月级，1–3 个月） | 要一个能跑的同类终端 |
+| C. 完整同构重建 | 按 714 个类的伪代码逐模块重写，含 SSH/编辑器/传输/tmux/触发器 | 高（人数年级） | 目标是替代原应用 |
+
+现实建议：先 B（拿到可编译、可运行、可扩展的骨架），把 `SuperTerm`/`SuperCommander` 用 `.term` 驱动的最小实现跑通，再按需把 C 的模块逐个搬进来。
 
 ## 8. 复现步骤
 

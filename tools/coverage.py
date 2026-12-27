@@ -80,6 +80,26 @@ def is_own(cls):
     return True
 
 
+def function_address_report(dec):
+    """Binary function-address coverage: defined t/T symbols vs decompiled entries."""
+    defined = set()
+    for line in open(SYMBOL_TABLE, errors='replace'):
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) == 4 and parts[0] and parts[1] in ('t', 'T'):
+            defined.add(parts[0].lstrip('0').lower() or '0')
+    seen = set()
+    ent = re.compile(r'/\* entry=([0-9a-fA-F]+) size=(\d+) \*/')
+    for fn in os.listdir(dec):
+        if fn.endswith('.c'):
+            for m in ent.finditer(open(os.path.join(dec, fn), errors='replace').read()):
+                seen.add(m.group(1).lower())
+    hit = defined & seen
+    print(f'function addresses: defined={len(defined)}  decompiled={len(hit)}  '
+          f'coverage={100.0 * len(hit) / max(len(defined), 1):.1f}%  '
+          f'missing={len(defined - seen)}')
+    return defined, hit
+
+
 def main():
     dec = sys.argv[1] if len(sys.argv) > 1 else DECOMPILED
     inv = json.load(open(INVENTORY))['classes']
@@ -110,6 +130,7 @@ def main():
         covered[cls] += 1
         files_of[cls].update(fns)
 
+    function_address_report(dec)
     own = {c: len(ms) for c, ms in inv.items() if is_own(c)}
     rows = sorted(((own[c], covered.get(c, 0), c) for c in own), reverse=True)
     tot_inv = sum(own.values())

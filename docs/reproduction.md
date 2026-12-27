@@ -51,7 +51,8 @@ with (symbols / 'nm_demangled.txt').open() as source:
 PY
 python3 tools/build_symbol_table.py
 python3 tools/inventory.py workspace/symbols/symbols_unique.txt
-python3 tools/build_targets.py
+python3 tools/build_targets.py           # 自研 + Ssh::* + Qt trampoline + 静态初始化器 + main
+python3 tools/build_targets.py --all     # 另加第三方分桶，得到覆盖全部函数地址的清单
 ```
 
 这一步会在 `workspace/meta/` 写入地址表，在 `workspace/symbols/` 写入类清单，并在 `workspace/targets/` 写入目标清单和摘要。
@@ -75,11 +76,20 @@ fi
 在同一终端运行。脚本会跳过 `workspace/decompiled_run/_done.tsv` 中标记为 `ok` 的地址，向同目录下的 `_parts/*.c.part` 追加结果。中断后可以重跑本步。
 
 ```bash
+# 自研代码（默认清单）
 "$HEADLESS" "$PWD/workspace/ghidra_project" WT \
   -process WindTerm -noanalysis -scriptPath "$PWD/tools" \
   -postScript DecompileList.java "$PWD/workspace/targets/decompile_targets.tsv" \
   "$PWD/workspace/decompiled_run"
+
+# 追加第三方分桶，直到 pending targets=0（本快照实测：13,581 + 13,842 个地址，13,836 成功、6 个 pcode 失败）
+"$HEADLESS" "$PWD/workspace/ghidra_project" WT \
+  -process WindTerm -noanalysis -scriptPath "$PWD/tools" \
+  -postScript DecompileList.java "$PWD/workspace/targets/decompile_targets_all.tsv" \
+  "$PWD/workspace/decompiled_run"
 ```
+
+两个清单共用同一份 `_done.tsv`，已完成的地址不会重跑。
 
 ### 4. 合并、索引和统计
 
@@ -91,7 +101,14 @@ python3 tools/class_index.py
 python3 tools/coverage.py
 ```
 
-`beautify.py` 按类合并分片、去重并记录别名。`class_index.py` 在输入目录写入 `_index.md`。`coverage.py` 即使指定其他输入目录也会写入 `workspace/coverage.tsv`。
+`beautify.py` 按类合并分片、去重并记录别名。`class_index.py` 在输入目录写入 `_index.md`。`coverage.py` 即使指定其他输入目录也会写入 `workspace/coverage.tsv`；它的首行输出是**函数地址覆盖率**，其后是类清单覆盖率，两者口径不同，不要混用。
+
+当前快照的期望值：
+
+```
+function addresses: defined=27423  decompiled=27417  coverage=100.0%  missing=6
+own classes: 714  inventory functions: 10574  decompiled headers=... matched-in-own: 10163 (96.1%)
+```
 
 ## 其他工具
 
@@ -100,8 +117,21 @@ python3 tools/coverage.py
 - `tools/meta_dump.py` 与 `tools/qmeta_strings.py` 用于核对 Qt 元数据。前者把结果写入 `workspace/meta/`。
 - `tools/DecompileSymbols.java` 和 `tools/patterns*.txt` 保留了旧版按模式选取目标的方式。当前流程使用 `tools/DecompileList.java`。
 
+## 覆盖与可编译性检查
+
+伪代码不是 C，无法编译。用下面两条命令可以复现这一结论（见[分析报告](analysis.md)第 6.10 节）：
+
+```bash
+python3 -B tools/coverage.py                       # 函数地址覆盖率与类清单覆盖率
+ok=0; fail=0
+for f in workspace/decompiled/*.c; do
+  if clang -fsyntax-only -x c "$f" 2>/dev/null; then ok=$((ok+1)); else fail=$((fail+1)); fi
+done
+echo "pass=$ok fail=$fail"                         # 本快照：pass=2 fail=746
+```
+
 ## 后续分析方向
 
-- 扩大覆盖范围前先检查 `tools/build_targets.py` 的筛选条件。仅启用 Ghidra 完整分析不会自动扩充目标清单。
+- 扩大覆盖范围前先检查 `tools/build_targets.py` 的筛选条件。仅启用 Ghidra 完整分析不会自动扩充目标清单；需要第三方代码时用 `--all`。
 - 参考[分析报告](analysis.md)第 6.3 节的字段偏移示例，对照构造函数与访问器，记录 `SuperTerm`、`SuperCommander` 和 `CTerminalConfig` 的字段布局。
 - 对照虚表和调用点补充虚分派目标，保留推断依据和不确定项。
