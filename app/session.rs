@@ -309,21 +309,30 @@ impl Session {
     }
 
     pub fn write(&self, bytes: Vec<u8>) {
-        if !bytes.is_empty() && self.tx.send(Msg::Input(bytes.into())).is_err() {
-            self.closed.store(true, Ordering::Release);
-        }
+        self.enqueue(bytes);
     }
 
-    pub fn input(&self, bytes: Vec<u8>) {
+    fn enqueue(&self, bytes: Vec<u8>) -> bool {
+        if bytes.is_empty() {
+            return false;
+        }
+        if self.tx.send(Msg::Input(bytes.into())).is_err() {
+            self.closed.store(true, Ordering::Release);
+            return false;
+        }
+        true
+    }
+
+    pub fn input(&self, bytes: Vec<u8>) -> bool {
         if self.exited() || bytes.is_empty() {
-            return;
+            return false;
         }
         {
             let mut t = self.grid.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
         }
-        self.write(bytes);
+        self.enqueue(bytes)
     }
 
     pub fn mode(&self) -> TermMode {
@@ -332,6 +341,21 @@ impl Session {
 
     pub fn paste(&self, text: &str) {
         self.input(paste_bytes(text, self.mode()));
+    }
+
+    pub fn send_command(&self, text: &str) -> bool {
+        let mode = self.mode();
+        let mut bytes = paste_bytes(text, mode);
+        // Send Enter outside bracketed paste, in the same PTY message. Plain paste
+        // already submits a trailing line break, so don't generate an extra one.
+        if !bytes.ends_with(b"\r") {
+            bytes.extend(crate::input::key(
+                egui::Key::Enter,
+                egui::Modifiers::NONE,
+                mode,
+            ));
+        }
+        self.input(bytes)
     }
 
     pub fn scroll_to(&self, line: Line) {

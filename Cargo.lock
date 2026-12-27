@@ -3681,6 +3681,7 @@ dependencies = [
  "objc2-core-text",
  "regex",
  "rfd",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "tempfile",

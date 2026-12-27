@@ -20,7 +20,7 @@ impl TerminalApp {
                 }
                 let status = self.docks.layout.status.then(|| bottom(&mut area, 28.));
                 if self.docks.layout.quick {
-                    let quick = bottom(&mut area, 28.);
+                    let quick = bottom(&mut area, self.command_bar.height(self.desk.active_id()));
                     self.quickbar(ui, p, quick, pending);
                 }
                 if self.find.is_some() {
@@ -73,7 +73,7 @@ impl TerminalApp {
         }
         toggle(
             ui,
-            lang.pick("Quick Bar", "快捷栏"),
+            lang.pick("Quick Bar and Command Input", "快捷栏与命令输入框"),
             self.docks.layout.quick,
             ToggleQuick,
         );
@@ -92,7 +92,7 @@ impl TerminalApp {
         );
     }
 
-    fn quickbar(&self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
+    fn quickbar(&mut self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, "quick");
         rule(ui, p, Rect::from_min_size(rect.min, vec2(rect.width(), 1.)));
@@ -112,6 +112,8 @@ impl TerminalApp {
         };
         icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Tray, ink);
         egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
+        let command = Rect::from_min_max(rect.min + vec2(48., 0.), rect.max - vec2(46., 0.));
+        self.command_bar(ui, p, command);
         let config = tool(
             ui,
             p,
@@ -126,7 +128,10 @@ impl TerminalApp {
             p,
             rect.right_center() - vec2(10., 0.),
             ico::X,
-            lang.pick("Close Quick Bar", "关闭快捷栏"),
+            lang.pick(
+                "Close Quick Bar and Command Input",
+                "关闭快捷栏与命令输入框",
+            ),
             10.,
         )
         .clicked()

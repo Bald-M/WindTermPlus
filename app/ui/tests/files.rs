@@ -117,7 +117,7 @@ fn hidden_files_stay_visible_after_closing_and_reopening_the_main_shell() {
             frame = window_frame(&ctx, &mut app, vec![]);
         }
         assert!(label_rect(&frame, ".hidden").is_some());
-        app.close(main, true);
+        app.close(&ctx, main, true);
         assert!(app.desk.current(Group::Main).is_none());
         window_frame(&ctx, &mut app, vec![]);
     }

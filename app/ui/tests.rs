@@ -2,6 +2,7 @@ use super::*;
 use crate::{connection::Launch, session::size};
 use egui::{Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
+mod command_bar;
 mod files;
 mod input;
 mod preferences;

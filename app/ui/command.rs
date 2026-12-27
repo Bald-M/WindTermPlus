@@ -14,6 +14,7 @@ pub(super) enum Command {
     Fullscreen,
     ScrollTop,
     ScrollBottom,
+    FocusCommandBar,
     ShowSender,
     ShowShell,
     DismissTool,
@@ -100,6 +101,7 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
         Key::Num7 => Select(6),
         Key::Num8 => Select(7),
         Key::Num9 => Select(8),
+        Key::L => FocusCommandBar,
         Key::K => Clear,
         Key::A => SelectAll,
         Key::C => Copy,
@@ -156,6 +158,7 @@ impl TerminalApp {
             }
             ToggleRight => self.docks.toggle_side(false),
             TogglePanel(panel) => self.docks.toggle_panel(panel),
+            FocusCommandBar => self.edit_command(ctx, None),
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
             ToggleTime => self.docks.timestamp = !self.docks.timestamp,
             ToggleNumbers => self.docks.numbers = !self.docks.numbers,
@@ -347,7 +350,7 @@ impl TerminalApp {
                 if live && self.cfg.interface.confirm_tab {
                     self.dialog = Some(Dialog::ConfirmClose(Some((id, whole))));
                 } else {
-                    self.close(id, whole);
+                    self.close(ctx, id, whole);
                 }
             }
             Rename(id) => {
@@ -377,6 +380,7 @@ impl TerminalApp {
             Find => {
                 if self.active().is_some() {
                     self.find.get_or_insert_with(Search::default).focus = true;
+                    ctx.memory_mut(|m| m.request_focus(Search::editor_id()));
                 }
             }
             Copy => {

@@ -124,6 +124,13 @@ impl Native {
             true,
         )?;
         // Leave the system copy/paste keystrokes to winit, including inside text fields.
+        add(
+            &edit,
+            lang.pick("Edit Command", "编辑命令"),
+            FocusCommandBar,
+            None,
+            false,
+        )?;
         add(&edit, lang.pick("Copy", "复制"), Command::Copy, None, false)?;
         add(
             &edit,

@@ -24,6 +24,10 @@ impl TerminalApp {
             (
                 lang.pick("Edit", "编辑"),
                 &[
+                    (
+                        lang.pick("Edit Command    ⌘L", "编辑命令    ⌘L"),
+                        FocusCommandBar,
+                    ),
                     (lang.pick("Copy    ⌘C", "复制    ⌘C"), Copy),
                     (lang.pick("Paste    ⌘V", "粘贴    ⌘V"), Paste),
                     (

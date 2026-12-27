@@ -198,6 +198,14 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
             lang.pick("Focus Mode / Preferences", "专注模式 / 偏好设置"),
             "⇧⌘F   /   ⌘,",
         ),
+        (
+            lang.pick("Edit Command / Back to Terminal", "编辑命令 / 返回终端"),
+            "⌘L   /   Esc",
+        ),
+        (
+            lang.pick("Run / New Line / History", "执行 / 插入换行 / 历史"),
+            lang.pick("Enter   /   ⇧Enter   /   ↑↓", "回车   /   ⇧回车   /   ↑↓"),
+        ),
         (lang.pick("Interrupt Command", "中断当前命令"), "⌃C"),
     ] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
@@ -311,6 +319,7 @@ impl TerminalApp {
                 Dialog::Preferences { .. } => "",
                 Dialog::Rename { .. } => lang.pick("Rename Tab", "重命名标签页"),
                 Dialog::Paste { .. } => lang.pick("Confirm Paste", "确认粘贴到终端"),
+                Dialog::Execute { .. } => lang.pick("Confirm Command", "确认执行命令"),
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
@@ -346,6 +355,13 @@ impl TerminalApp {
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
+            if let Dialog::Execute { id, .. } = &dialog
+                && Some(*id) == self.desk.active_id()
+                && self.dialog.is_none()
+            {
+                self.edit_command(ctx, None);
+                ctx.request_discard("restore command input focus");
+            }
             if session
                 && let Some(Dialog::Server {
                     mode: SessionEdit::Defaults { parent },
@@ -662,6 +678,24 @@ impl TerminalApp {
                     ui.close();
                 }
             }
+            Dialog::Execute { id, text } => {
+                if let Some(pane) = self.desk.panes.get(id) {
+                    let target = command_bar::destination(*id, &pane.target, lang);
+                    ui.add(egui::Label::new(&target).truncate())
+                        .on_hover_text(target);
+                }
+                ui.label(lang.pick(
+                    "The full text and Enter will be sent. Multiple lines may run in sequence.",
+                    "将发送全部内容并回车。多行命令可能连续执行，请先核对。",
+                ));
+                ScrollArea::vertical().max_height(160.).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).wrap());
+                });
+                if actions(ui, p, lang.pick("Run", "确认执行")) {
+                    self.execute_command(ctx, *id, text);
+                    ui.close();
+                }
+            }
             Dialog::Paste { id, text, delivery } => {
                 if let Some(options) = delivery {
                     ui.label(options.summary(lang));
@@ -835,7 +869,7 @@ impl TerminalApp {
                     },
                 ) {
                     if let Some((id, whole)) = *target {
-                        self.close(id, whole);
+                        self.close(ctx, id, whole);
                     } else {
                         self.quit(ctx);
                     }

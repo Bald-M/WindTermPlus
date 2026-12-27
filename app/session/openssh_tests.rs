@@ -36,7 +36,7 @@ fn run(protocol: Protocol, trust_server: bool) {
         Protocol::Ssh => {
             fs::write(root.join("sample"), include_str!("../monitor/sample.txt")).unwrap();
             format!(
-                r#"if test -t 0; then /usr/bin/printf 'WTP-OK '; /bin/stty size; read answer; else /bin/cat '{folder}/sample'; fi"#
+                r#"if test -t 0; then /usr/bin/printf 'WTP-OK '; /bin/stty size; read -r line; /usr/bin/printf 'GOT:%s' "$line"; else /bin/cat '{folder}/sample'; fi"#
             )
         }
         Protocol::Sftp => format!("internal-sftp -d {folder}"),
@@ -140,10 +140,17 @@ ForceCommand {operation}
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        client.input(b"done\r".to_vec());
     }
+    let mut submitted = false;
     while !client.exited() && start.elapsed() < Duration::from_secs(12) {
         client.update_test();
+        if protocol == Protocol::Ssh
+            && trust_server
+            && !submitted
+            && client.text().contains("WTP-OK")
+        {
+            submitted = client.send_command("edited locally");
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let _ = sshd.kill();
@@ -163,6 +170,7 @@ ForceCommand {operation}
             .expect("no multiplexed sample");
         assert_eq!(sample.ip, "192.0.2.21");
         assert!(!client.text().contains("WTP1"));
+        assert!(submitted && client.text().contains("GOT:edited locally"));
         assert!(
             client.text().contains("WTP-OK 29 83"),
             "no authenticated remote PTY or size mismatch"

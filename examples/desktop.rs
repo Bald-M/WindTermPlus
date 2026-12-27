@@ -290,6 +290,74 @@ impl Smoke {
                 click(events, 364., 117.);
                 Some("appearance-dark")
             }
+            ("commands", 0) => {
+                events.push(key(Key::T, cmd));
+                None
+            }
+            ("commands", 1) => {
+                events.push(key(Key::B, cmd | Modifiers::SHIFT));
+                None
+            }
+            ("commands", 2) => {
+                click(events, 958., 698.);
+                Some("commands-empty")
+            }
+            ("commands", 3 | 12 | 14) => {
+                events.push(esc);
+                None
+            }
+            ("commands", 4) => {
+                events.push(key(Key::L, cmd));
+                None
+            }
+            ("commands", 5) => {
+                line("uname -srm");
+                None
+            }
+            ("commands", 6) => {
+                line("echo 'WindTermPlus · 本地编辑'");
+                None
+            }
+            ("commands", 7) => {
+                line("ls -F");
+                None
+            }
+            ("commands", 8) => {
+                line("ls -F ui");
+                None
+            }
+            ("commands", 9) => {
+                events.push(Event::Paste("ls -lh ui/command_bar".into()));
+                Some("commands-draft")
+            }
+            ("commands", 10) => {
+                click(events, 958., 698.);
+                Some("commands-history")
+            }
+            ("commands", 11) => {
+                events.push(Event::Text("ls".into()));
+                Some("commands-filtered")
+            }
+            ("commands", 13) => {
+                click(events, 1026., 698.);
+                Some("commands-options")
+            }
+            ("commands", 15) => {
+                click(events, 510., 698.);
+                None
+            }
+            ("commands", 16) => {
+                events.extend([
+                    key(Key::A, Modifiers::COMMAND),
+                    Event::Paste("pwd\nls -F ui\nuname -srm".into()),
+                ]);
+                Some("commands-multiline")
+            }
+            ("commands", 17) => {
+                events.push(enter);
+                Some("commands-review")
+            }
+            ("commands", _) => None,
             ("reference", 0) => Some("startup"),
             ("reference", 1) => {
                 click(events, 1040., 100.);
@@ -481,6 +549,23 @@ impl Smoke {
                 events.push(key(Key::D, cmd));
                 Some("light-split")
             }
+            ("light", 9) => {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(650., 440.)));
+                events.push(key(Key::L, cmd));
+                None
+            }
+            ("light", 10) => {
+                line("echo '本地编辑'");
+                None
+            }
+            ("light", 11) => {
+                events.push(Event::Paste("ls -la\npwd".into()));
+                Some("commands-narrow")
+            }
+            ("light", 12) => {
+                click(events, 448., 390.);
+                Some("commands-light-history")
+            }
             ("light", _) => None,
             (_, 0) => {
                 line("printf '\\033[36mWindTermPlus\\033[0m  ·  终端测试\\n'");
@@ -632,7 +717,8 @@ impl eframe::App for Smoke {
                 "edit" => 5,
                 "auth" => 5,
                 "reference" => 23,
-                "light" => 9,
+                "commands" => 18,
+                "light" => 13,
                 "demo" => 12,
                 "error" => 2,
                 "denied" => 4,
@@ -796,6 +882,7 @@ fn main() -> eframe::Result {
             | "defaults"
             | "white"
             | "mixed"
+            | "commands"
     ) {
         [1160., 740.]
     } else if scenario == "demo" {
