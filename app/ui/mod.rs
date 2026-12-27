@@ -339,8 +339,18 @@ impl TerminalApp {
             return;
         }
         if let Some(search) = &mut self.find {
-            if raw.events.iter().any(|e|matches!(e,Event::Key{key:Key::F,pressed:true,modifiers,..} if modifiers.mac_cmd)){
-                search.focus=true;
+            if let Some(index) = raw.events.iter().position(|e| {
+                matches!(e, Event::Key { key, pressed: true, modifiers, .. }
+                    if command::shortcut(*key, *modifiers) == Some(Command::FocusCommandBar))
+            }) {
+                // Only the input after the shortcut belongs to the new editor.
+                raw.events.drain(..=index);
+                self.edit_command(ctx, None);
+                self.command_bar.capture_switch(ctx, self.desk.active_id(), raw);
+            } else if raw.events.iter().any(|e| {
+                matches!(e, Event::Key { key: Key::F, pressed: true, modifiers, .. } if modifiers.mac_cmd)
+            }) {
+                search.focus = true;
             }
             return;
         }
@@ -451,6 +461,10 @@ impl TerminalApp {
             }
             !is_input
         });
+        if local_edit {
+            self.command_bar
+                .capture_switch(ctx, self.desk.active_id(), raw);
+        }
         if !pointer && !consume && !local_edit && !raw.dropped_files.is_empty() {
             self.insert_paths(
                 raw.dropped_files
@@ -458,6 +472,21 @@ impl TerminalApp {
                     .filter_map(|f| f.path.clone())
                     .collect(),
             );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn keyboard_with_menu(&mut self, ctx: &Context, raw: &mut egui::RawInput, menu: &[Command]) {
+        // macOS delivers menu actions separately from winit's input. Only a
+        // request to edit locally can safely precede an already queued paste.
+        if menu.contains(&Command::FocusCommandBar) {
+            self.dispatch_menu(ctx, Command::FocusCommandBar);
+        }
+        self.keyboard(ctx, raw);
+        for &command in menu {
+            if command != Command::FocusCommandBar {
+                self.dispatch_menu(ctx, command);
+            }
         }
     }
 
@@ -510,11 +539,12 @@ impl TerminalApp {
 impl eframe::App for TerminalApp {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         self.click_input.clear();
-        // Resolve native focus changes before routing a paste from the same frame.
         #[cfg(target_os = "macos")]
-        while let Some(command) = self.menu.as_ref().and_then(|menu| menu.next()) {
-            self.dispatch_menu(ctx, command);
+        {
+            let menu: Vec<_> = std::iter::from_fn(|| self.menu.as_ref()?.next()).collect();
+            self.keyboard_with_menu(ctx, raw, &menu);
         }
+        #[cfg(not(target_os = "macos"))]
         self.keyboard(ctx, raw);
     }
 

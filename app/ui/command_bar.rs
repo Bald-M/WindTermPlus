@@ -52,38 +52,6 @@ pub(super) fn editor_id(id: u64) -> Id {
     Id::new(("command-editor", id))
 }
 
-// egui's consume_key also accepts extra Shift/Alt. Those keys belong to
-// selection and line breaks in the editor and must not trigger execution.
-fn take_plain_key(ctx: &Context, key: Key) -> bool {
-    ctx.input_mut(|i| {
-        let mut pressed = false;
-        i.events.retain(|e| {
-            if matches!(e, Event::Key { key: k, pressed: true, modifiers, .. }
-                if *k == key && modifiers.is_none())
-            {
-                pressed = true;
-                return false;
-            }
-            // The text widget applies the entire frame before we submit. A later
-            // edit (especially a paste) cannot be covered by an earlier Enter.
-            if key == Key::Enter
-                && matches!(
-                    e,
-                    Event::Paste(_)
-                        | Event::Text(_)
-                        | Event::Cut
-                        | Event::Key { pressed: true, .. }
-                        | Event::Ime(_)
-                )
-            {
-                pressed = false;
-            }
-            true
-        });
-        pressed
-    })
-}
-
 impl Bar {
     // Apply pane switches after editing the current draft. A simultaneous
     // Return must not accidentally submit either pane's command.
@@ -156,32 +124,73 @@ impl Draft {
         state.store(ctx, editor);
     }
 
-    fn navigate(&mut self, ctx: &Context, editor: Id, history: &History, scope: &Scope) {
-        if self.recall.is_none() && self.text.contains(['\n', '\r']) {
-            return;
-        }
-        let up = take_plain_key(ctx, Key::ArrowUp);
-        if up {
+    fn navigate(&mut self, key: Key, history: &History, scope: &Scope) {
+        if key == Key::ArrowUp {
             let index = self.recall.as_ref().map_or(0, |(index, _)| index + 1);
             if let Some(text) = history.list(scope).nth(index) {
                 self.recall.get_or_insert_with(|| (0, self.text.clone())).0 = index;
                 self.text = text.into();
             }
-        } else if take_plain_key(ctx, Key::ArrowDown) {
-            if let Some((index, original)) = self.recall.take() {
-                if let Some(previous) = index.checked_sub(1)
-                    && let Some(text) = history.list(scope).nth(previous)
-                {
-                    self.recall = Some((previous, original));
-                    self.text = text.into();
-                } else {
-                    self.text = original;
-                }
+        } else if let Some((index, original)) = self.recall.take() {
+            if let Some(previous) = index.checked_sub(1)
+                && let Some(text) = history.list(scope).nth(previous)
+            {
+                self.recall = Some((previous, original));
+                self.text = text.into();
+            } else {
+                self.text = original;
             }
-        } else {
-            return;
         }
-        self.move_to_end(ctx, editor);
+    }
+
+    fn editor_keys(&mut self, ctx: &Context, editor: Id, history: &History, scope: &Scope) -> bool {
+        let mut submit = false;
+        let mut navigated = false;
+        let mut pending_edit = false;
+        let mut ambiguous = false;
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                if !matches!(
+                    e,
+                    Event::Paste(_)
+                        | Event::Text(_)
+                        | Event::Cut
+                        | Event::Key { pressed: true, .. }
+                        | Event::Ime(_)
+                ) {
+                    return true;
+                }
+                // Only a final unmodified Enter can submit the resulting text.
+                submit = false;
+                if let Event::Key { key, modifiers, .. } = e
+                    && modifiers.is_none()
+                {
+                    if *key == Key::Enter {
+                        submit = true;
+                        return false;
+                    }
+                    if matches!(key, Key::ArrowUp | Key::ArrowDown)
+                        && (self.recall.is_some() || !self.text.contains(['\n', '\r']))
+                    {
+                        // TextEdit applies the remaining edits later. Recalling history
+                        // ahead of them could splice a paste into an unrelated command.
+                        if pending_edit {
+                            ambiguous = true;
+                        } else {
+                            self.navigate(*key, history, scope);
+                            navigated = true;
+                        }
+                        return false;
+                    }
+                }
+                pending_edit = true;
+                true
+            })
+        });
+        if navigated {
+            self.move_to_end(ctx, editor);
+        }
+        submit && !ambiguous
     }
 
     fn editor(
@@ -198,9 +207,20 @@ impl Draft {
         let mut submit = false;
         let mut ime = self.composing;
         if focused {
+            let mut arrow = false;
             ui.input(|i| {
                 for event in &i.events {
                     match event {
+                        Event::Key {
+                            key: Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight,
+                            pressed: true,
+                            ..
+                        } => arrow = true,
+                        Event::Key {
+                            key: Key::Tab,
+                            pressed: true,
+                            ..
+                        } => arrow = false,
                         Event::Ime(ImeEvent::Preedit(s)) => {
                             self.composing = !s.is_empty();
                             ime |= self.composing;
@@ -213,10 +233,13 @@ impl Draft {
                     }
                 }
             });
+            // On the first frame after request_focus, egui has already queued
+            // arrow navigation before TextEdit installs its own focus filter.
+            if arrow {
+                ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            }
             if enabled && !ime {
-                // Check order before history navigation consumes the arrow keys.
-                submit = take_plain_key(ui.ctx(), Key::Enter);
-                self.navigate(ui.ctx(), editor, history, scope);
+                submit = self.editor_keys(ui.ctx(), editor, history, scope);
             }
         } else {
             self.composing = false;
@@ -373,8 +396,10 @@ impl TerminalApp {
         let field =
             Rect::from_min_max(target.right_top() + vec2(5., 3.), rect.max - vec2(163., 3.));
         ui.painter().rect_filled(field, 3., p.field);
-        let enabled =
-            self.dialog.is_none() && self.find.is_none() && !egui::Popup::is_any_open(ui.ctx());
+        let enabled = self.dialog.is_none()
+            && self.find.is_none()
+            && self.command_bar.switch.is_none()
+            && !egui::Popup::is_any_open(ui.ctx());
         let bar = &mut self.command_bar;
         let draft = bar.drafts.entry(id).or_default();
         let editor = &mut sub_ui(ui, field.shrink2(vec2(6., 2.)), ("command-scroll", id));

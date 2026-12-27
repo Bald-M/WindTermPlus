@@ -491,6 +491,54 @@ fn native_next_pane_preserves_local_editing_during_a_split_switch() {
 }
 
 #[test]
+fn repeated_history_keys_in_one_frame_recall_in_order() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    for text in ["first", "second"] {
+        window_frame(&ctx, &mut app, vec![Event::Text(text.into()), enter()]);
+    }
+    window_frame(&ctx, &mut app, vec![key(Key::ArrowUp, Modifiers::NONE); 2]);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "first").is_some());
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::ArrowDown, Modifiers::NONE),
+            key(Key::ArrowUp, Modifiers::NONE),
+        ],
+    );
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "first").is_some());
+}
+
+#[test]
+fn history_navigation_cannot_prepend_an_old_command_to_a_batched_paste() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "read a; echo FIRST:$a; read b; echo NEXT:$b"],
+        std::env::temp_dir(),
+    );
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    window_frame(&ctx, &mut app, vec![Event::Text("old".into()), enter()]);
+    wait_for_text(&app, "FIRST:old");
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::Paste("pending".into()),
+            key(Key::ArrowUp, Modifiers::NONE),
+            enter(),
+        ],
+    );
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "pending").is_some());
+    assert!(TerminalApp::editing(&ctx));
+    window_frame(&ctx, &mut app, vec![enter()]);
+    wait_for_text(&app, "NEXT:pending");
+}
+
+#[test]
 fn closing_a_tab_drops_private_drafts_and_undo_states() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.cfg.private_commands = true;
@@ -542,4 +590,78 @@ fn focus_shortcut_and_immediate_paste_are_local_even_with_hidden_bar() {
     );
     wait_for_text(&app, "GOT:edited");
     assert!(!app.active().unwrap().text().contains("pending"));
+}
+
+#[test]
+fn focus_shortcut_takes_an_immediate_paste_from_search() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    window_frame(&ctx, &mut app, vec![key(Key::F, Modifiers::MAC_CMD)]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(app.find.is_some());
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::L, Modifiers::MAC_CMD),
+            Event::Paste("local".into()),
+        ],
+    );
+    assert!(app.find.is_none());
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "local").is_some());
+    assert!(!app.active().unwrap().text().contains("local"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_switch_cannot_redirect_a_batched_paste_to_the_other_pty() {
+    use eframe::App;
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let first = app.desk.active_id().unwrap();
+    app.run(&ctx, Command::Split(Axis::Across));
+    let second = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&second).unwrap().session = Session::spawn(
+        Launch {
+            program: "/bin/cat".into(),
+            args: vec![],
+            cwd: std::env::temp_dir(),
+        },
+        size(100, 24),
+        &app.cfg,
+        &ctx,
+    );
+    let switch = |app: &mut TerminalApp, events| {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160., 740.))),
+            events,
+            ..Default::default()
+        };
+        app.keyboard_with_menu(&ctx, &mut raw, &[Command::NextPane]);
+        let _ = ctx.run(raw, |ctx| {
+            app.update(ctx, &mut eframe::Frame::_new_kittest())
+        });
+    };
+    window_frame(&ctx, &mut app, vec![]);
+    switch(
+        &mut app,
+        vec![
+            key(Key::L, Modifiers::MAC_CMD),
+            Event::Paste("draft-second".into()),
+            enter(),
+        ],
+    );
+    assert_eq!(app.desk.active_id(), Some(first));
+    assert!(TerminalApp::editing(&ctx));
+    window_frame(&ctx, &mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+    switch(&mut app, vec![Event::Paste("direct-first".into()), enter()]);
+    assert_eq!(app.desk.active_id(), Some(second));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "draft-second").is_some());
+    window_frame(&ctx, &mut app, vec![Event::Text("marker".into()), enter()]);
+    wait_for_text(&app, "marker");
+    assert!(!app.active().unwrap().text().contains("direct-first"));
+    assert!(!app.active().unwrap().text().contains("draft-second"));
+    app.run(&ctx, Command::Focus(first));
+    wait_for_text(&app, "direct-first");
+    assert!(!app.active().unwrap().text().contains("draft-second"));
 }
