@@ -1,4 +1,5 @@
 use super::*;
+use alacritty_terminal::grid::Dimensions;
 use egui::{ScrollArea, Sense, Stroke, StrokeKind};
 
 #[derive(Clone, Copy)]
@@ -88,13 +89,19 @@ impl TerminalApp {
         };
         let bar = top(rect, height);
         self.tabs(ui, p, bar, view, pending);
-        if !self.docks.layout.toolbar || rect.height() < 80. || rect.width() < 210. {
+        let toolbar_height = if p.dark { 34. } else { 36. };
+        let footer_height = if p.dark { 23. } else { 29. };
+        if !self.docks.layout.toolbar
+            || rect.height()
+                < toolbar_height + footer_height + screen::row_height(self.cfg.font_size)
+            || rect.width() < 210.
+        {
             return;
         }
-        let toolbar = top(rect, if p.dark { 34. } else { 36. });
+        let toolbar = top(rect, toolbar_height);
         self.toolbar(ui, p, toolbar, id, pending);
         if let Some(id) = id {
-            let foot = bottom(rect, if p.dark { 23. } else { 29. });
+            let foot = bottom(rect, footer_height);
             ui.painter().rect_filled(foot, 0., p.canvas);
             let button =
                 Rect::from_center_size(foot.right_center() - vec2(44., 0.), vec2(63., 22.));
@@ -135,8 +142,14 @@ impl TerminalApp {
         let list = tool(ui, p, side(10.), ico::LIST, "标签页列表", 11.);
         egui::Popup::menu(&list).show(|ui| {
             for tab in self.desk.tabs.iter().filter(|t| t.group == group) {
-                let name = tab.title(&self.desk.panes[&tab.active]);
-                menu_items(ui, pending, &[(&name, Command::Focus(tab.active))]);
+                let ids = tab.root.ids();
+                for (i, &id) in ids.iter().enumerate() {
+                    let mut name = tab.title(&self.desk.panes[&id]);
+                    if ids.len() > 1 {
+                        name.push_str(&format!(" · 窗格 {}", i + 1));
+                    }
+                    menu_items(ui, pending, &[(&name, Command::Focus(id))]);
+                }
             }
             ui.separator();
             if dock {
@@ -163,6 +176,9 @@ impl TerminalApp {
                 12.,
             );
             egui::Popup::menu(&a).show(|ui| {
+                if view.id.is_none() {
+                    ui.disable();
+                }
                 menu_items(
                     ui,
                     pending,
@@ -398,20 +414,26 @@ impl TerminalApp {
             16.,
         );
         egui::Popup::menu(&more).show(|ui| {
-            menu_items(
-                ui,
-                pending,
-                &[
-                    ("复制", Command::Copy),
-                    ("粘贴", Command::Paste),
-                    ("查找…", Command::Find),
-                    ("左右分屏", Command::Split(Axis::Across)),
-                    ("上下分屏", Command::Split(Axis::Down)),
-                    ("切换全屏", Command::Fullscreen),
-                ],
-            );
+            ui.add_enabled_ui(active.is_some(), |ui| {
+                menu_items(
+                    ui,
+                    pending,
+                    &[
+                        ("复制", Command::Copy),
+                        ("粘贴", Command::Paste),
+                        ("查找…", Command::Find),
+                        ("左右分屏", Command::Split(Axis::Across)),
+                        ("上下分屏", Command::Split(Axis::Down)),
+                    ],
+                );
+            });
+            menu_items(ui, pending, &[("切换全屏", Command::Fullscreen)]);
             ui.separator();
-            self.transfer_items(ui, pending);
+            if active.is_some() {
+                self.transfer_items(ui, pending);
+            } else {
+                menu_items(ui, pending, &[("新建 SSH / SFTP 会话…", Command::Connect)]);
+            }
         });
         let address = Rect::from_min_max(r.min + vec2(103., 3.), r.max - vec2(30., 5.));
         if address.width() > 88. {
@@ -523,13 +545,14 @@ impl TerminalApp {
                     p.text
                 })),
         );
-        if edit.gained_focus() {
-            self.docks.address.clear();
+        if !editing && edit.gained_focus() {
+            self.docks.address = blank;
         }
         if editing && (ui.input(|i| i.key_pressed(Key::Enter)) || go.is_pointer_button_down_on()) {
             self.submit_address(ui.ctx(), pending);
             edit.surrender_focus();
         } else if go.clicked() && !editing {
+            self.docks.address.clear();
             edit.request_focus();
         }
     }
@@ -539,12 +562,13 @@ impl TerminalApp {
         if query.is_empty() {
             return;
         }
-        if let Some((index, server)) = self
-            .cfg
-            .servers
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.label().eq_ignore_ascii_case(query))
+        if !query.contains('@')
+            && let Some((index, server)) = self
+                .cfg
+                .servers
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.label().eq_ignore_ascii_case(query))
         {
             *pending = Some(Command::Saved(index, server.protocol));
         } else if let Some(shell) = Shell::installed().find(|v| v.label() == query) {

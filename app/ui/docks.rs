@@ -99,7 +99,7 @@ impl Docks {
 }
 
 // The one-point separator has a wider drag target. Keep the ratios when resizing the window.
-fn split(
+pub(super) fn split(
     ui: &mut Ui,
     p: Palette,
     rect: Rect,
@@ -173,13 +173,14 @@ impl TerminalApp {
                 rect
             } else {
                 let mut ratio = 1. - self.docks.height;
+                let minimum = (screen::row_height(self.cfg.font_size) + 57.).max(99.);
                 let (upper, lower) = split(
                     ui,
                     p,
                     rect,
                     &mut ratio,
                     Axis::Down,
-                    140. ..=(rect.height() - 99.).max(140.),
+                    140. ..=(rect.height() - minimum).max(140.),
                 );
                 self.docks.height = 1. - ratio;
                 rect = upper;
@@ -521,27 +522,73 @@ impl TerminalApp {
             .current(Group::Main)
             .map(|t| &self.desk.panes[&t.active].target);
         let matches = |s: &str| s.to_lowercase().contains(filter);
+        let mut groups = std::collections::BTreeMap::new();
         for (index, server) in self.cfg.servers.iter().enumerate() {
-            if !matches(server.label()) && !matches(&server.host) {
-                continue;
+            if matches(server.label())
+                || matches(&server.host)
+                || matches(&server.group)
+                || matches(&server.description)
+            {
+                groups
+                    .entry(server.group.as_str())
+                    .or_insert_with(Vec::new)
+                    .push((index, server));
             }
-            let target = Target::Remote(server.protocol, server.clone());
-            let response = list_row(ui, p, server.label(), active == Some(&target));
-            let row = response.rect;
-            target_icon(ui, row.left_center() + vec2(27., 0.), &target);
-            clipped(
-                ui,
-                row.with_min_x(row.left() + 41.),
-                server.label(),
-                12.,
-                p.text,
-            );
-            if response.clicked() {
-                *pending = Some(Command::Saved(index, server.protocol));
+        }
+        for (group, servers) in groups {
+            let grouped = !group.is_empty();
+            if grouped {
+                let key = ui.make_persistent_id(("collapsed", group));
+                let mut closed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+                let folder = list_row(ui, p, group, false);
+                if folder.clicked() {
+                    closed = !closed;
+                    ui.data_mut(|d| d.insert_temp(key, closed));
+                }
+                let center = folder.rect.left_center();
+                let open = !closed || !filter.is_empty();
+                text(
+                    ui,
+                    center + vec2(10., 0.),
+                    Align2::CENTER_CENTER,
+                    if open { "▼" } else { "▶" },
+                    9.,
+                    p.muted,
+                );
+                folder_icon(ui, center + vec2(28., 0.));
+                clipped(
+                    ui,
+                    folder.rect.with_min_x(center.x + 40.),
+                    group,
+                    12.,
+                    p.text,
+                );
+                if !open {
+                    continue;
+                }
             }
-            response
-                .on_hover_text(format!("{}  ·  {}", server.protocol.label(), server.host))
-                .context_menu(|ui| {
+            let indent = if grouped { 20. } else { 0. };
+            for (index, server) in servers {
+                let target = Target::Remote(server.protocol, server.clone());
+                let response = list_row(ui, p, server.label(), active == Some(&target));
+                let row = response.rect;
+                target_icon(ui, row.left_center() + vec2(27. + indent, 0.), &target);
+                clipped(
+                    ui,
+                    row.with_min_x(row.left() + 41. + indent),
+                    server.label(),
+                    12.,
+                    p.text,
+                );
+                if response.clicked() {
+                    *pending = Some(Command::Saved(index, server.protocol));
+                }
+                let mut hint = format!("{}  ·  {}", server.protocol.label(), server.host);
+                if !server.description.is_empty() {
+                    hint.push('\n');
+                    hint.push_str(&server.description);
+                }
+                response.on_hover_text(hint).context_menu(|ui| {
                     menu_items(
                         ui,
                         pending,
@@ -552,6 +599,7 @@ impl TerminalApp {
                         ],
                     )
                 });
+            }
         }
         let group_name = "Shell sessions";
         let group_match = matches(group_name);

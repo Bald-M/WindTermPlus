@@ -1,8 +1,34 @@
 use super::{widgets::*, *};
-use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Rect, Ui, Vec2, vec2};
 use egui_phosphor::regular as ico;
 
-fn layout(ui: &mut Ui, node: &mut Node, area: Rect, regions: &mut Vec<(u64, Rect)>, p: Palette) {
+fn minimum(node: &Node, leaf: Vec2) -> Vec2 {
+    match node {
+        Node::Pane(_) => leaf,
+        Node::Split {
+            axis,
+            first,
+            second,
+            ..
+        } => {
+            let a = minimum(first, leaf);
+            let b = minimum(second, leaf);
+            match axis {
+                Axis::Across => vec2(a.x + 1. + b.x, a.y.max(b.y)),
+                Axis::Down => vec2(a.x.max(b.x), a.y + 1. + b.y),
+            }
+        }
+    }
+}
+
+fn layout(
+    ui: &mut Ui,
+    node: &mut Node,
+    area: Rect,
+    regions: &mut Vec<(u64, Rect)>,
+    p: Palette,
+    leaf: Vec2,
+) {
     match node {
         Node::Pane(id) => regions.push((*id, area)),
         Node::Split {
@@ -11,62 +37,15 @@ fn layout(ui: &mut Ui, node: &mut Node, area: Rect, regions: &mut Vec<(u64, Rect
             first,
             second,
         } => {
-            let across = *axis == Axis::Across;
-            let size = if across { area.width() } else { area.height() };
-            let min = if across { 135. } else { 84. };
-            let limit = (min / size.max(1.)).min(0.5);
-            let mut split = fraction.clamp(limit, 1. - limit) * size;
-            let line = |distance: f32, width: f32| {
-                if across {
-                    Rect::from_center_size(
-                        area.left_center() + vec2(distance, 0.),
-                        vec2(width, area.height()),
-                    )
-                } else {
-                    Rect::from_center_size(
-                        area.center_top() + vec2(0., distance),
-                        vec2(area.width(), width),
-                    )
-                }
+            let a = minimum(first, leaf);
+            let b = minimum(second, leaf);
+            let limits = match axis {
+                Axis::Across => a.x..=(area.width() - 1. - b.x).max(a.x),
+                Axis::Down => a.y..=(area.height() - 1. - b.y).max(a.y),
             };
-            let id = ui.next_auto_id();
-            ui.skip_ahead_auto_ids(1);
-            let handle = ui
-                .interact(line(split, 8.), id, Sense::drag())
-                .on_hover_cursor(if across {
-                    egui::CursorIcon::ResizeHorizontal
-                } else {
-                    egui::CursorIcon::ResizeVertical
-                });
-            if handle.dragged()
-                && let Some(pos) = handle.interact_pointer_pos()
-            {
-                let delta = pos - area.min;
-                *fraction = ((if across { delta.x } else { delta.y }) / size.max(1.))
-                    .clamp(limit, 1. - limit);
-                split = *fraction * size;
-            }
-            let bar = line(split.round() + 0.5, 1.);
-            ui.painter().rect_filled(
-                bar,
-                0.,
-                if handle.hovered() || handle.dragged() {
-                    p.accent
-                } else {
-                    p.line
-                },
-            );
-            let mut a = area;
-            let mut b = area;
-            if across {
-                a.max.x = bar.left();
-                b.min.x = bar.right();
-            } else {
-                a.max.y = bar.top();
-                b.min.y = bar.bottom();
-            }
-            layout(ui, first, a, regions, p);
-            layout(ui, second, b, regions, p);
+            let (left, right) = docks::split(ui, p, area, fraction, *axis, limits);
+            layout(ui, first, left, regions, p, leaf);
+            layout(ui, second, right, regions, p, leaf);
         }
     }
 }
@@ -76,7 +55,7 @@ fn pane_header(
     rect: Rect,
     p: Palette,
     target: &Target,
-    maximized: bool,
+    maximized: Option<bool>,
     active: bool,
 ) -> Option<Command> {
     let r = Rect::from_min_size(rect.min, vec2(rect.width(), 26.));
@@ -90,22 +69,22 @@ fn pane_header(
         13.,
         if active { p.text } else { p.muted },
     );
-    let expand = if maximized {
-        ico::ARROWS_IN_SIMPLE
+    let (icon, hint, command) = if let Some(maximized) = maximized {
+        let icon = if maximized {
+            ico::ARROWS_IN_SIMPLE
+        } else {
+            ico::ARROWS_OUT_SIMPLE
+        };
+        (icon, "切换窗格最大化    ⌘回车", Command::Maximize)
     } else {
-        ico::ARROWS_OUT_SIMPLE
+        (
+            ico::ARROW_RIGHT,
+            "空间不足，切换到下一个窗格    ⌘]",
+            Command::NextPane,
+        )
     };
-    if tool(
-        ui,
-        p,
-        r.right_center() - vec2(33., 0.),
-        expand,
-        "切换窗格最大化    ⌘回车",
-        13.,
-    )
-    .clicked()
-    {
-        return Some(Command::Maximize);
+    if tool(ui, p, r.right_center() - vec2(33., 0.), icon, hint, 13.).clicked() {
+        return Some(command);
     }
     if tool(
         ui,
@@ -134,13 +113,18 @@ impl TerminalApp {
         let ctx = ui.ctx().clone();
         let tab = &mut self.desk.tabs[index];
         let group = tab.group;
-        let maximized = tab.maximized;
+        let row = screen::row_height(self.cfg.font_size);
+        let leaf = vec2(135., 30. + row.max(30.));
+        let min = minimum(&tab.root, leaf);
+        // Preserve every split and drag ratio while a small viewport only fits the active PTY.
+        let compact = area.width() < min.x || area.height() < min.y;
+        let maximized = tab.maximized || compact;
         let multi = matches!(tab.root, Node::Split { .. });
         let mut regions = Vec::new();
-        if tab.maximized {
+        if maximized {
             regions.push((tab.active, area));
         } else {
-            layout(ui, &mut tab.root, area, &mut regions, p);
+            layout(ui, &mut tab.root, area, &mut regions, p, leaf);
         }
         let can_type = self.dialog.is_none() && !egui::Popup::is_any_open(&ctx);
         for (ordinal, (id, rect)) in regions.into_iter().enumerate() {
@@ -165,9 +149,16 @@ impl TerminalApp {
                 .panes
                 .get_mut(&id)
                 .expect("the layout always refers to a pane");
-            if multi && group == Group::Shell {
-                if let Some(cmd) = pane_header(ui, rect, p, &pane.target, maximized, active) {
-                    if cmd == Command::Maximize {
+            if multi && group == Group::Shell && rect.height() >= 26. + row {
+                if let Some(cmd) = pane_header(
+                    ui,
+                    rect,
+                    p,
+                    &pane.target,
+                    (!compact).then_some(maximized),
+                    active,
+                ) {
+                    if matches!(cmd, Command::Maximize | Command::NextPane) {
                         self.desk.tabs[index].active = id;
                         self.desk.focused = group;
                         *pending = Some(cmd);
@@ -189,7 +180,7 @@ impl TerminalApp {
                 Ok(session) => session.status.clone(),
             };
             if let Some(message) = status {
-                let r = Rect::from_min_max(pos2(body.left(), body.bottom() - 42.), body.max);
+                let r = bottom(&mut body, 42.);
                 ui.painter().rect_filled(r, 0., p.raised);
                 let retry =
                     Rect::from_center_size(r.right_center() - vec2(51., 0.), vec2(82., 29.));
@@ -203,7 +194,9 @@ impl TerminalApp {
                 if ui.place(retry, egui::Button::new("重新打开")).clicked() {
                     *pending = Some(Command::Reconnect(id));
                 }
-                body.max.y = r.top();
+                if body.height() < 16. {
+                    continue;
+                }
             }
             if let Ok(s) = &mut pane.session {
                 let response = screen::show(

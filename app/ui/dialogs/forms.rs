@@ -11,6 +11,15 @@ pub(in crate::ui) enum Page {
     Font,
     Cursor,
     Security,
+    Window,
+    Selection,
+    Transport,
+    Connection,
+    Authentication,
+    Identity,
+    Sftp,
+    Unavailable,
+    UnavailableRoot,
 }
 
 pub(in crate::ui) struct ConnectionForm {
@@ -18,6 +27,8 @@ pub(in crate::ui) struct ConnectionForm {
     pub local: bool,
     pub shell: Shell,
     pub directory: String,
+    pub title: String,
+    pub expanded: bool,
 }
 
 impl ConnectionForm {
@@ -27,6 +38,8 @@ impl ConnectionForm {
             local: false,
             shell: cfg.shell,
             directory: cfg.start_dir.clone(),
+            title: String::new(),
+            expanded: false,
         }
     }
 }
@@ -48,15 +61,41 @@ fn columns(
     let tree = &mut sub_ui(ui, left.shrink(1.), "navigation");
     tree.spacing_mut().item_spacing.y = 0.;
     ScrollArea::vertical().id_salt("pages").show(tree, |ui| {
+        let mut collapsed = false;
         for &(id, label) in links {
+            let nested = !matches!(
+                id,
+                Page::General
+                    | Page::Appearance
+                    | Page::Terminal
+                    | Page::Window
+                    | Page::Transport
+                    | Page::UnavailableRoot
+            );
+            if nested && collapsed {
+                continue;
+            }
+            let enabled = !matches!(id, Page::Unavailable | Page::UnavailableRoot);
             let item = list_row(ui, p, label, id == *page);
-            let nested = matches!(id, Page::Keyboard | Page::Font | Page::Cursor);
-            if id == Page::Terminal {
+            if !nested {
+                collapsed = false;
+            }
+            if matches!(id, Page::Terminal | Page::Window | Page::Transport) {
+                let key = ui.make_persistent_id(("fold-section", label));
+                collapsed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+                if item.clicked()
+                    && item
+                        .interact_pointer_pos()
+                        .is_some_and(|pos| pos.x < item.rect.left() + 20.)
+                {
+                    collapsed = !collapsed;
+                    ui.data_mut(|d| d.insert_temp(key, collapsed));
+                }
                 text(
                     ui,
                     item.rect.left_center() + vec2(10., 0.),
                     Align2::CENTER_CENTER,
-                    "▼",
+                    if collapsed { "▶" } else { "▼" },
                     9.,
                     p.muted,
                 );
@@ -67,9 +106,15 @@ fn columns(
                 Align2::LEFT_CENTER,
                 label,
                 12.,
-                p.text,
+                if enabled {
+                    p.text
+                } else {
+                    p.muted.gamma_multiply(0.60)
+                },
             );
-            if item.clicked() {
+            if !enabled {
+                item.on_hover_text("WindTermPlus 暂不提供此设置");
+            } else if item.clicked() {
                 *page = id;
             }
         }
@@ -133,146 +178,8 @@ fn choose_shell(ui: &mut Ui, shell: &mut Shell) {
         });
 }
 
-fn protocols(
-    ui: &mut Ui,
-    p: Palette,
-    draft: &mut Server,
-    form: &mut ConnectionForm,
-    editing: bool,
-    focus: &mut bool,
-) {
-    let width = ui.available_width() / 6.;
-    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
-    for (n, label) in ["Shell", "SSH", "SFTP", "Telnet", "Tcp", "Serial"]
-        .into_iter()
-        .enumerate()
-    {
-        let r = Rect::from_min_size(
-            bar.min + vec2(n as f32 * width, 0.),
-            vec2(width - 1., bar.height()),
-        );
-        let selected = match n {
-            0 => form.local,
-            1 => !form.local && draft.protocol == Protocol::Ssh,
-            2 => !form.local && draft.protocol == Protocol::Sftp,
-            _ => false,
-        };
-        let enabled = n < 3 && !(editing && n == 0);
-        ui.painter()
-            .rect_filled(r, 0., if selected { p.tab() } else { p.inactive_tab });
-        text(
-            ui,
-            r.center(),
-            Align2::CENTER_CENTER,
-            label,
-            12.,
-            if enabled {
-                p.text
-            } else {
-                p.muted.gamma_multiply(0.55)
-            },
-        );
-        if !enabled {
-            let hint = if n == 0 {
-                "已保存的远程连接不能转换为本地 Shell"
-            } else {
-                "WindTermPlus 暂不支持此协议"
-            };
-            ui.interact(r, ui.id().with(label), Sense::hover())
-                .on_hover_text(hint);
-        } else if hit(ui, r, label).clicked() {
-            form.local = n == 0;
-            if !form.local {
-                draft.protocol = if n == 1 {
-                    Protocol::Ssh
-                } else {
-                    Protocol::Sftp
-                };
-            }
-            form.page = Page::General;
-            *focus = true;
-        }
-    }
-}
-
-pub(super) fn connection(
-    ui: &mut Ui,
-    p: Palette,
-    draft: &mut Server,
-    form: &mut ConnectionForm,
-    editing: bool,
-    focus: &mut bool,
-) {
-    use Page::*;
-    protocols(ui, p, draft, form, editing, focus);
-    let mut pages = vec![(General, "会话"), (Terminal, "终端"), (Keyboard, "键盘")];
-    if !form.local {
-        pages.push((Security, "安全"));
-    }
-    let height = (ui.ctx().content_rect().height() - 158.).clamp(180., 515.);
-    columns(ui, p, height, &mut form.page, &pages, |ui, page| {
-        if page == Keyboard {
-            shortcuts(ui, p);
-            return;
-        }
-        if page == Terminal {
-            value(ui, p, "终端:(T)", "xterm-256color");
-            value(ui, p, "字符集:(C)", "UTF-8");
-            value(ui, p, "颜色", "True Color");
-            caption(ui, p, "终端字号、光标和历史行数可在偏好设置中修改。");
-            return;
-        }
-        if page == Security {
-            line(ui, "身份文件", |ui| {
-                path_field(ui, &mut draft.identity, "使用系统 SSH 配置或代理", false)
-            });
-            caption(
-                ui,
-                p,
-                "系统 OpenSSH 负责主机密钥校验与认证。请在终端中核对主机指纹并输入口令。",
-            );
-            return;
-        }
-        if form.local {
-            line(ui, "Shell:(S)", |ui| choose_shell(ui, &mut form.shell));
-            line(ui, "启动目录", |ui| {
-                path_field(ui, &mut form.directory, "主目录  ~", true)
-            });
-            value(ui, p, "分组:(G)", "Shell sessions");
-        } else {
-            line(ui, "主机:(H)", |ui| {
-                let host = ui.add(field(&mut draft.host, "主机地址或 SSH 别名"));
-                if *focus {
-                    host.request_focus();
-                    *focus = false;
-                }
-            });
-            line(ui, "端口:(P)", |ui| {
-                ui.add(field(&mut draft.port, "22").char_limit(5));
-            });
-            line(ui, "用户:(U)", |ui| {
-                ui.add(field(&mut draft.user, "使用 SSH 配置"));
-            });
-            line(ui, "标签:(L)", |ui| {
-                ui.add(field(&mut draft.name, "默认使用主机地址"));
-            });
-            line(ui, "身份文件", |ui| {
-                path_field(ui, &mut draft.identity, "使用系统 SSH 配置或代理", false)
-            });
-        }
-        if form.local || draft.protocol == Protocol::Ssh {
-            value(ui, p, "终端:(T)", "xterm-256color");
-            if form.local {
-                value(ui, p, "系统:(S)", std::env::consts::OS);
-            }
-        }
-        value(ui, p, "字符集:(C)", "UTF-8");
-        if !form.local {
-            ui.add_space(4.);
-            caption(ui, p, "密码和密钥口令请在终端中输入，应用不会保存。");
-        }
-    });
-}
+mod session;
+pub(super) use session::connection;
 
 pub(super) fn preferences(ui: &mut Ui, p: Palette, cfg: &mut Settings, page: &mut Page) {
     use Page::*;

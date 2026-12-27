@@ -188,6 +188,13 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         &[Proportional, Monospace],
         false,
     );
+    if fonts.font_data.contains_key("Menlo") {
+        fonts
+            .families
+            .entry(Proportional)
+            .or_default()
+            .push("Menlo".into());
+    }
     fonts.font_data.insert(
         "Roboto Mono".into(),
         FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf")).into(),

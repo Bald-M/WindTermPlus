@@ -1,6 +1,9 @@
 //! Line annotations use only echoed, visible grid cells. They never see keyboard events.
 use super::*;
-use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::{
+    TermDamage,
+    cell::{Cell, Flags},
+};
 use chrono::NaiveTime;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -92,16 +95,28 @@ pub(crate) struct Annotation {
 }
 
 #[derive(Default)]
+struct RowNumbers {
+    history: usize,
+    first: usize,
+    viewport: usize,
+    screen: usize,
+}
+
+#[derive(Default)]
 pub(crate) struct Lines {
     primary: Vec<Annotation>,
     alternate: Vec<Annotation>,
+    numbers: RowNumbers,
     pub sources: Vec<usize>,
+    pub cursor: (usize, usize),
 }
 
 impl Lines {
     // A full scrollback reuses the same physical indices. Invalidate annotations when
     // the text changes, without retaining another copy of the terminal contents.
-    pub fn observe(&mut self, term: &Grid, count: usize) -> &mut [Annotation] {
+    pub fn observe(&mut self, term: &mut Grid, count: usize) -> &mut [Annotation] {
+        let full = matches!(term.damage(), TermDamage::Full);
+        term.reset_damage();
         let alt = term.mode().contains(TermMode::ALT_SCREEN);
         let interactive = alt || term.mode().intersects(TermMode::MOUSE_MODE);
         let grid = term.grid();
@@ -119,9 +134,35 @@ impl Lines {
             &mut self.primary
         };
         lines.resize(history + grid.screen_lines(), Annotation::default());
-        let mut previous = first.checked_sub(1).map(|i| lines[i]).unwrap_or_default();
+        // Resizing reflows even rows outside the viewport. Read the actual wrap
+        // boundaries, never the annotations that occupied those indices before.
+        let top = term.topmost_line().0;
+        let start = -(grid.display_offset() as i32);
+        let ends = |from: i32, to: i32| (from..to).filter(|&i| !wraps(&grid[Line(i)][..])).count();
+        // Alacritty marks scrolling, screen switches and reflows as full damage.
+        // A caret blink or an ordinary keystroke only needs the live screen.
+        if full
+            || self.numbers.history != history
+            || self.numbers.first != first
+            || self.numbers.viewport == 0
+        {
+            let viewport = 1 + ends(top, start);
+            self.numbers = RowNumbers {
+                history,
+                first,
+                viewport,
+                screen: viewport + ends(start, 0),
+            };
+        }
+        let mut number = self.numbers.viewport;
+        let mut continued = start > top && wraps(&grid[Line(start - 1)][..]);
+        let cursor = grid.cursor.point;
+        self.cursor = (
+            self.numbers.screen + ends(0, cursor.line.0),
+            cursor.column.0,
+        );
         for (index, info) in lines[first..first + count].iter_mut().enumerate() {
-            let line = Line(index as i32 - grid.display_offset() as i32);
+            let line = Line(start + index as i32);
             let cells = &grid[line][..];
             info.selected =
                 selection.is_some_and(|range| range.start.line <= line && line <= range.end.line);
@@ -135,19 +176,16 @@ impl Lines {
                 info.folded = false;
                 info.signature = signature;
             }
-            info.continued = previous.wraps;
-            info.number = if previous.number == 0 {
-                first + index + 1
-            } else {
-                previous.number + usize::from(!info.continued)
-            };
+            info.continued = continued;
+            info.number = number;
             info.wraps = wraps(cells);
             info.prompt = if interactive || info.continued {
                 None
             } else {
                 prompt(cells)
             };
-            previous = *info;
+            continued = info.wraps;
+            number += usize::from(!continued);
         }
         &mut lines[first..first + count]
     }

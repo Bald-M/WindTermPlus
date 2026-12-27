@@ -1,5 +1,4 @@
 use super::{docks::Panel, widgets::*, *};
-use alacritty_terminal::grid::Dimensions;
 use egui::{Align2, CentralPanel, Frame, Rect, RichText, Ui, pos2, vec2};
 use egui_phosphor::regular as ico;
 
@@ -16,10 +15,7 @@ impl TerminalApp {
                     let menu = top(&mut area, 33.);
                     self.menubar(ui, p, menu, pending);
                 }
-                if self.docks.layout.status {
-                    let status = bottom(&mut area, 28.);
-                    self.status(ui, p, status, pending);
-                }
+                let status = self.docks.layout.status.then(|| bottom(&mut area, 28.));
                 if self.docks.layout.quick {
                     let quick = bottom(&mut area, 28.);
                     self.quickbar(ui, p, quick, pending);
@@ -29,6 +25,9 @@ impl TerminalApp {
                     self.searchbar(ui, p, find);
                 }
                 self.work_area(ui, p, area, pending);
+                if let Some(status) = status {
+                    self.status(ui, p, status, pending);
+                }
                 self.reveal_tab = false;
             });
     }
@@ -426,14 +425,7 @@ impl TerminalApp {
         if let Some(pane) = main
             && let Ok(session) = &pane.session
         {
-            let (row, col) = {
-                let term = session.grid.lock();
-                let point = term.grid().cursor.point;
-                (
-                    term.history_size() + point.line.0 as usize + 1,
-                    point.column.0,
-                )
-            };
+            let (row, col) = session.lines.cursor;
             let sz = session.size;
             let system = if matches!(pane.target, Target::Local(..)) {
                 std::env::consts::OS

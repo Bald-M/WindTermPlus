@@ -111,6 +111,19 @@ mod tests {
     }
 
     #[test]
+    fn session_metadata_survives_editing_without_changing_the_client_arguments() {
+        let server: Server = serde_json::from_str(
+            r#"{"host":"dev.test","group":"  部门  ","description":"  测试机  "}"#,
+        )
+        .unwrap();
+        let edited = server.trimmed();
+        let json = serde_json::to_value(&edited).unwrap();
+        assert_eq!(json["group"], "部门");
+        assert_eq!(json["description"], "测试机");
+        assert_eq!(edited.args(edited.protocol).unwrap(), ["--", "dev.test"]);
+    }
+
+    #[test]
     fn invalid_preferences_are_not_silently_treated_as_defaults() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");

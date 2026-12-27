@@ -297,18 +297,19 @@ impl TerminalApp {
                             theme::hex(0xff008f),
                         );
                     }
-                    let response = ui.add(
+                    let id = ui.make_persistent_id("sender-text");
+                    if std::mem::take(&mut self.sender.focus) {
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                    ui.add(
                         TextEdit::multiline(&mut self.sender.text)
+                            .id(id)
                             .font(font)
                             .frame(false)
                             .margin(0)
                             .desired_width((rect.width() - 42.).max(100.))
                             .desired_rows(4),
                     );
-                    if self.sender.focus {
-                        self.sender.focus = false;
-                        response.request_focus();
-                    }
                 });
             });
         if send {

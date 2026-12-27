@@ -303,6 +303,7 @@ impl TerminalApp {
                     page: Default::default(),
                     draft: self.cfg.clone(),
                     error: String::new(),
+                    parent: None,
                 })
             }
             Find => {

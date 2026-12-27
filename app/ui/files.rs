@@ -89,20 +89,29 @@ pub(super) struct Files {
     total_size: u64,
     error: Option<String>,
     loading: Option<mpsc::Receiver<Result<Vec<Entry>, String>>>,
+    queued: Option<Context>,
 }
 
 impl Files {
-    // A slow volume must not block terminal IO. Dropping the receiver ignores stale results.
+    // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
-        self.directory = path.clone();
+        self.directory = path;
         self.total_size = 0;
-        self.path = path.to_string_lossy().into_owned();
+        self.path = self.directory.to_string_lossy().into_owned();
         self.selected = None;
         self.error = None;
         self.entries.clear();
+        if self.loading.is_some() {
+            self.queued = Some(ctx.clone());
+        } else {
+            self.scan(ctx.clone());
+        }
+    }
+
+    fn scan(&mut self, ctx: Context) {
         let (tx, rx) = mpsc::channel();
         self.loading = Some(rx);
-        let ctx = ctx.clone();
+        let path = self.directory.clone();
         let hidden = self.hidden;
         std::thread::spawn(move || {
             let _ = tx.send(list(&path, hidden));
@@ -112,7 +121,16 @@ impl Files {
 
     fn poll(&mut self) {
         if let Some(rx) = &self.loading {
-            match rx.try_recv() {
+            let result = rx.try_recv();
+            if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                return;
+            }
+            self.loading = None;
+            if let Some(ctx) = self.queued.take() {
+                self.scan(ctx);
+                return;
+            }
+            match result {
                 Ok(Ok(mut entries)) => {
                     if self.sort.column != Column::Name || self.sort.descending {
                         self.sort.apply(&mut entries);
@@ -121,10 +139,8 @@ impl Files {
                     self.entries = entries;
                 }
                 Ok(Err(e)) => self.error = Some(e),
-                Err(mpsc::TryRecvError::Disconnected) => self.error = Some("读取目录失败".into()),
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => self.error = Some("读取目录失败".into()),
             }
-            self.loading = None;
         }
     }
 }
@@ -151,6 +167,7 @@ impl TerminalApp {
             } else {
                 *files = Files {
                     pane: main,
+                    loading: files.loading.take(),
                     ..Default::default()
                 };
             }
@@ -498,6 +515,34 @@ mod tests {
         assert!(!entries[1].directory && entries[1].path.ends_with("a"));
         assert_eq!(list(dir.path(), true).unwrap().len(), 3);
         assert!(list(&entries[1].path, false).is_err());
+    }
+
+    #[test]
+    fn busy_file_pane_coalesces_navigation_and_rejects_stale_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let latest = dir.path().join("latest");
+        fs::create_dir(&latest).unwrap();
+        fs::write(latest.join("selected"), "content").unwrap();
+        let ctx = Context::default();
+        let (tx, rx) = mpsc::channel();
+        let mut files = Files {
+            loading: Some(rx),
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            files.visit(&ctx, dir.path().into());
+        }
+        files.visit(&ctx, latest.clone());
+        assert!(tx.send(Err("stale".into())).is_ok());
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while files.loading.is_some() && Instant::now() < deadline {
+            files.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(files.directory, latest);
+        assert!(files.error.is_none());
+        assert_eq!(files.entries.len(), 1);
+        assert!(files.entries[0].path.ends_with("selected"));
     }
 
     #[test]

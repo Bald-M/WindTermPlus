@@ -120,11 +120,19 @@ impl Smoke {
                 None
             }
             ("reference", 19) => {
-                click(events, 323., 100.);
+                click(events, 323., 92.);
                 Some("shell-form")
             }
             ("reference", 20) => {
-                click(events, 529., 100.);
+                click(events, 451., 92.);
+                Some("ssh-form")
+            }
+            ("reference", 21) => {
+                click(events, 328., 558.);
+                None
+            }
+            ("reference", 22) => {
+                click(events, 575., 134.);
                 Some("sftp-form")
             }
             ("reference", _) => None,
@@ -146,7 +154,7 @@ impl Smoke {
             }
             ("demo", 4) => {
                 line(
-                    "/usr/bin/vim -Nu NONE -n -i NONE -R -c 'syntax on' -c 'set number' -c 'normal! 6Gzt' connection.rs",
+                    "/usr/bin/vim -Nu NONE -n -i NONE -R -c 'syntax on' -c 'set number' -c 'normal! 27Gzt' settings.rs",
                 );
                 None
             }
@@ -310,6 +318,22 @@ impl Smoke {
                 events.push(key(Key::Enter, cmd));
                 Some("narrow-main")
             }
+            (_, 20) => {
+                click(events, 400., 360.);
+                None
+            }
+            (_, 21 | 22) => {
+                events.push(key(Key::D, cmd | Modifiers::SHIFT));
+                None
+            }
+            (_, 23) => {
+                line("echo visible");
+                Some("compact-dock")
+            }
+            (_, 24) => {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(1160., 840.)));
+                Some("restored-dock")
+            }
             _ => None,
         }
     }
@@ -353,12 +377,12 @@ impl eframe::App for Smoke {
         };
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
-                "reference" => 21,
+                "reference" => 23,
                 "light" => 8,
                 "demo" => 12,
                 "error" => 2,
                 "denied" => 4,
-                _ => 20,
+                _ => 25,
             };
             if self.step >= end {
                 self.step = usize::MAX;

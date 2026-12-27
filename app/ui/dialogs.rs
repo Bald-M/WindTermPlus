@@ -22,6 +22,72 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
     });
 }
 
+fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), egui::Sense::hover());
+    ui.painter().rect_filled(
+        r.expand2(vec2(9., 0.)),
+        egui::CornerRadius {
+            nw: 4,
+            ne: 4,
+            ..Default::default()
+        },
+        theme::hex(0xf0f0f0),
+    );
+    text(
+        ui,
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        13.,
+        theme::hex(0x333333),
+    );
+    let close = r.left_center() + vec2(4., 0.);
+    let button = hit(
+        ui,
+        egui::Rect::from_center_size(close, vec2(16., 16.)),
+        "关闭",
+    );
+    ui.painter().circle_filled(close, 6., theme::hex(0xff6058));
+    if button.hovered() {
+        text(
+            ui,
+            close,
+            Align2::CENTER_CENTER,
+            "×",
+            12.,
+            theme::hex(0x611208),
+        );
+    }
+    if button.on_hover_text("取消    Esc").clicked() {
+        ui.close();
+    }
+    ui.painter()
+        .circle_filled(close + vec2(20., 0.), 6., theme::hex(0xd8d8d8));
+    let zoom = close + vec2(40., 0.);
+    let button = hit(
+        ui,
+        egui::Rect::from_center_size(zoom, vec2(16., 16.)),
+        "缩放",
+    );
+    ui.painter().circle_filled(zoom, 6., theme::hex(0x27c840));
+    if button.hovered() {
+        text(
+            ui,
+            zoom,
+            Align2::CENTER_CENTER,
+            if *expanded { "−" } else { "+" },
+            12.,
+            theme::hex(0x0b5314),
+        );
+    }
+    if button
+        .on_hover_text(if *expanded { "还原" } else { "放大" })
+        .clicked()
+    {
+        *expanded = !*expanded;
+    }
+}
+
 fn caption(ui: &mut Ui, p: Palette, text: &str) {
     ui.label(RichText::new(text).size(12.).color(p.muted));
 }
@@ -117,7 +183,12 @@ impl TerminalApp {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let frame = Frame::window(&ctx.style()).inner_margin(9);
+        let session = matches!(dialog, Dialog::Server { .. });
+        let mut margin = Margin::same(9);
+        if session {
+            margin.top = 0;
+        }
+        let frame = Frame::window(&ctx.style()).inner_margin(margin);
         let id = egui::Id::new(("dialog", std::mem::discriminant(&dialog)));
         let area = egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let response = egui::Modal::new(id)
@@ -125,6 +196,9 @@ impl TerminalApp {
             .frame(frame)
             .show(ctx, |ui| {
                 let width: f32 = match &dialog {
+                    Dialog::Server { form, .. } if form.expanded => {
+                        ctx.content_rect().width() - 40.
+                    }
                     Dialog::Server { .. } => 620.,
                     Dialog::Preferences { .. } => 556.,
                     _ => 432.,
@@ -146,13 +220,27 @@ impl TerminalApp {
                     Dialog::Help => "键盘快捷键",
                     Dialog::Error(_) => "遇到问题",
                 };
-                heading(ui, p, title);
-                ui.spacing_mut().item_spacing.y = 5.;
+                if let Dialog::Server { form, .. } = &mut dialog {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    session_heading(ui, title, &mut form.expanded);
+                } else {
+                    heading(ui, p, title);
+                    ui.spacing_mut().item_spacing.y = 5.;
+                }
                 self.dialog_body(ctx, ui, p, &mut dialog);
             });
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
+            if session && let Some(Dialog::Preferences { parent, .. }) = &mut self.dialog {
+                *parent = Some(Box::new(dialog));
+            } else if let Dialog::Preferences {
+                parent: Some(parent),
+                ..
+            } = dialog
+            {
+                self.dialog = Some(*parent);
+            }
             ctx.request_repaint();
         }
     }
@@ -170,11 +258,15 @@ impl TerminalApp {
                 focus,
                 form,
             } => {
-                forms::connection(ui, p, draft, form, index.is_some(), focus);
+                forms::connection(ui, p, draft, form, index.is_some(), focus, error);
                 warning(ui, p, error);
                 let mut connect = false;
                 let mut save = false;
                 ui.horizontal(|ui| {
+                    if index.is_none() && ui.button("编辑默认设置…").clicked() {
+                        self.run(ctx, Command::Settings);
+                        ui.close();
+                    }
                     if let Some(i) = *index
                         && ui
                             .add(Button::new(RichText::new("删除…").color(p.danger)).frame(false))
@@ -184,11 +276,14 @@ impl TerminalApp {
                         ui.close();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        connect = primary(ui, p, "连接", vec2(79., 24.)).clicked();
-                        if !form.local {
-                            save = ui.add_sized([79., 24.], Button::new("保存")).clicked();
-                        }
-                        if ui.button("取消").clicked() {
+                        let ready = form.local || !draft.host.trim().is_empty();
+                        ui.add_enabled_ui(ready, |ui| {
+                            connect = primary(ui, p, "连接", vec2(79., 24.)).clicked();
+                            if !form.local {
+                                save = ui.add_sized([79., 24.], Button::new("保存")).clicked();
+                            }
+                        });
+                        if ui.add_sized([79., 24.], Button::new("取消")).clicked() {
                             ui.close();
                         }
                     });
@@ -201,6 +296,9 @@ impl TerminalApp {
                             return;
                         }
                         self.open(ctx, Target::Local(form.shell, path), None);
+                        if let Some(tab) = self.desk.active_tab_mut() {
+                            tab.custom_title = form.title.trim().into();
+                        }
                         ui.close();
                         return;
                     }
@@ -227,7 +325,9 @@ impl TerminalApp {
                     ui.close();
                 }
             }
-            Dialog::Preferences { draft, error, page } => {
+            Dialog::Preferences {
+                draft, error, page, ..
+            } => {
                 forms::preferences(ui, p, draft, page);
                 warning(ui, p, error);
                 if actions(ui, p, "应用设置") {

@@ -42,6 +42,7 @@ enum Dialog {
         draft: Settings,
         page: dialogs::Page,
         error: String,
+        parent: Option<Box<Dialog>>,
     },
     Rename {
         id: u64,
@@ -91,6 +92,7 @@ pub struct TerminalApp {
     preedit: String,
     blink_start: Instant,
     last_focus: Option<u64>,
+    click_input: Vec<Event>,
     title: String,
     reveal_tab: bool,
     quitting: bool,
@@ -141,6 +143,7 @@ impl TerminalApp {
             preedit: String::new(),
             blink_start: Instant::now(),
             last_focus: None,
+            click_input: Vec::new(),
             title: String::new(),
             reveal_tab: true,
             quitting: false,
@@ -331,7 +334,28 @@ impl TerminalApp {
             }
             return;
         }
-        if Self::editing(ctx) || !self.terminal_visible() {
+        if Self::editing(ctx)
+            || !self.terminal_visible()
+            || (self.docks.layout.bottom && self.docks.layout.sending && self.sender.focus)
+        {
+            return;
+        }
+        // A click and subsequent input can arrive in the same frame. Give editors
+        // first access. Only a hit on a terminal may claim the trailing events.
+        if let Some(edge) = raw
+            .events
+            .iter()
+            .rposition(|e| matches!(e, Event::PointerButton { .. } | Event::Touch { .. }))
+        {
+            if matches!(
+                raw.events[edge],
+                Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    ..
+                }
+            ) {
+                self.click_input.extend_from_slice(&raw.events[edge + 1..]);
+            }
             return;
         }
         let mut consume = false;
@@ -430,6 +454,7 @@ impl TerminalApp {
 
 impl eframe::App for TerminalApp {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        self.click_input.clear();
         self.keyboard(ctx, raw);
     }
 
@@ -473,6 +498,21 @@ impl eframe::App for TerminalApp {
 
         if let Some(cmd) = pending {
             self.run(ctx, cmd);
+        }
+        let events = std::mem::take(&mut self.click_input);
+        if !events.is_empty()
+            && let Some(id) = self.desk.active_id()
+            && ctx.read_response(screen::terminal_id(id)).is_some_and(|r| {
+                r.is_pointer_button_down_on() || r.clicked_by(egui::PointerButton::Primary)
+            })
+        {
+            self.keyboard(
+                ctx,
+                &mut egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+            );
         }
         self.dialogs(ctx, p);
         self.send_next(ctx);

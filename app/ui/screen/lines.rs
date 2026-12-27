@@ -142,10 +142,10 @@ pub(super) fn draw(
         }
         if info.wraps {
             paint.text(
-                pos2(m.area.right() - 1., y),
-                egui::Align2::RIGHT_CENTER,
+                pos2(m.area.right() + 4.5, y),
+                egui::Align2::CENTER_CENTER,
                 "↴",
-                font.clone(),
+                FontId::monospace(font.size.min(13.)),
                 hex(0x2b91af),
             );
         }

@@ -10,6 +10,10 @@ pub struct Server {
     pub user: String,
     pub port: String,
     pub identity: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +49,8 @@ impl Server {
             user: self.user.trim().into(),
             port: self.port.trim().into(),
             identity: self.identity.trim().into(),
+            group: self.group.trim().into(),
+            description: self.description.trim().into(),
         }
     }
 

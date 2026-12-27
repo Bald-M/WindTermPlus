@@ -104,7 +104,7 @@ impl Metrics {
     fn new(ui: &Ui, rect: Rect, font: &FontId, display: &Display<'_>) -> Self {
         let scale = ui.ctx().pixels_per_point();
         let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
-        let cell = vec2((glyph * scale).ceil() / scale, (font.size * 1.38).round());
+        let cell = vec2((glyph * scale).ceil() / scale, row_height(font.size));
         let mut area = rect;
         // Preserve usable input columns when a split becomes too narrow for both margins.
         let numbers = display.numbers && rect.width() >= cell.x * 18.;
@@ -167,6 +167,14 @@ mod pointer;
 
 const SCROLLBAR: f32 = 18.;
 
+pub(super) fn row_height(size: f32) -> f32 {
+    (size * 1.38).round()
+}
+
+pub(super) fn terminal_id(id: u64) -> egui::Id {
+    egui::Id::new(("terminal", id))
+}
+
 pub struct Display<'a> {
     pub timestamp: bool,
     pub numbers: bool,
@@ -189,18 +197,14 @@ pub fn show(
     let font = FontId::monospace(display.font_size);
     let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
-    let response = ui.interact(
-        rect,
-        ui.id().with(("terminal", id)),
-        Sense::click_and_drag(),
-    );
+    let response = ui.interact(rect, terminal_id(id), Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Panel, true, "终端窗格"));
     if display.enabled {
         pointer::interact(ui, &response, m, s);
     }
     let live = !s.exited();
     let (mut screen, blink, history, observed) = {
-        let term = s.grid.lock();
+        let mut term = s.grid.lock();
         let screen = Screen::capture(term.renderable_content(), p);
         let row = screen.cursor.point.line.0 + screen.offset as i32;
         let shown = screen
@@ -209,7 +213,7 @@ pub fn show(
             .map_or(0, |v| v.row + 1)
             .max((row + 1).max(0) as usize)
             .min(m.rows);
-        let observed = s.lines.observe(&term, shown);
+        let observed = s.lines.observe(&mut term, shown);
         (
             screen,
             term.cursor_style().blinking,
@@ -219,6 +223,11 @@ pub fn show(
     };
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
+    let track_inset = if observed.iter().any(|line| line.wraps) {
+        9.
+    } else {
+        1.
+    };
     let view = lines::draw(ui, &mut screen, observed, m, rect, &display, live);
     s.lines.sources = view.sources;
     let point = screen.cursor.point;
@@ -369,8 +378,11 @@ pub fn show(
             rect.top() + (rect.height() - height) * (1. - screen.offset as f32 / history as f32);
         paint.rect_filled(
             Rect::from_min_size(
-                pos2(m.area.right() + 1., y),
-                vec2((rect.right() - m.area.right() - 2.).max(1.), height),
+                pos2(m.area.right() + track_inset, y),
+                vec2(
+                    (rect.right() - m.area.right() - track_inset - 1.).max(1.),
+                    height,
+                ),
             ),
             0.,
             if p.dark { hex(0x454545) } else { hex(0xc6c6c6) },
