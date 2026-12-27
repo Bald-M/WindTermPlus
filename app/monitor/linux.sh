@@ -8,5 +8,5 @@ awk '/^cpu / { print; exit }' /proc/stat
 awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1, $2}' /proc/meminfo
 awk 'NR>2 { sub(/:/," "); if ($1!="lo") print "net", $1, $2, $10 }' /proc/net/dev
 ps -eo pid=,ppid=,rss=,pcpu=,comm= --sort=-pcpu 2>/dev/null |
-    awk -v me="$$" '$1!=me && $2!=me { print "proc", $3, $4, $5; if (++n==4) exit }'
+    awk -v me="$$" '$1!=me && $2!=me { $1="proc"; $2=""; print; if (++n==4) exit }'
 echo END

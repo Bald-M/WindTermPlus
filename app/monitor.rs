@@ -59,11 +59,15 @@ fn parse(output: &str) -> Option<Snapshot> {
                 s.network
                     .insert(name.to_string(), [number(tx)?, number(rx)?]);
             }
-            ["proc", rss, cpu, name] if s.processes.len() < 4 => {
+            ["proc", rss, cpu, name @ ..] if !name.is_empty() && s.processes.len() < 4 => {
                 s.processes.push((
                     number(rss)?,
                     cpu.to_string(),
-                    name.chars().filter(|c| !c.is_control()).take(24).collect(),
+                    name.join(" ")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(24)
+                        .collect(),
                 ));
             }
             ["END"] => {
@@ -129,6 +133,8 @@ fn probe(socket: &Path) -> Option<Snapshot> {
 pub struct Monitor {
     directory: Option<tempfile::TempDir>,
     pub open: bool,
+    pub hidden: bool,
+    waiting_since: Option<Instant>,
     pub failed: bool,
     pub sample: Option<Snapshot>,
     pub cpu: Option<f32>,
@@ -190,9 +196,15 @@ impl Monitor {
         };
         let socket = dir.path().join("mux");
         if !socket.exists() {
+            let start = self.waiting_since.get_or_insert_with(Instant::now);
+            if self.sample.is_some() || start.elapsed() >= Duration::from_secs(30) {
+                self.failed = true;
+                return;
+            }
             ctx.request_repaint_after(Duration::from_secs(1));
             return;
         }
+        self.waiting_since = None;
         self.next = Some(Instant::now() + INTERVAL);
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -248,6 +260,7 @@ impl Monitor {
     }
 
     pub fn retry(&mut self) {
+        self.waiting_since = None;
         self.failed = false;
         self.sample = None;
         self.rates.clear();
@@ -290,6 +303,28 @@ mod tests {
         assert_eq!(m.interface, "eth1");
         assert_eq!(m.rates.len(), 60);
         assert_eq!(m.latency.len(), 60);
+    }
+
+    #[test]
+    fn missing_socket_expires_and_retry_discards_old_metrics() {
+        let mut m = Monitor {
+            directory: Some(tempfile::tempdir().unwrap()),
+            ..Default::default()
+        };
+        let ctx = eframe::egui::Context::default();
+        m.poll(&ctx);
+        assert!(!m.failed);
+        m.waiting_since = Some(Instant::now() - Duration::from_secs(31));
+        m.poll(&ctx);
+        assert!(m.failed);
+        m.retry();
+        let sample = parse(&DATA.replace("4.5 server", "4.5 web server")).unwrap();
+        assert_eq!(sample.processes[0].2, "web server");
+        m.update(sample, INTERVAL);
+        m.poll(&ctx);
+        assert!(m.failed);
+        m.retry();
+        assert!(!m.failed && m.sample.is_none() && m.latency.is_empty());
     }
 
     #[test]

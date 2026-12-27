@@ -75,7 +75,7 @@ pub(super) fn show(ui: &mut Ui, p: Palette, rect: Rect, m: &mut Monitor) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if m.failed {
-                ui.label("采样失败，请检查 Linux /proc 和 SSH 通道权限。");
+                ui.label("采样失败，请检查 SSH 登录、通道权限和 Linux /proc。");
                 if ui.button("重试").clicked() {
                     m.retry();
                 }

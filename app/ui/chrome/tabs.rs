@@ -114,10 +114,11 @@ impl TerminalApp {
                 let label = super::super::resources::LABEL;
                 let toggle = hit(ui, area, label);
                 if toggle.clicked() {
-                    monitor.open ^= true;
+                    monitor.open = !monitor.open || monitor.hidden;
+                    monitor.hidden = false;
                     *pending = Some(Command::Focus(id));
                 }
-                if monitor.open || toggle.hovered() {
+                if (monitor.open && !monitor.hidden) || toggle.hovered() {
                     ui.painter().rect_filled(area, 3., p.selected);
                 }
                 text(ui, area.center(), Align2::CENTER_CENTER, label, 12., p.text);

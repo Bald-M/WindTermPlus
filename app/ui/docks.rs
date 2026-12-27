@@ -160,6 +160,20 @@ pub(super) fn split(
     }
 }
 
+pub(super) fn open_monitor(desk: &mut Workspace) -> Option<&mut crate::monitor::Monitor> {
+    let id = desk.current(Group::Main)?.active;
+    let pane = desk.panes.get_mut(&id)?;
+    if !pane.live() {
+        return None;
+    }
+    pane.session
+        .as_mut()
+        .ok()?
+        .monitor
+        .as_deref_mut()
+        .filter(|m| m.open)
+}
+
 impl TerminalApp {
     pub(super) fn work_area(
         &mut self,
@@ -202,15 +216,14 @@ impl TerminalApp {
         .enumerate()
         {
             let [upper, lower] = panels.map(|v| self.docks.layout.visible[v as usize]);
-            let resources = (side == 0)
-                .then(|| self.desk.current(Group::Main).map(|tab| tab.active))
-                .flatten()
-                .and_then(|id| self.desk.panes.get_mut(&id))
-                .filter(|pane| pane.live())
-                .and_then(|pane| pane.session.as_mut().ok())
-                .and_then(|session| session.monitor.as_deref_mut())
-                .filter(|monitor| monitor.open);
-            if resources.is_none() && !upper && !lower {
+            let resources = if side == 0 {
+                open_monitor(&mut self.desk)
+            } else {
+                None
+            };
+            if resources.as_ref().is_some_and(|m| m.hidden)
+                || (resources.is_none() && !upper && !lower)
+            {
                 continue;
             }
             let remaining = if side == 0 {
