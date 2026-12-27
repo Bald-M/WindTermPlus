@@ -132,9 +132,15 @@ impl TerminalApp {
                     Err(e) => return self.notify(e),
                 }
             }
-            if let Err(e) = self.save(ui.ctx(), next) {
-                self.notify(e);
-            } else if persistence_changed {
+            if let Some(path) = &self.path {
+                if let Err(e) = next.save_command_options(path, &self.cfg) {
+                    return self.notify(e);
+                }
+            } else {
+                self.notify("本次更改仅在当前窗口生效");
+            }
+            self.cfg = next;
+            if persistence_changed {
                 self.command_bar.saved = saved;
                 for draft in self.command_bar.drafts.values_mut() {
                     draft.recall = None;

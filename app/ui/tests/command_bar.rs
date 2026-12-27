@@ -161,6 +161,7 @@ fn on_disk_history_is_opt_in_and_never_backfills_memory_or_private_commands() {
     let file = dir.path().join("command-history.json");
     let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
     app.path = Some(path.clone());
+    app.cfg.save(&path).unwrap();
     click_label(&ctx, &mut app, "输入命令，回车执行");
     window_frame(
         &ctx,
@@ -216,6 +217,40 @@ fn on_disk_history_is_opt_in_and_never_backfills_memory_or_private_commands() {
             .unwrap()
             .contains("persistent")
     );
+}
+
+#[test]
+fn changing_paste_routing_preserves_other_windows_settings_and_unknown_profile_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    app.path = Some(path.clone());
+    // Another window saved a newer profile after this window started.
+    let mut expected = serde_json::json!({
+        "interface": {"style": "compact"},
+        "servers": [{"host":"test.invalid", "options":{"label":"other"}}],
+        "private_commands": true
+    });
+    std::fs::write(&path, expected.to_string()).unwrap();
+    click_label(&ctx, &mut app, "选项");
+    click_label(&ctx, &mut app, "终端粘贴先进入输入框");
+    expected["paste_to_command_bar"] = true.into();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+    assert!(app.cfg.paste_to_command_bar);
+    std::fs::write(&path, "{invalid").unwrap();
+    click_label(&ctx, &mut app, "终端粘贴先进入输入框");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{invalid");
+    assert!(app.cfg.paste_to_command_bar);
+    std::fs::remove_file(&path).unwrap();
+    app.cfg.servers.push(Server {
+        host: "deleted.invalid".into(),
+        ..Server::default()
+    });
+    click_label(&ctx, &mut app, "终端粘贴先进入输入框");
+    let updated = Settings::read(&path).unwrap();
+    assert!(updated.servers.is_empty());
+    assert!(!updated.paste_to_command_bar && !app.cfg.paste_to_command_bar);
 }
 
 #[test]
