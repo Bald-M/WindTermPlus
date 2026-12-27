@@ -98,33 +98,14 @@ impl History {
 
     fn change(&mut self, update: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
         if let Some(path) = &self.path {
-            // Lock a stable sibling: atomic replacement changes the history file's inode.
-            #[cfg(unix)]
-            let lock = {
-                use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-                let lock = open(
-                    path.with_extension("lock"),
-                    OFlags::CREATE
-                        | OFlags::WRONLY
-                        | OFlags::CLOEXEC
-                        | OFlags::NOFOLLOW
-                        | OFlags::NONBLOCK,
-                    Mode::RUSR | Mode::WUSR,
-                )
-                .map_err(|e| format!("无法打开命令历史锁 · {e}"))?;
-                flock(&lock, FlockOperation::NonBlockingLockExclusive)
-                    .map_err(|e| format!("命令历史未更新，无法获取写入锁 · {e}"))?;
-                lock
-            };
-            let mut entries = Self::read(path)?;
-            update(&mut entries);
-            let bytes = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
-            crate::settings::save_private(path, &bytes)
-                .map_err(|e| format!("无法保存命令历史 · {e}"))?;
-            // A concurrently spawned PTY can briefly inherit the descriptor before exec.
-            #[cfg(unix)]
-            let _ = rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock);
-            self.entries = entries;
+            self.entries = crate::settings::with_write_lock(path, "命令历史", || {
+                let mut entries = Self::read(path)?;
+                update(&mut entries);
+                let bytes = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
+                crate::settings::save_private(path, &bytes)
+                    .map_err(|e| format!("无法保存命令历史 · {e}"))?;
+                Ok(entries)
+            })?;
         } else {
             update(&mut self.entries);
         }
