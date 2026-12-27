@@ -724,7 +724,14 @@ fn resizing_and_visiting_defaults_keep_the_connection_draft() {
     let defaults = label_rect(&enlarged, "编辑默认设置…").unwrap().center();
     window_click(&ctx, &mut app, defaults);
     assert!(matches!(&app.dialog, Some(Dialog::Preferences { .. })));
+    activate(&ctx, &mut app, "关闭");
+    assert!(matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host=="host.test"));
+    activate(&ctx, &mut app, "编辑默认设置…");
+    activate(&ctx, &mut app, "外观");
+    activate(&ctx, &mut app, "dige-black");
+    activate(&ctx, &mut app, "dige-white");
     activate(&ctx, &mut app, "取消");
+    assert_eq!(app.cfg.theme, crate::settings::Theme::Dark);
     assert!(matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host=="host.test"));
     activate(&ctx, &mut app, "取消");
     assert!(app.dialog.is_none());
@@ -796,10 +803,70 @@ fn preferences_select_a_page_without_changing_live_settings_before_apply() {
     let before = app.cfg.clone();
     app.run(&ctx, Command::Settings);
     activate(&ctx, &mut app, "外观");
+    let closed = modal_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&closed, "dige-black").is_some());
+    assert!(label_rect(&closed, "dige-white").is_none());
+    assert!(label_rect(&closed, "窗口不透明度:(W)").is_some());
+    activate(&ctx, &mut app, "dige-black");
     activate(&ctx, &mut app, "dige-white");
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::Preferences { draft, .. }) if draft.theme == crate::settings::Theme::Light
+    ));
+    assert_eq!(app.cfg, before);
     activate(&ctx, &mut app, "取消");
     assert_eq!(app.cfg, before);
     assert!(app.dialog.is_none());
+}
+
+#[test]
+fn preferences_navigation_matches_the_mac_window_and_preserves_group_state() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::Settings);
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    for (label, x, y) in [
+        ("外观", 325., 117.),
+        ("命令历史", 345., 285.),
+        ("插入符", 345., 381.),
+        ("字体", 345., 405.),
+        ("快捷栏", 345., 525.),
+    ] {
+        let rect = label_rect(&out, label).expect(label);
+        assert!(
+            (rect.left() - x).abs() < 4. && (rect.center().y - y).abs() < 4.,
+            "{label} at {rect:?}"
+        );
+    }
+    window_click(&ctx, &mut app, egui::pos2(312., 333.));
+    let collapsed = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&collapsed, "插入符").is_none());
+    assert!(label_rect(&collapsed, "快捷栏").is_some());
+    window_click(&ctx, &mut app, egui::pos2(312., 333.));
+    window_click(&ctx, &mut app, egui::pos2(360., 381.));
+    let cursor = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&cursor, "闪烁").is_some());
+    assert!(label_rect(&cursor, "关闭").is_some());
+}
+
+#[test]
+fn applying_the_theme_from_a_small_preferences_window_saves_the_selected_value() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    let (ctx, mut app) = desk("/bin/cat", &[], temp.path().into());
+    app.path = Some(path.clone());
+    app.cfg.start_dir = temp.path().to_string_lossy().into_owned();
+    app.run(&ctx, Command::Settings);
+    activate(&ctx, &mut app, "外观");
+    activate(&ctx, &mut app, "dige-black");
+    activate(&ctx, &mut app, "dige-white");
+    assert!(!path.exists());
+    activate(&ctx, &mut app, "应用设置");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.cfg.theme, crate::settings::Theme::Light);
+    assert_eq!(Settings::read(&path).unwrap(), app.cfg);
 }
 
 fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Path) -> u64 {

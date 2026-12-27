@@ -214,26 +214,30 @@ impl Smoke {
                 Some("preferences")
             }
             ("light", 2) => {
+                click(events, 345., 117.);
+                Some("appearance")
+            }
+            ("light", 3) => {
                 events.push(esc);
                 None
             }
-            ("light", 3) => {
+            ("light", 4) => {
                 events.push(key(Key::Slash, cmd));
                 Some("shortcuts")
             }
-            ("light", 4) => {
+            ("light", 5) => {
                 events.push(esc);
                 None
             }
-            ("light", 5) => {
+            ("light", 6) => {
                 events.push(key(Key::T, cmd));
                 None
             }
-            ("light", 6) => {
+            ("light", 7) => {
                 line("echo '你好，WindTermPlus'");
                 Some("light-active")
             }
-            ("light", 7) => {
+            ("light", 8) => {
                 events.push(key(Key::D, cmd));
                 Some("light-split")
             }
@@ -378,7 +382,7 @@ impl eframe::App for Smoke {
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
                 "reference" => 23,
-                "light" => 8,
+                "light" => 9,
                 "demo" => 12,
                 "error" => 2,
                 "denied" => 4,

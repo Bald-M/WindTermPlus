@@ -184,51 +184,61 @@ impl TerminalApp {
             return;
         };
         let session = matches!(dialog, Dialog::Server { .. });
+        let preferences = matches!(dialog, Dialog::Preferences { .. });
         let mut margin = Margin::same(9);
         if session {
             margin.top = 0;
         }
-        let frame = Frame::window(&ctx.style()).inner_margin(margin);
+        let mut frame = Frame::window(&ctx.style()).inner_margin(margin);
         let id = egui::Id::new(("dialog", std::mem::discriminant(&dialog)));
-        let area = egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
-        let response = egui::Modal::new(id)
-            .area(area)
-            .frame(frame)
-            .show(ctx, |ui| {
-                let width: f32 = match &dialog {
-                    Dialog::Server { form, .. } if form.expanded => {
-                        ctx.content_rect().width() - 40.
-                    }
-                    Dialog::Server { .. } => 620.,
-                    Dialog::Preferences { .. } => 556.,
-                    _ => 432.,
-                };
-                ui.set_width(width.min(ctx.content_rect().width() - 32.));
-                let title = match &dialog {
-                    Dialog::Server { index: Some(_), .. } => "会话设置",
-                    Dialog::Server { .. } => "新建会话",
-                    Dialog::Preferences { .. } => "终端设置",
-                    Dialog::Rename { .. } => "重命名标签页",
-                    Dialog::Paste { .. } => "确认粘贴到终端",
-                    Dialog::Transfer { .. } => "SFTP 文件传输",
-                    Dialog::Delete(_) => "删除保存的连接",
-                    Dialog::Disconnect(_) => "断开会话",
-                    Dialog::ConfirmClose(None) => "退出 WindTermPlus",
-                    Dialog::ConfirmClose(Some((_, true))) => "关闭标签页",
-                    Dialog::ConfirmClose(Some(_)) => "关闭当前窗格",
-                    Dialog::Focus(_) => "专注模式",
-                    Dialog::Help => "键盘快捷键",
-                    Dialog::Error(_) => "遇到问题",
-                };
-                if let Dialog::Server { form, .. } = &mut dialog {
-                    ui.spacing_mut().item_spacing.y = 0.;
-                    session_heading(ui, title, &mut form.expanded);
-                } else {
-                    heading(ui, p, title);
-                    ui.spacing_mut().item_spacing.y = 5.;
-                }
-                self.dialog_body(ctx, ui, p, &mut dialog);
-            });
+        let mut area =
+            egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
+        let mut modal = egui::Modal::new(id);
+        if preferences {
+            // This titleless panel is centered on the full macOS window, including its title bar.
+            let offset = (ctx.content_rect().height() - 570.).clamp(0., 28.) / 2.;
+            area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
+            frame = frame.corner_radius(10).stroke(egui::Stroke::NONE);
+            if !p.dark {
+                modal =
+                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(180, 180, 180, 172));
+            }
+        }
+        let response = modal.area(area).frame(frame).show(ctx, |ui| {
+            let width: f32 = match &dialog {
+                Dialog::Server { form, .. } if form.expanded => ctx.content_rect().width() - 40.,
+                Dialog::Server { .. } => 620.,
+                Dialog::Preferences { .. } => 558.,
+                _ => 432.,
+            };
+            ui.set_width(width.min(ctx.content_rect().width() - 32.));
+            let title = match &dialog {
+                Dialog::Server { index: Some(_), .. } => "会话设置",
+                Dialog::Server { .. } => "新建会话",
+                Dialog::Preferences { .. } => "",
+                Dialog::Rename { .. } => "重命名标签页",
+                Dialog::Paste { .. } => "确认粘贴到终端",
+                Dialog::Transfer { .. } => "SFTP 文件传输",
+                Dialog::Delete(_) => "删除保存的连接",
+                Dialog::Disconnect(_) => "断开会话",
+                Dialog::ConfirmClose(None) => "退出 WindTermPlus",
+                Dialog::ConfirmClose(Some((_, true))) => "关闭标签页",
+                Dialog::ConfirmClose(Some(_)) => "关闭当前窗格",
+                Dialog::Focus(_) => "专注模式",
+                Dialog::Help => "键盘快捷键",
+                Dialog::Error(_) => "遇到问题",
+            };
+            if let Dialog::Server { form, .. } = &mut dialog {
+                ui.spacing_mut().item_spacing.y = 0.;
+                session_heading(ui, title, &mut form.expanded);
+            } else if preferences {
+                ui.spacing_mut().item_spacing.y = 0.;
+            } else {
+                heading(ui, p, title);
+                ui.spacing_mut().item_spacing.y = 5.;
+            }
+            self.dialog_body(ctx, ui, p, &mut dialog);
+        });
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
@@ -328,9 +338,25 @@ impl TerminalApp {
             Dialog::Preferences {
                 draft, error, page, ..
             } => {
-                forms::preferences(ui, p, draft, page);
+                forms::preferences(ui, p, draft, page, error);
                 warning(ui, p, error);
-                if actions(ui, p, "应用设置") {
+                let changed = *draft != self.cfg;
+                let apply = ui
+                    .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = if changed { "应用设置" } else { "关闭" };
+                        let submit = primary(ui, p, label, vec2(80., 24.)).clicked();
+                        if (!changed && submit) || (changed && ui.button("取消").clicked()) {
+                            ui.close();
+                        }
+                        if *page == Page::Appearance {
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.colored_label(p.amber, "语言和窗口不透明度为只读项");
+                            });
+                        }
+                        submit && changed
+                    })
+                    .inner;
+                if apply {
                     let path = expand_home(draft.start_dir.trim());
                     if !path.is_absolute() || !path.is_dir() {
                         *error = "请选择存在的目录或使用绝对路径".into();
@@ -555,6 +581,12 @@ mod tests {
     fn settings_can_be_applied_at_minimum_height() {
         let (ctx, mut app) = setup();
         app.run(&ctx, Command::Settings);
+        assert!(visible(&ctx, &mut app, 440., "关闭"));
+        let Some(Dialog::Preferences { draft, .. }) = &mut app.dialog else {
+            panic!("settings editor closed unexpectedly");
+        };
+        draft.font_size += 1.;
         assert!(visible(&ctx, &mut app, 440., "应用设置"));
+        assert!(visible(&ctx, &mut app, 440., "取消"));
     }
 }

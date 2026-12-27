@@ -168,7 +168,8 @@ pub(in crate::ui::dialogs) fn connection(
         available.min(531.)
     }) - if error.is_empty() { 0. } else { 44. };
     let mut page = form.page;
-    columns(ui, p, height, &mut page, &pages, |ui, page| {
+    let tree = vec2((ui.available_width() / 3.).round(), height);
+    columns(ui, p, tree, &mut page, &pages, |ui, page| {
         match page {
             Keyboard => return shortcuts(ui, p),
             Terminal => {
