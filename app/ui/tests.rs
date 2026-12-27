@@ -364,6 +364,88 @@ fn click_and_paste_in_one_frame_belong_to_the_new_editor() {
 }
 
 #[test]
+fn terminal_input_before_during_and_after_a_click_stays_in_order() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let mut batch = click_and_type(
+        egui::pos2(420., 600.),
+        vec![Event::Text("after".into()), enter()],
+    );
+    batch.insert(2, Event::Text("during-".into()));
+    batch.insert(0, Event::Text("before-".into()));
+    window_frame(&ctx, &mut app, batch);
+    wait_for_text(&app, "after");
+    assert!(app.active().unwrap().text().contains("before-during-after"));
+    let pos = egui::pos2(420., 600.);
+    let mut batch = click_and_type(pos, vec![Event::Text("first-".into())]);
+    batch.extend(click_and_type(
+        pos,
+        vec![Event::Text("second".into()), enter()],
+    ));
+    window_frame(&ctx, &mut app, batch);
+    wait_for_text(&app, "second");
+    assert!(app.active().unwrap().text().contains("first-second"));
+}
+
+#[test]
+fn text_before_a_filter_click_never_moves_to_the_new_editor() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let mut batch = click_and_type(egui::pos2(1050., 72.), vec![Event::Paste("filter".into())]);
+    batch.insert(0, Event::Text("prior".into()));
+    window_frame(&ctx, &mut app, batch);
+    assert_eq!(app.docks.filters[docks::Panel::Sessions as usize], "filter");
+    wait_for_text(&app, "prior");
+    assert!(!app.active().unwrap().text().contains("filter"));
+}
+
+#[test]
+fn small_type_does_not_hide_the_terminal_at_the_toolbar_threshold() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.docks.layout.bottom = false;
+    app.run(&ctx, Command::New);
+    app.run(&ctx, Command::Split(Axis::Down));
+    let id = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
+        Launch {
+            program: "/bin/cat".into(),
+            args: vec![],
+            cwd: std::env::temp_dir(),
+        },
+        size(100, 24),
+        &app.cfg,
+        &ctx,
+    );
+    send(&ctx, &mut app, vec![Event::Text("Q".into())]);
+    wait_for_text(&app, "Q");
+    for (theme, chrome_height) in [
+        (crate::settings::Theme::Dark, 84.),
+        (crate::settings::Theme::Light, 94.),
+    ] {
+        theme::apply(&ctx, theme);
+        for (size, row) in [(10., 14.), (11., 15.)] {
+            app.cfg.font_size = size;
+            let Node::Split { fraction, .. } = &mut app.desk.active_tab_mut().unwrap().root else {
+                unreachable!()
+            };
+            *fraction = 1. - (chrome_height + row) / 650.;
+            for _ in 0..2 {
+                window_frame(&ctx, &mut app, vec![]);
+            }
+            let out = window_frame(&ctx, &mut app, vec![]);
+            assert!(
+                label_rect(&out, "Q").is_some(),
+                "missing active pane at {size} pt in {theme:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn clicking_a_different_terminal_routes_batched_paste_and_ime_only_there() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());

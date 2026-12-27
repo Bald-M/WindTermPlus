@@ -128,7 +128,7 @@ impl TerminalApp {
         }
         let can_type = self.dialog.is_none() && !egui::Popup::is_any_open(&ctx);
         for (ordinal, (id, rect)) in regions.into_iter().enumerate() {
-            if rect.height() < 16. || rect.width() < 20. {
+            if rect.height() < row || rect.width() < 20. {
                 continue;
             }
             let active = self.desk.active_id() == Some(id);
@@ -172,7 +172,7 @@ impl TerminalApp {
                 }
                 body.min.y += 26.;
             }
-            if body.height() < 16. || body.width() < 20. {
+            if body.height() < row || body.width() < 20. {
                 continue;
             }
             let status = match &pane.session {
@@ -194,7 +194,7 @@ impl TerminalApp {
                 if ui.place(retry, egui::Button::new("重新打开")).clicked() {
                     *pending = Some(Command::Reconnect(id));
                 }
-                if body.height() < 16. {
+                if body.height() < row {
                     continue;
                 }
             }

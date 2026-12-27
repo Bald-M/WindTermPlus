@@ -92,7 +92,7 @@ pub struct TerminalApp {
     preedit: String,
     blink_start: Instant,
     last_focus: Option<u64>,
-    click_input: Vec<Event>,
+    click_input: Vec<(egui::Pos2, Event)>,
     title: String,
     reveal_tab: bool,
     quitting: bool,
@@ -340,26 +340,48 @@ impl TerminalApp {
         {
             return;
         }
-        // A click and subsequent input can arrive in the same frame. Give editors
-        // first access. Only a hit on a terminal may claim the trailing events.
-        if let Some(edge) = raw
-            .events
-            .iter()
-            .rposition(|e| matches!(e, Event::PointerButton { .. } | Event::Touch { .. }))
-        {
-            if matches!(
-                raw.events[edge],
-                Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    ..
-                }
-            ) {
-                self.click_input.extend_from_slice(&raw.events[edge + 1..]);
-            }
-            return;
-        }
+        // Process the prefix at the old focus. After a press, egui resolves the
+        // new focus. A release in the same gesture must not discard typed text.
+        let mut pointer = false;
+        let mut primary = None;
         let mut consume = false;
         raw.events.retain(|event| {
+            match event {
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    ..
+                } => {
+                    if !pointer || *pressed {
+                        primary = (*button == egui::PointerButton::Primary).then_some(*pos);
+                    }
+                    pointer = true;
+                }
+                Event::Touch { .. } => {
+                    pointer = true;
+                    primary = None;
+                }
+                _ => (),
+            }
+            let is_input = matches!(
+                event,
+                Event::Key { .. }
+                    | Event::Text(_)
+                    | Event::Ime(_)
+                    | Event::Copy
+                    | Event::Cut
+                    | Event::Paste(_)
+            );
+            if pointer {
+                if let Some(pos) = primary
+                    && is_input
+                    && !consume
+                {
+                    self.click_input.push((pos, event.clone()));
+                }
+                return true;
+            }
             if !consume {
                 match event {
                     Event::Key {
@@ -403,17 +425,9 @@ impl TerminalApp {
                     _ => (),
                 }
             }
-            !matches!(
-                event,
-                Event::Key { .. }
-                    | Event::Text(_)
-                    | Event::Ime(_)
-                    | Event::Copy
-                    | Event::Cut
-                    | Event::Paste(_)
-            )
+            !is_input
         });
-        if !consume && !raw.dropped_files.is_empty() {
+        if !pointer && !consume && !raw.dropped_files.is_empty() {
             self.insert_paths(
                 raw.dropped_files
                     .iter()
@@ -499,13 +513,19 @@ impl eframe::App for TerminalApp {
         if let Some(cmd) = pending {
             self.run(ctx, cmd);
         }
-        let events = std::mem::take(&mut self.click_input);
-        if !events.is_empty()
+        let queued = std::mem::take(&mut self.click_input);
+        if !queued.is_empty()
             && let Some(id) = self.desk.active_id()
-            && ctx.read_response(screen::terminal_id(id)).is_some_and(|r| {
-                r.is_pointer_button_down_on() || r.clicked_by(egui::PointerButton::Primary)
-            })
+            && let Some(response) = ctx.read_response(screen::terminal_id(id))
+            && (response.is_pointer_button_down_on()
+                || response.clicked_by(egui::PointerButton::Primary))
         {
+            // A double-click can carry several text events. Never replay events
+            // associated with a different widget or pane at the final target.
+            let events = queued
+                .into_iter()
+                .filter_map(|(pos, event)| response.interact_rect.contains(pos).then_some(event))
+                .collect();
             self.keyboard(
                 ctx,
                 &mut egui::RawInput {
