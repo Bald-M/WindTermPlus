@@ -1,6 +1,6 @@
 //! Advanced, per-session overrides. Leaving an OpenSSH option unset preserves
 //! the user's existing host configuration, including its stricter policies.
-use super::{Protocol, Server};
+use super::{Protocol, Server, UiError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +79,6 @@ pub struct TerminalOptions {
     pub wrap: bool,
     pub new_line: bool,
     pub cursor_keys: bool,
-    pub keypad: bool,
     pub backspace: KeyAction,
     pub delete: KeyAction,
     pub scrollback: Option<usize>,
@@ -127,7 +126,6 @@ impl Default for TerminalOptions {
             wrap: true,
             new_line: false,
             cursor_keys: false,
-            keypad: false,
             backspace: KeyAction::Automatic,
             delete: KeyAction::Automatic,
             scrollback: None,
@@ -143,7 +141,7 @@ impl Default for TerminalOptions {
 }
 
 impl SessionOptions {
-    pub(crate) fn validate_jump_host(alias: &str, lang: crate::Language) -> Result<(), String> {
+    pub(crate) fn validate_jump_host(alias: &str) -> Result<(), UiError> {
         // Only accept a single host alias. In particular, never pass a
         // proxy command, SSH expansion token, or shell expression.
         if alias.is_empty()
@@ -152,12 +150,10 @@ impl SessionOptions {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         {
-            return Err(lang
-                .pick(
-                    "Enter a valid jump host name or SSH alias.",
-                    "请输入有效的跳板机名称或 SSH 别名。",
-                )
-                .into());
+            return Err(UiError::new(
+                "Enter a valid jump host name or SSH alias.",
+                "请输入有效的跳板机名称或 SSH 别名。",
+            ));
         }
         Ok(())
     }
@@ -166,12 +162,7 @@ impl SessionOptions {
         *self == Self::default()
     }
 
-    pub(super) fn append(
-        &self,
-        args: &mut Vec<String>,
-        protocol: Protocol,
-        lang: crate::Language,
-    ) -> Result<(), String> {
+    pub(super) fn append(&self, args: &mut Vec<String>, protocol: Protocol) -> Result<(), UiError> {
         let mut option = |value: String| args.extend(["-o".into(), value]);
         for (allowed, name) in [
             (self.password, "PasswordAuthentication"),
@@ -196,7 +187,7 @@ impl SessionOptions {
             option(format!("ConnectTimeout={value}"));
         }
         if let Some(alias) = &self.jump_host {
-            Self::validate_jump_host(alias, lang)?;
+            Self::validate_jump_host(alias)?;
             args.extend(["-J".into(), alias.clone()]);
         }
         if protocol == Protocol::Sftp && self.preserve_times {

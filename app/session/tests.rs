@@ -2,7 +2,12 @@ use super::*;
 use std::time::{Duration, Instant};
 
 fn shell(script: &str) -> Session {
+    profiled_shell(script, Default::default())
+}
+
+fn profiled_shell(script: &str, profile: crate::TerminalOptions) -> Session {
     let cmd = Launch {
+        profile,
         program: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
         cwd: std::env::temp_dir(),
@@ -63,6 +68,7 @@ fn paste_preserves_brackets_without_allowing_embedded_end_sequence() {
 #[test]
 fn a_real_session_can_find_literal_text_in_scrollback() {
     let cmd = Launch {
+        profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
@@ -93,6 +99,7 @@ fn sftp_roundtrip_through_a_local_subsystem() {
     let payload = b"windterm plus\0\xff\r\n";
     std::fs::write(&file, payload).unwrap();
     let cmd = Launch {
+        profile: Default::default(),
         program: "/usr/bin/sftp".into(),
         args: vec![
             "-F".into(),
@@ -130,6 +137,7 @@ fn sftp_roundtrip_through_a_local_subsystem() {
 fn interactive_readline_preserves_multibyte_characters() {
     let dir = tempfile::tempdir().unwrap();
     let launch = Launch {
+        profile: Default::default(),
         program: "/usr/bin/env".into(),
         args: vec![
             format!("HOME={}", dir.path().display()),
@@ -164,6 +172,7 @@ fn scrollback_retention_is_bounded_under_heavy_output() {
         ..Settings::default()
     };
     let launch = Launch {
+        profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
@@ -183,7 +192,7 @@ fn scrollback_retention_is_bounded_under_heavy_output() {
 #[test]
 fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     let temp = tempfile::tempdir().unwrap();
-    let launch=Launch{program:"/bin/sh".into(),args:vec!["-c".into(),r#"export HOME="$PWD"; echo BEFORE; /usr/bin/vim -Nu NONE -n -i NONE -U NONE sample.txt; echo AFTER"#.into()],cwd:temp.path().into()};
+    let launch=Launch{profile:Default::default(),program:"/bin/sh".into(),args:vec!["-c".into(),r#"export HOME="$PWD"; echo BEFORE; /usr/bin/vim -Nu NONE -n -i NONE -U NONE sample.txt; echo AFTER"#.into()],cwd:temp.path().into()};
     let mut session = Session::spawn(
         launch,
         size(88, 22),
@@ -208,6 +217,7 @@ fn vim_uses_the_alternate_screen_and_restores_the_shell() {
 #[test]
 fn control_c_interrupts_the_foreground_job() {
     let cmd = Launch {
+        profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
@@ -253,6 +263,7 @@ fn sftp_transfer_form_handles_spaces_globs_and_quotes_literally() {
         remote: remote.clone(),
     };
     let launch = Launch {
+        profile: Default::default(),
         program: "/usr/bin/sftp".into(),
         args: vec![
             "-F".into(),
@@ -305,14 +316,12 @@ fn terminal_overrides_survive_a_preferences_update_and_do_not_leak_into_another_
         wrap: false,
         new_line: true,
         cursor_keys: true,
-        keypad: true,
         separators: Some("=:".into()),
         backspace: crate::KeyAction::Backspace,
         delete: crate::KeyAction::Delete,
         ..Default::default()
     };
-    let mut session = shell("cat");
-    session.set_profile(&Settings::default(), opts);
+    let session = profiled_shell("cat", opts);
     session.reconfigure(&Settings {
         font_size: 18.,
         ..Default::default()
@@ -321,9 +330,9 @@ fn terminal_overrides_survive_a_preferences_update_and_do_not_leak_into_another_
     assert!(
         session
             .mode()
-            .contains(TermMode::APP_CURSOR | TermMode::APP_KEYPAD | TermMode::LINE_FEED_NEW_LINE)
+            .contains(TermMode::APP_CURSOR | TermMode::LINE_FEED_NEW_LINE)
     );
-    assert_eq!(session.grid.lock().semantic_escape_chars(), "=:");
+    assert_eq!(session.grid.lock().semantic_escape_chars(), " \t=:");
     assert_eq!(
         session.key(egui::Key::Backspace, egui::Modifiers::NONE),
         [8]
@@ -349,4 +358,34 @@ fn terminal_overrides_survive_a_preferences_update_and_do_not_leak_into_another_
         other.key(egui::Key::Delete, egui::Modifiers::NONE),
         b"\x1b[3~"
     );
+}
+
+#[test]
+fn the_child_can_override_initial_modes_from_its_first_write() {
+    let mut s = profiled_shell(
+        r"printf '\033[?7h\033[?1lREADY'; read -r value",
+        crate::TerminalOptions {
+            wrap: false,
+            cursor_keys: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut s, |s| s.text().contains("READY"));
+    s.reconfigure(&Settings::default());
+    assert!(s.mode().contains(TermMode::LINE_WRAP));
+    assert!(!s.mode().contains(TermMode::APP_CURSOR));
+}
+
+#[test]
+fn custom_punctuation_keeps_spaces_as_semantic_selection_boundaries() {
+    let mut s = shell("printf 'alpha beta/gamma'; read -r value");
+    wait(&mut s, |s| s.text().contains("alpha beta/gamma"));
+    s.profile.separators = Some("/".into());
+    s.reconfigure(&Settings::default());
+    s.grid.lock().selection = Some(Selection::new(
+        SelectionType::Semantic,
+        Point::new(Line(0), Column(7)),
+        Side::Left,
+    ));
+    assert_eq!(s.copy().as_deref(), Some("beta"));
 }

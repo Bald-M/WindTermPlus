@@ -81,26 +81,24 @@ pub(super) fn mode(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         false,
         s.note(),
     );
-    for (y, caption, option) in [
-        (
-            129.,
-            l.pick("Cursor Keys mode (DECCKM):", "方向键模式 (DECCKM):"),
-            &mut o.cursor_keys,
-        ),
-        (
-            181.,
-            l.pick("Numeric keypad mode (DECNKM):", "数字键盘模式 (DECNKM):"),
-            &mut o.keypad,
-        ),
-    ] {
-        s.caption(0., y, caption);
-        if let Some(idx) = s.choices(
-            y + 14.,
-            &[l.pick("&Normal", "普通"), l.pick("&Application", "应用")],
-            usize::from(*option),
-        ) {
-            *option = idx == 1;
-        }
+    let modes = [l.pick("&Normal", "普通"), l.pick("&Application", "应用")];
+    s.caption(
+        0.,
+        129.,
+        l.pick("Cursor Keys mode (DECCKM):", "方向键模式 (DECCKM):"),
+    );
+    if let Some(idx) = s.choices(143., &modes, usize::from(o.cursor_keys)) {
+        o.cursor_keys = idx == 1;
+    }
+    s.caption(
+        0.,
+        181.,
+        l.pick("Numeric keypad mode (DECNKM):", "数字键盘模式 (DECNKM):"),
+    );
+    let width = (s.width() + 6.) / 2.;
+    for (i, label) in modes.iter().enumerate() {
+        s.locked_radio(s.row((i as f32 * width).round(), 195., width - 6.), label, i == 0,
+            l.pick("Read-only. The input system does not distinguish the numeric keypad from the number row.", "只读。当前输入系统无法区分数字小键盘和主键盘数字键。"));
     }
 }
 

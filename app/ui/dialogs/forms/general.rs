@@ -106,7 +106,14 @@ fn destination(s: &mut Sheet<'_>, draft: &mut Server, focus: &mut bool) {
     }
 }
 
-fn groups(s: &mut Sheet<'_>, r: Rect, group: &mut String, existing: &[String], hint: &str) {
+fn groups(
+    s: &mut Sheet<'_>,
+    r: Rect,
+    group: &mut String,
+    existing: &[String],
+    hint: &str,
+    focus: bool,
+) {
     s.field_background(r);
     let input = r
         .with_max_x(r.right() - 18.)
@@ -122,6 +129,9 @@ fn groups(s: &mut Sheet<'_>, r: Rect, group: &mut String, existing: &[String], h
             .min_size(input.size())
             .desired_width(input.width()),
     );
+    if focus {
+        response.request_focus();
+    }
     controls::outline(
         s.ui,
         r,
@@ -278,7 +288,14 @@ pub(super) fn session(
             ),
         );
     } else {
-        groups(s, group, &mut draft.group, &form.groups, hint);
+        groups(
+            s,
+            group,
+            &mut draft.group,
+            &form.groups,
+            hint,
+            std::mem::take(&mut form.focus_group),
+        );
     }
     for (dy, name, value) in [
         (88., l.pick("&Term:", "终端:(T)"), "xterm-256color"),
@@ -337,13 +354,19 @@ fn description(s: &mut Sheet<'_>, draft: &mut Server, y: f32, local: bool) {
     let desc = desc.with_max_y(desc.top() + 96.);
     s.field_background(desc);
     if !local {
-        s.ui.put(
-            desc.shrink(4.),
-            TextEdit::multiline(&mut draft.description)
-                .desired_width(desc.width() - 8.)
-                .frame(false)
-                .char_limit(1024),
-        );
+        let inner = desc.shrink(4.);
+        let mut editor = crate::ui::widgets::sub_ui(s.ui, inner, "description");
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut editor, |ui| {
+                ui.add(
+                    TextEdit::multiline(&mut draft.description)
+                        .desired_width(ui.available_width())
+                        .min_size(egui::vec2(0., inner.height()))
+                        .frame(false)
+                        .char_limit(1024),
+                );
+            });
     } else {
         s.explain(desc, s.note());
     }

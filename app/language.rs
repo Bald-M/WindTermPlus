@@ -38,3 +38,35 @@ macro_rules! local_format {
     };
 }
 pub(crate) use local_format;
+
+/// Persistent errors are translated at display time, without repeating a
+/// failed connection, directory scan or other operation after a locale change.
+#[derive(Debug)]
+pub(crate) struct UiError {
+    english: &'static str,
+    chinese: &'static str,
+    detail: Option<String>,
+}
+
+impl UiError {
+    pub fn new(english: &'static str, chinese: &'static str) -> Self {
+        Self {
+            english,
+            chinese,
+            detail: None,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl ToString) -> Self {
+        self.detail = Some(detail.to_string());
+        self
+    }
+
+    pub fn text(&self, lang: Language) -> String {
+        let message = lang.pick(self.english, self.chinese);
+        match &self.detail {
+            Some(detail) => format!("{message} · {detail}"),
+            None => message.to_owned(),
+        }
+    }
+}

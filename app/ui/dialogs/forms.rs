@@ -68,6 +68,7 @@ pub(in crate::ui) struct ConnectionForm {
     pub directory: String,
     pub title: String,
     pub expanded: bool,
+    pub focus_group: bool,
     platform: crate::connection::Platform,
 }
 
@@ -101,6 +102,7 @@ impl ConnectionForm {
             directory: cfg.start_dir.clone(),
             title: String::new(),
             expanded: false,
+            focus_group: false,
             platform: crate::connection::Platform::HOST,
         }
     }

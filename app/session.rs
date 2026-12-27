@@ -1,6 +1,7 @@
 pub(crate) mod lines;
 pub(crate) const TERM: &str = "xterm-256color";
 use crate::connection::Launch;
+use crate::language::UiError;
 use crate::settings::{Cursor, Settings};
 use alacritty_terminal::{
     Term,
@@ -80,11 +81,17 @@ fn cursor_shape(cursor: Cursor) -> CursorShape {
     }
 }
 
-fn config(settings: &Settings) -> Config {
-    let shape = cursor_shape(settings.cursor);
+fn config(settings: &Settings, profile: &crate::TerminalOptions) -> Config {
+    let shape = cursor_shape(profile.cursor.unwrap_or(settings.cursor));
+    let punctuation = profile
+        .separators
+        .as_deref()
+        .unwrap_or(crate::TerminalOptions::WORD_SEPARATORS);
     Config {
-        semantic_escape_chars: format!(" \t{}", crate::TerminalOptions::WORD_SEPARATORS),
-        scrolling_history: settings.scrollback,
+        semantic_escape_chars: format!(" \t{punctuation}"),
+        scrolling_history: profile
+            .scrollback
+            .map_or(settings.scrollback, |n| n.clamp(100, 100_000)),
         default_cursor_style: CursorStyle {
             shape,
             blinking: settings.blink,
@@ -132,8 +139,7 @@ impl Session {
         dim: WindowSize,
         settings: &Settings,
         ctx: &egui::Context,
-    ) -> Result<Self, String> {
-        let lang = settings.language;
+    ) -> Result<Self, UiError> {
         let mut options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -168,20 +174,24 @@ impl Session {
             events: sender,
             closed: closed.clone(),
         };
-        let grid = Arc::new(FairMutex::new(Term::new(
-            config(settings),
+        let mut grid = Term::new(
+            config(settings, &cmd.profile),
             &Viewport(dim),
             listener.clone(),
-        )));
+        );
+        // A child may emit mode changes as soon as the PTY reader starts.
+        Self::initial_modes(&mut grid, &cmd.profile);
+        let grid = Arc::new(FairMutex::new(grid));
         let pty = tty::new(&options, dim, 0).map_err(|e| {
-            crate::language::local_format!(
-                lang,
-                "Failed to start the session · {e}",
-                "无法启动会话 · {e}"
-            )
+            UiError::new("Failed to start the session", "无法启动会话").with_detail(e)
         })?;
-        let io =
-            EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| e.to_string())?;
+        let io = EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| {
+            UiError::new(
+                "Failed to start the terminal reader",
+                "无法启动终端读取线程",
+            )
+            .with_detail(e)
+        })?;
         let tx = io.channel();
         // Detach the reader so a slow child cannot block the window when a pane closes.
         drop(io.spawn());
@@ -194,7 +204,7 @@ impl Session {
             title: String::new(),
             status: None,
             bell: None,
-            profile: Default::default(),
+            profile: cmd.profile,
             lines: Default::default(),
         })
     }
@@ -239,41 +249,25 @@ impl Session {
         let _ = self.tx.send(Msg::Shutdown);
     }
 
-    pub fn set_profile(&mut self, settings: &Settings, profile: crate::TerminalOptions) {
+    fn initial_modes(grid: &mut Grid, profile: &crate::TerminalOptions) {
         use alacritty_terminal::vte::ansi::{
             Handler, Mode, NamedMode, NamedPrivateMode, PrivateMode,
         };
-        self.profile = profile;
-        self.reconfigure(settings);
-        // These are initial terminal modes. Do not reset modes selected by an
-        // interactive application when the user later changes a preference.
-        let mut grid = self.grid.lock();
-        if !self.profile.wrap {
+        if !profile.wrap {
             grid.unset_private_mode(PrivateMode::Named(NamedPrivateMode::LineWrap));
         }
-        if self.profile.new_line {
+        if profile.new_line {
             grid.set_mode(Mode::Named(NamedMode::LineFeedNewLine));
         }
-        if self.profile.cursor_keys {
+        if profile.cursor_keys {
             grid.set_private_mode(PrivateMode::Named(NamedPrivateMode::CursorKeys));
-        }
-        if self.profile.keypad {
-            grid.set_keypad_application_mode();
         }
     }
 
     pub fn reconfigure(&self, settings: &Settings) {
-        let mut config = config(settings);
-        if let Some(chars) = &self.profile.separators {
-            config.semantic_escape_chars = chars.clone();
-        }
-        if let Some(history) = self.profile.scrollback {
-            config.scrolling_history = history.clamp(100, 100_000);
-        }
-        if let Some(cursor) = self.profile.cursor {
-            config.default_cursor_style.shape = cursor_shape(cursor);
-        }
-        self.grid.lock().set_options(config);
+        self.grid
+            .lock()
+            .set_options(config(settings, &self.profile));
     }
 
     pub fn key(&self, key: egui::Key, mods: egui::Modifiers) -> Vec<u8> {

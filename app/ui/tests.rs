@@ -24,6 +24,7 @@ fn desk_in(
         None,
     );
     let launch = Launch {
+        profile: Default::default(),
         program: program.into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         cwd,
@@ -251,6 +252,19 @@ fn click_and_type(pos: Pos2, events: Vec<Event>) -> Vec<Event> {
     batch
 }
 
+fn right_click(ctx: &Context, app: &mut TerminalApp, pos: Pos2) {
+    for _ in 0..2 {
+        window_frame(ctx, app, vec![]);
+    }
+    let mut events = click_and_type(pos, vec![]);
+    for e in &mut events {
+        if let Event::PointerButton { button, .. } = e {
+            *button = PointerButton::Secondary;
+        }
+    }
+    window_frame(ctx, app, events);
+}
+
 fn window_click(ctx: &Context, app: &mut TerminalApp, pos: Pos2) {
     for pressed in [true, false] {
         window_frame(
@@ -277,6 +291,105 @@ fn label_rect(output: &egui::FullOutput, label: &str) -> Option<Rect> {
         }
         _ => None,
     })
+}
+
+#[test]
+fn copy_on_selection_uses_the_final_word_line_or_dragged_range() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "printf 'Qwerty abc'; read -r v"],
+        std::env::temp_dir(),
+    );
+    app.cfg.interface.local_copy = true;
+    wait_for_text(&app, "Qwerty abc");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let output = window_frame(&ctx, &mut app, vec![]);
+    let start = label_rect(&output, "Q").unwrap().center();
+    let end = label_rect(&output, "y").unwrap().center();
+    let clipboard = |frame: &egui::FullOutput| {
+        frame.platform_output.commands.iter().find_map(|v| {
+            if let egui::OutputCommand::CopyText(s) = v {
+                Some(s.trim_end().to_owned())
+            } else {
+                None
+            }
+        })
+    };
+    for expected in [None, Some("Qwerty"), Some("Qwerty abc")] {
+        let result = window_frame(&ctx, &mut app, click_and_type(start, vec![]));
+        assert_eq!(clipboard(&result).as_deref(), expected);
+    }
+    let mut drag = click_and_type(start - vec2(2., 0.), vec![]);
+    drag.pop();
+    window_frame(&ctx, &mut app, drag);
+    let finish = end + vec2(2., 0.);
+    let result = window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(finish),
+            Event::PointerButton {
+                pos: finish,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(clipboard(&result).as_deref(), Some("Qwerty"));
+}
+
+#[test]
+fn mixed_theme_answers_the_terminal_background_query_with_the_visible_color() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &[
+            "-c",
+            r"stty raw -echo; printf '\033]11;?\007'; dd bs=1 count=24 2>/dev/null | tr -cd 'a-f0-9/:'; printf END",
+        ],
+        std::env::temp_dir(),
+    );
+    let mut cfg = app.cfg.clone();
+    cfg.theme = crate::Theme::BlackAndWhite;
+    app.save(&ctx, cfg).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !app.active().unwrap().text().contains("END") && Instant::now() < until {
+        window_frame(&ctx, &mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let text = app.active().unwrap().text();
+    assert!(text.contains("2727/2828/2222"), "{text}");
+}
+
+#[test]
+fn switching_language_translates_the_existing_launch_error_without_retrying() {
+    let ctx = Context::default();
+    let mut app = TerminalApp::start(
+        &ctx,
+        Settings {
+            start_dir: "invalid".into(),
+            ..Default::default()
+        },
+        None,
+    );
+    let id = app.desk.active_id().unwrap();
+    let text_visible = |frame: &egui::FullOutput, prefix: &str| {
+        frame
+            .shapes
+            .iter()
+            .any(|i| matches!(&i.shape,egui::Shape::Text(t) if t.galley.text().starts_with(prefix)))
+    };
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(text_visible(&output, "The start directory"));
+    let mut next = app.cfg.clone();
+    next.language = crate::Language::SimplifiedChinese;
+    app.save(&ctx, next).unwrap();
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(text_visible(&output, "启动目录不存在"));
+    assert_eq!(app.desk.active_id(), Some(id));
+    assert!(app.desk.panes[&id].session.is_err());
 }
 
 #[test]
@@ -493,6 +606,7 @@ fn small_type_does_not_hide_the_terminal_at_the_toolbar_threshold() {
     let id = app.desk.active_id().unwrap();
     app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
         Launch {
+            profile: Default::default(),
             program: "/bin/cat".into(),
             args: vec![],
             cwd: std::env::temp_dir(),
@@ -583,6 +697,7 @@ fn shallow_dock_keeps_the_active_terminal_visible_and_restores_nested_splits() {
         let id = app.desk.active_id().unwrap();
         app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
             Launch {
+                profile: Default::default(),
                 program: "/bin/cat".into(),
                 args: vec![],
                 cwd: dir.path().into(),
@@ -910,6 +1025,142 @@ fn sysmon_switch_in_shell_defaults_does_not_change_ssh_settings() {
 }
 
 #[test]
+fn a_long_description_stays_inside_its_own_scroll_area() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!()
+    };
+    draft.description = "many lines\n".repeat(24);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let description = frame
+        .shapes
+        .iter()
+        .find(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("many lines")))
+        .expect("description");
+    let switch = label_rect(&frame, "Sftp:").expect("file transfer switch");
+    assert!(
+        description.clip_rect.bottom() < switch.top(),
+        "{:?}",
+        description.clip_rect
+    );
+    assert!(description.clip_rect.height() <= 96.);
+}
+
+#[test]
+fn saved_session_context_menu_opens_the_property_sheet() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.cfg.servers.push(Server {
+        host: "node.test".into(),
+        name: "Example".into(),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let pos = label_rect(&frame, "Example").unwrap().center();
+    right_click(&ctx, &mut app, pos);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let menu = window_frame(&ctx, &mut app, vec![]);
+    for name in [
+        "Open",
+        "Duplicate",
+        "Move To...",
+        "Remove",
+        "New Session",
+        "Import",
+        "Property",
+        "Alt+Return",
+    ] {
+        assert!(label_rect(&menu, name).is_some(), "{name}");
+    }
+    window_click(
+        &ctx,
+        &mut app,
+        label_rect(&menu, "Property").unwrap().center(),
+    );
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Server {
+            mode: SessionEdit::Saved(0),
+            ..
+        })
+    ));
+    assert_eq!(app.desk.panes.len(), 1);
+    click_label(&ctx, &mut app, "Cancel");
+    right_click(&ctx, &mut app, pos);
+    click_label(&ctx, &mut app, "Duplicate");
+    assert!(
+        matches!(&app.dialog,Some(Dialog::Server {mode:SessionEdit::New,draft,..}) if draft.name=="Example (Copy)" && draft.host=="node.test")
+    );
+    assert_eq!(app.cfg.servers.len(), 1);
+    click_label(&ctx, &mut app, "Save");
+    assert_eq!(app.cfg.servers.len(), 2);
+    assert_eq!(app.desk.panes.len(), 1);
+    right_click(&ctx, &mut app, pos);
+    click_label(&ctx, &mut app, "Move To...");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("Test group".into())]);
+    click_label(&ctx, &mut app, "Save");
+    assert_eq!(app.cfg.servers[0].group, "Test group");
+    assert!(app.cfg.servers[1].group.is_empty());
+}
+
+#[test]
+fn connection_overrides_can_return_to_the_system_configuration() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    let mut server = Server {
+        host: "node.test".into(),
+        ..Default::default()
+    };
+    server.options.tcp_keepalive = Some(false);
+    server.options.keepalive = Some(30);
+    server.options.timeout = Some(15);
+    app.cfg.servers.push(server);
+    app.run(&ctx, Command::Edit(0));
+    click_label(&ctx, &mut app, "Connection");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    for text in [
+        "Enable TCP keepalives (SO_KEEPALIVE option)",
+        "30 seconds",
+        "15 seconds",
+    ] {
+        let at = label_rect(&out, text)
+            .unwrap_or_else(|| panic!("missing {text}"))
+            .center();
+        right_click(&ctx, &mut app, at);
+    }
+    click_label(&ctx, &mut app, "Save");
+    assert_eq!(
+        app.cfg.servers[0].args(Protocol::Ssh).unwrap(),
+        ["--", "node.test"]
+    );
+}
+
+#[test]
 fn session_icon_palette_commits_only_the_chosen_session_on_save() {
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk_in("/bin/cat", &[], tmp.path().into(), crate::Language::English);
@@ -1173,6 +1424,7 @@ fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Pat
     pane.target = Target::Local(Shell::Sh, cwd.into(), Default::default());
     pane.session = Session::spawn(
         Launch {
+            profile: Default::default(),
             program: "/bin/cat".into(),
             args: vec![],
             cwd: cwd.into(),
@@ -1559,6 +1811,29 @@ fn clearing_the_filer_path_only_edits_the_field_until_enter() {
     let cancelled = window_frame(&ctx, &mut app, vec![]);
     assert!(label_rect(&cancelled, "draft").is_none());
     assert!(label_rect(&cancelled, "untouched").is_some());
+}
+
+#[test]
+fn hidden_files_stay_visible_after_closing_and_reopening_the_main_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".hidden"), "test").unwrap();
+    std::fs::write(dir.path().join("visible"), "test").unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let mut next = app.cfg.clone();
+    next.interface.hidden_files = true;
+    app.save(&ctx, next).unwrap();
+    for _ in 0..2 {
+        let main = open_main_with_cat(&ctx, &mut app, dir.path());
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut frame = window_frame(&ctx, &mut app, vec![]);
+        while label_rect(&frame, "visible").is_none() && Instant::now() < until {
+            frame = window_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(label_rect(&frame, ".hidden").is_some());
+        app.close(main, true);
+        assert!(app.desk.current(Group::Main).is_none());
+        window_frame(&ctx, &mut app, vec![]);
+    }
 }
 
 #[test]

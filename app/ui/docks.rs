@@ -638,41 +638,7 @@ impl TerminalApp {
                     hint.push('\n');
                     hint.push_str(&server.description);
                 }
-                response.on_hover_text(hint).context_menu(|ui| {
-                    let protocols = [
-                        (
-                            lang.pick("Open SSH", "打开 SSH"),
-                            Command::Saved(index, Protocol::Ssh),
-                        ),
-                        (
-                            lang.pick("Open SFTP", "打开 SFTP"),
-                            Command::Saved(index, Protocol::Sftp),
-                        ),
-                    ];
-                    menu_items(
-                        ui,
-                        pending,
-                        if server.options.sftp {
-                            &protocols
-                        } else {
-                            &protocols[..1]
-                        },
-                    );
-                    menu_items(
-                        ui,
-                        pending,
-                        &[
-                            (
-                                lang.pick("Edit Session...", "编辑连接…"),
-                                Command::Edit(index),
-                            ),
-                            (
-                                lang.pick("Delete Session...", "删除连接…"),
-                                Command::Delete(index),
-                            ),
-                        ],
-                    )
-                });
+                self.saved_menu(&response.on_hover_text(hint), index, p, pending);
             }
         }
         let group_name = lang.pick("Shell sessions", "Shell 会话");

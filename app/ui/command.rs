@@ -19,6 +19,7 @@ pub(super) enum Command {
     DismissTool,
     ToggleTime,
     ToggleNumbers,
+    ToggleHiddenFiles,
     NewShell(Shell),
     Folder,
     Connect,
@@ -26,6 +27,8 @@ pub(super) enum Command {
     ProfilesDirectory,
     EditDefaults,
     Edit(usize),
+    DuplicateSaved(usize),
+    MoveSaved(usize),
     Delete(usize),
     Saved(usize, Protocol),
     Sftp,
@@ -150,6 +153,13 @@ impl TerminalApp {
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
             ToggleTime => self.docks.timestamp = !self.docks.timestamp,
             ToggleNumbers => self.docks.numbers = !self.docks.numbers,
+            ToggleHiddenFiles => {
+                let mut next = self.cfg.clone();
+                next.interface.hidden_files ^= true;
+                if let Err(error) = self.save(ctx, next) {
+                    self.dialog = Some(Dialog::Error(error));
+                }
+            }
             ToggleBottom | DismissTool | ShowSender | ShowShell => {
                 let show = match cmd {
                     ToggleBottom => !self.docks.layout.bottom,
@@ -201,13 +211,22 @@ impl TerminalApp {
                     ));
                 }
             }
-            Connect | Edit(_) | EditDefaults => {
+            Connect | Edit(_) | DuplicateSaved(_) | MoveSaved(_) | EditDefaults => {
+                let mut form = dialogs::ConnectionForm::new(&self.cfg);
                 let (mode, draft) = match cmd {
-                    Edit(i) => {
+                    Edit(i) | MoveSaved(i) | DuplicateSaved(i) => {
                         let Some(server) = self.cfg.servers.get(i) else {
                             return;
                         };
-                        (SessionEdit::Saved(i), server.clone())
+                        if cmd == DuplicateSaved(i) {
+                            let mut copy = server.clone();
+                            copy.name =
+                                format!("{} {}", server.label(), lang.pick("(Copy)", "（副本）"));
+                            (SessionEdit::New, copy)
+                        } else {
+                            form.focus_group = cmd == MoveSaved(i);
+                            (SessionEdit::Saved(i), server.clone())
+                        }
                     }
                     EditDefaults => (
                         SessionEdit::Defaults { parent: None },
@@ -216,7 +235,7 @@ impl TerminalApp {
                     _ => (SessionEdit::New, self.cfg.session_defaults.draft()),
                 };
                 self.dialog = Some(Dialog::Server {
-                    form: Box::new(dialogs::ConnectionForm::new(&self.cfg)),
+                    form: Box::new(form),
                     mode,
                     draft,
                     error: String::new(),

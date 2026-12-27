@@ -8,22 +8,35 @@ struct Menu<'a> {
     p: Palette,
     pending: &'a mut Option<Command>,
     inset: f32,
+    shortcut: f32,
+}
+
+enum MenuKind {
+    Session,
+    Saved,
+    Submenu,
 }
 
 impl<'a> Menu<'a> {
-    fn new(ui: &'a mut Ui, p: Palette, pending: &'a mut Option<Command>, nested: bool) -> Self {
+    fn new(ui: &'a mut Ui, p: Palette, pending: &'a mut Option<Command>, kind: MenuKind) -> Self {
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().menu_margin = egui::Margin::ZERO;
         let visuals = ui.visuals_mut();
         visuals.window_fill = p.field;
         visuals.window_stroke = Stroke::new(1_f32, p.line);
         visuals.menu_corner_radius = egui::CornerRadius::ZERO;
-        ui.set_width(if nested { 231. } else { 278. });
+        let (width, inset, shortcut) = match kind {
+            MenuKind::Session => (278., 32., 167.),
+            MenuKind::Saved => (188., 32., 91.),
+            MenuKind::Submenu => (231., 12., 167.),
+        };
+        ui.set_width(width);
         Self {
             ui,
             p,
             pending,
-            inset: if nested { 12. } else { 32. },
+            inset,
+            shortcut,
         }
     }
 
@@ -40,8 +53,9 @@ impl<'a> Menu<'a> {
         let (r, _) = self
             .ui
             .allocate_exact_size(vec2(self.ui.available_width(), 28.), Sense::hover());
+        let plain = label.replace('&', "");
         let response = if enabled {
-            hit(self.ui, r, &label.replace('&', ""))
+            hit(self.ui, r, &plain)
         } else {
             self.ui.interact(r, self.ui.next_auto_id(), Sense::hover())
         };
@@ -63,9 +77,13 @@ impl<'a> Menu<'a> {
             color,
         );
         if !shortcut.is_empty() {
+            let advance = if plain.is_ascii() { 7.1875 } else { 12. };
+            let start = self
+                .shortcut
+                .max(self.inset + advance * plain.chars().count() as f32 + 2.);
             text(
                 self.ui,
-                r.left_center() + vec2(167., 0.),
+                r.left_center() + vec2(start, 0.),
                 Align2::LEFT_CENTER,
                 shortcut,
                 12.,
@@ -95,6 +113,95 @@ impl<'a> Menu<'a> {
 }
 
 impl TerminalApp {
+    #[cfg(target_os = "macos")]
+    pub(in crate::ui) fn saved_menu_index(&self, ctx: &Context) -> Option<usize> {
+        (0..self.cfg.servers.len())
+            .find(|i| Popup::is_id_open(ctx, egui::Id::new(("saved-session", i))))
+    }
+
+    pub(in crate::ui) fn saved_menu(
+        &self,
+        response: &Response,
+        index: usize,
+        p: Palette,
+        pending: &mut Option<Command>,
+    ) {
+        use Command::*;
+        use egui::{Key, Modifiers};
+        let l = self.cfg.language;
+        let server = &self.cfg.servers[index];
+        let frame = Frame::NONE.fill(p.field).stroke(Stroke::new(1_f32, p.line));
+        Popup::context_menu(response)
+            .id(egui::Id::new(("saved-session", index)))
+            .width(190.)
+            .frame(frame)
+            .show(|ui| {
+                let mut menu = Menu::new(ui, p, pending, MenuKind::Saved);
+                let open = Saved(index, server.protocol);
+                let pressed = menu.ui.input_mut(|input| {
+                    [
+                        (Modifiers::ALT, Key::Enter, Edit(index)),
+                        (Modifiers::COMMAND, Key::D, DuplicateSaved(index)),
+                        (Modifiers::NONE, Key::Delete, Delete(index)),
+                        (Modifiers::NONE, Key::Enter, open),
+                    ]
+                    .into_iter()
+                    .find_map(|(mods, key, cmd)| input.consume_key(mods, key).then_some(cmd))
+                });
+                if let Some(cmd) = pressed {
+                    *menu.pending = Some(cmd);
+                    menu.ui.close();
+                }
+                let first = menu.row(l.pick("&Open", "打开"), "Return", true);
+                if first.clicked() {
+                    *menu.pending = Some(open);
+                    menu.ui.close();
+                }
+                if server.options.sftp {
+                    icons::triangle(
+                        menu.ui,
+                        first.rect.right_center() - vec2(17., 0.),
+                        false,
+                        p.muted,
+                    );
+                    SubMenu::new().show(menu.ui, &first, |ui| {
+                        let mut list = Menu::new(ui, p, menu.pending, MenuKind::Submenu);
+                        list.action(
+                            l.pick("Open &SSH", "打开 SSH"),
+                            "",
+                            Some(Saved(index, Protocol::Ssh)),
+                        );
+                        list.action(
+                            l.pick("Open S&FTP", "打开 SFTP"),
+                            "",
+                            Some(Saved(index, Protocol::Sftp)),
+                        );
+                    });
+                }
+                menu.separator();
+                menu.action(
+                    l.pick("&Duplicate", "复制会话"),
+                    "Meta+D",
+                    Some(DuplicateSaved(index)),
+                );
+                menu.action(l.pick("&Move To...", "移动到…"), "", Some(MoveSaved(index)));
+                menu.action(l.pick("&Remove", "移除"), "Del", Some(Delete(index)));
+                menu.separator();
+                menu.action(l.pick("&New Session", "新建会话"), "", Some(Connect));
+                let import = menu.row(l.pick("&Import", "导入"), "", false);
+                icons::triangle(
+                    menu.ui,
+                    import.rect.right_center() - vec2(17., 0.),
+                    false,
+                    p.muted,
+                );
+                import
+                    .on_hover_text(l.pick("Session import is unavailable.", "暂不支持导入会话。"));
+                menu.separator();
+                menu.action(l.pick("&Property", "属性"), "Alt+Return", Some(Edit(index)));
+            });
+    }
+
     fn session_settings(&self) -> Option<Command> {
         let Target::Remote(_, active) = &self.desk.active()?.target else {
             return None;
@@ -116,7 +223,7 @@ impl TerminalApp {
         let l = self.cfg.language;
         let frame = Frame::NONE.fill(p.field).stroke(Stroke::new(1_f32, p.line));
         popup.frame(frame).show(|ui| {
-            let mut menu = Menu::new(ui, p, pending, false);
+            let mut menu = Menu::new(ui, p, pending, MenuKind::Session);
             let active = self.desk.active_id();
             let live = self.desk.active().is_some_and(Pane::live);
             menu.action(l.pick("&New Session", "新建会话…"), "Meta+N", Some(Connect));
@@ -162,7 +269,7 @@ impl TerminalApp {
             });
             menu.separator();
             menu.submenu(l.pick("&Preferences", "偏好设置"), |ui, pending| {
-                let mut sub = Menu::new(ui, p, pending, true);
+                let mut sub = Menu::new(ui, p, pending, MenuKind::Submenu);
                 sub.action(l.pick("&Settings...", "设置…"), "", Some(Settings));
                 sub.action(
                     l.pick("Session &Settings...", "会话设置…"),

@@ -9,20 +9,14 @@ use std::collections::BTreeMap;
 
 pub struct Pane {
     pub target: Target,
-    pub session: Result<Session, String>,
+    pub session: Result<Session, crate::language::UiError>,
 }
 
 impl Pane {
     pub fn new(target: Target, cfg: &Settings, ctx: &egui::Context) -> Self {
-        let mut session = target
-            .launch(cfg.language)
+        let session = target
+            .launch()
             .and_then(|cmd| Session::spawn(cmd, size(96, 28), cfg, ctx));
-        if let Ok(live) = &mut session {
-            let profile = target.terminal_options();
-            if *profile != Default::default() {
-                live.set_profile(cfg, profile.clone());
-            }
-        }
         Self { target, session }
     }
     pub fn live(&self) -> bool {

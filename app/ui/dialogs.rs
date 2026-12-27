@@ -380,12 +380,12 @@ impl TerminalApp {
             let mut cfg = self.cfg.clone();
             let template = draft.trimmed();
             if template.identity != cfg.session_defaults.identity {
-                template.identity_path(lang)?;
+                template.identity_path().map_err(|e| e.text(lang))?;
             }
             if template.options.jump_host != cfg.session_defaults.ssh.jump_host
                 && let Some(alias) = &template.options.jump_host
             {
-                crate::SessionOptions::validate_jump_host(alias, lang)?;
+                crate::SessionOptions::validate_jump_host(alias).map_err(|e| e.text(lang))?;
             }
             let directory = form.directory.trim();
             if directory != cfg.start_dir {
@@ -416,7 +416,9 @@ impl TerminalApp {
         }
 
         let server = draft.trimmed();
-        server.args_in(server.protocol, lang)?;
+        server
+            .client_args(server.protocol)
+            .map_err(|e| e.text(lang))?;
         if save {
             let mut cfg = self.cfg.clone();
             let icon = server.options.terminal.icon;
@@ -603,10 +605,10 @@ impl TerminalApp {
                         != self.cfg.session_defaults.ssh.jump_host
                         && let Some(alias) = &draft.session_defaults.ssh.jump_host
                         && let Err(reason) =
-                            crate::connection::SessionOptions::validate_jump_host(alias, lang)
+                            crate::connection::SessionOptions::validate_jump_host(alias)
                     {
                         *page = Page::AppProxy;
-                        *error = reason;
+                        *error = reason.text(lang);
                         return;
                     }
                     let columns = draft.interface.columns.trim();

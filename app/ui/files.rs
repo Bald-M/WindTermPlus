@@ -1,4 +1,5 @@
 use super::{widgets::*, *};
+use crate::language::UiError;
 use egui::{Align2, Rect, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
@@ -10,14 +11,13 @@ struct Entry {
     size: Option<u64>,
 }
 
-fn list(path: &Path, hidden: bool, lang: crate::Language) -> Result<Vec<Entry>, String> {
+fn list(path: &Path, hidden: bool) -> Result<Vec<Entry>, UiError> {
     let mut entries = Vec::new();
-    for item in fs::read_dir(path).map_err(|e| {
-        crate::language::local_format!(lang, "Cannot read directory · {e}", "无法读取目录 · {e}")
-    })? {
-        let item = item.map_err(|e| {
-            crate::language::local_format!(lang, "Cannot read entry · {e}", "无法读取条目 · {e}")
-        })?;
+    for item in fs::read_dir(path)
+        .map_err(|e| UiError::new("Cannot read directory", "无法读取目录").with_detail(e))?
+    {
+        let item =
+            item.map_err(|e| UiError::new("Cannot read entry", "无法读取条目").with_detail(e))?;
         if !hidden && item.file_name().as_encoded_bytes().starts_with(b".") {
             continue;
         }
@@ -91,8 +91,8 @@ pub(super) struct Files {
     selected: Option<usize>,
     sort: Sort,
     total_size: u64,
-    error: Option<String>,
-    loading: Option<mpsc::Receiver<Result<Vec<Entry>, String>>>,
+    error: Option<UiError>,
+    loading: Option<mpsc::Receiver<Result<Vec<Entry>, UiError>>>,
     queued: Option<Context>,
 }
 
@@ -127,12 +127,12 @@ impl Files {
         let path = self.directory.clone();
         let hidden = self.hidden;
         std::thread::spawn(move || {
-            let _ = tx.send(list(&path, hidden, crate::Language::current(&ctx)));
+            let _ = tx.send(list(&path, hidden));
             ctx.request_repaint();
         });
     }
 
-    fn poll(&mut self, lang: crate::Language) {
+    fn poll(&mut self) {
         if let Some(rx) = &self.loading {
             let result = rx.try_recv();
             if matches!(result, Err(mpsc::TryRecvError::Empty)) {
@@ -153,7 +153,7 @@ impl Files {
                 }
                 Ok(Err(e)) => self.error = Some(e),
                 Err(_) => {
-                    self.error = Some(lang.pick("Failed to read directory", "读取目录失败").into())
+                    self.error = Some(UiError::new("Failed to read directory", "读取目录失败"))
                 }
             }
         }
@@ -183,6 +183,7 @@ impl TerminalApp {
             } else {
                 *files = Files {
                     pane: main,
+                    hidden: self.cfg.interface.hidden_files,
                     loading: files.loading.take(),
                     ..Default::default()
                 };
@@ -318,15 +319,13 @@ impl TerminalApp {
             16.,
         );
         egui::Popup::menu(&more).show(|ui| {
+            let mut hidden = self.cfg.interface.hidden_files;
             if local.is_some()
                 && ui
-                    .checkbox(
-                        &mut files.hidden,
-                        lang.pick("Show Hidden Files", "显示隐藏项"),
-                    )
+                    .checkbox(&mut hidden, lang.pick("Show Hidden Files", "显示隐藏项"))
                     .changed()
             {
-                visit = Some(files.directory.clone());
+                *pending = Some(Command::ToggleHiddenFiles);
             }
             menu_items(
                 ui,
@@ -379,7 +378,7 @@ impl TerminalApp {
             }
             return;
         }
-        files.poll(lang);
+        files.poll();
         ui.painter().rect_filled(rect, 0., p.canvas);
         let foot = bottom(&mut rect, 30.);
         let status = if files.loading.is_some() {
@@ -481,7 +480,7 @@ impl Files {
             ..egui::style::ScrollStyle::solid()
         };
         if let Some(error) = &self.error {
-            list.colored_label(p.danger, error);
+            list.colored_label(p.danger, error.text(lang));
             return (None, None);
         }
         let output = ScrollArea::both()
@@ -615,17 +614,21 @@ mod tests {
         fs::write(dir.path().join("a"), "data").unwrap();
         fs::create_dir(dir.path().join("folder")).unwrap();
         fs::write(dir.path().join(".hidden"), "data").unwrap();
-        let entries = list(dir.path(), false, crate::Language::default()).unwrap();
+        let entries = list(dir.path(), false).unwrap();
         assert_eq!(entries.len(), 2);
         assert!(entries[0].directory && entries[0].path.ends_with("folder"));
         assert!(!entries[1].directory && entries[1].path.ends_with("a"));
+        assert_eq!(list(dir.path(), true).unwrap().len(), 3);
+        let Err(error) = list(&entries[1].path, false) else {
+            panic!("read a file as a directory")
+        };
+        let english = error.text(crate::Language::English);
+        let chinese = error.text(crate::Language::SimplifiedChinese);
         assert_eq!(
-            list(dir.path(), true, crate::Language::default())
-                .unwrap()
-                .len(),
-            3
+            english.strip_prefix("Cannot read directory · "),
+            chinese.strip_prefix("无法读取目录 · ")
         );
-        assert!(list(&entries[1].path, false, crate::Language::default()).is_err());
+        assert!(english.starts_with("Cannot read directory · "));
     }
 
     #[test]
@@ -644,10 +647,10 @@ mod tests {
             files.visit(&ctx, dir.path().into());
         }
         files.visit(&ctx, latest.clone());
-        assert!(tx.send(Err("stale".into())).is_ok());
+        assert!(tx.send(Err(UiError::new("stale", "过时"))).is_ok());
         let deadline = Instant::now() + Duration::from_secs(4);
         while files.loading.is_some() && Instant::now() < deadline {
-            files.poll(crate::Language::default());
+            files.poll();
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(files.directory, latest);
@@ -666,7 +669,7 @@ mod tests {
             files.visit(&ctx, b.clone());
             let deadline = Instant::now() + Duration::from_secs(4);
             while files.loading.is_some() && Instant::now() < deadline {
-                files.poll(crate::Language::default());
+                files.poll();
                 std::thread::sleep(Duration::from_millis(1));
             }
             assert_eq!(files.directory, b);

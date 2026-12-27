@@ -541,13 +541,22 @@ impl eframe::App for TerminalApp {
         #[cfg(target_os = "macos")]
         while let Some(command) = self.menu.as_ref().and_then(|menu| menu.next()) {
             if self.dialog.is_none() || command == Command::Quit {
-                self.run(ctx, command);
+                // AppKit consumes the menu's Command+D before egui sees the key.
+                if command == Command::Split(Axis::Across)
+                    && let Some(index) = self.saved_menu_index(ctx)
+                {
+                    egui::Popup::close_all(ctx);
+                    self.run(ctx, Command::DuplicateSaved(index));
+                } else {
+                    self.run(ctx, command);
+                }
             }
         }
         let p = Palette::new(ctx.style().visuals.dark_mode);
+        let terminal = p.terminal(self.cfg.theme);
         for pane in self.desk.panes.values_mut() {
             if let Ok(s) = &mut pane.session {
-                s.poll(|n| p.rgb(n));
+                s.poll(|n| terminal.rgb(n));
             }
         }
         self.update_focus(ctx);

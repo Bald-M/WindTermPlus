@@ -63,6 +63,7 @@ pub(super) fn interact(
         };
         ui.ctx().set_cursor_icon(icon);
     }
+    let mut selection_finished = false;
     for (pos, button, pressed) in events {
         if pressed && (!hover || !response.rect.contains(pos)) {
             continue;
@@ -108,12 +109,7 @@ pub(super) fn interact(
                 sel.update(point, side);
             }
             state.selecting = false;
-            drop(grid);
-            if prefs.local_copy
-                && let Some(selection) = s.copy()
-            {
-                ui.ctx().copy_text(selection);
-            }
+            selection_finished = true;
         }
     }
     if let Some(pos) = pos {
@@ -198,6 +194,13 @@ pub(super) fn interact(
                 s.grid.lock().scroll_display(Scroll::Delta(lines));
             }
         }
+    }
+    // Double and triple clicks replace the provisional drag with a word or line.
+    if selection_finished
+        && prefs.local_copy
+        && let Some(selection) = s.copy()
+    {
+        ui.ctx().copy_text(selection);
     }
     if !down {
         state.scrolling = false;

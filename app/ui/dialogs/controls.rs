@@ -123,7 +123,7 @@ impl<'a> Sheet<'a> {
     pub fn check(&mut self, y: f32, name: &str, value: &mut bool) {
         self.check_at(self.row(0., y, self.width()), name, value);
     }
-    pub fn check_at(&mut self, r: Rect, name: &str, value: &mut bool) {
+    pub fn check_at(&mut self, r: Rect, name: &str, value: &mut bool) -> Response {
         let response = hit(self.ui, r, &name.replace('&', ""));
         if response.clicked() {
             *value = !*value;
@@ -137,6 +137,7 @@ impl<'a> Sheet<'a> {
             )
         });
         self.paint_check(r, name, *value, response.hovered() || response.has_focus());
+        response
     }
     pub fn fixed_check(&mut self, y: f32, name: &str, value: bool, hint: &str) {
         let r = self.row(0., y, self.width());

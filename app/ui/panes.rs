@@ -188,7 +188,7 @@ impl TerminalApp {
                 continue;
             }
             let status = match &pane.session {
-                Err(message) => Some(message.clone()),
+                Err(error) => Some(error.text(lang)),
                 Ok(session) => session.status(lang),
             };
             if let Some(message) = status {

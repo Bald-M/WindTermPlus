@@ -82,9 +82,7 @@ ForceCommand {operation}
         identity: root.join("client").to_string_lossy().into_owned(),
         ..Server::default()
     };
-    let mut launch = Target::Remote(protocol, server)
-        .launch(crate::Language::default())
-        .unwrap();
+    let mut launch = Target::Remote(protocol, server).launch().unwrap();
     launch.cwd = root.into();
     launch
         .args

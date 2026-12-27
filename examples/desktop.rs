@@ -255,7 +255,7 @@ impl Smoke {
                 Some("saved-menu")
             }
             ("edit", 1) => {
-                click(events, 1002., 173.);
+                click(events, 972., 285.);
                 Some("edit-general")
             }
             ("edit", 2) => {

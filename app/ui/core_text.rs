@@ -259,8 +259,8 @@ pub(super) fn emoji(ch: char, scale: usize) -> Option<ColorImage> {
     // SAFETY: Both arrays have room for the one or two UTF-16 code units.
     unsafe {
         font.glyphs_for_characters(
-            NonNull::from(&mut codes[0]),
-            NonNull::from(&mut glyphs[0]),
+            NonNull::from(&mut codes).cast(),
+            NonNull::from(&mut glyphs).cast(),
             n as isize,
         )
     };

@@ -17,18 +17,33 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
             "由系统 SSH 客户端管理。",
         ),
     );
+    let inherit = l.pick(
+        "Inherited from OpenSSH. The displayed value is a placeholder until you change it.",
+        "当前沿用 OpenSSH 配置。修改前，显示的值仅作示例。",
+    );
+    let reset = l.pick(
+        "This session overrides OpenSSH. Right-click to restore the system setting.",
+        "此会话使用自定义值。右键单击可恢复继承 OpenSSH 配置。",
+    );
     let mut keep = o.tcp_keepalive.unwrap_or(false);
-    s.check(
-        61.,
+    let check = s.check_at(
+        s.row(0., 61., s.width()),
         l.pick(
             "&Enable TCP keepalives (SO_KEEPALIVE option)",
             "启用 TCP 保活 (SO_KEEPALIVE 选项)",
         ),
         &mut keep,
     );
-    if keep != o.tcp_keepalive.unwrap_or(false) {
+    if check.secondary_clicked() {
+        o.tcp_keepalive = None;
+    } else if keep != o.tcp_keepalive.unwrap_or(false) {
         o.tcp_keepalive = Some(keep);
     }
+    check.on_hover_text(if o.tcp_keepalive.is_some() {
+        reset
+    } else {
+        inherit
+    });
     for (y, name, option, fallback) in [
         (
             99.,
@@ -48,14 +63,15 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
     ] {
         s.caption(0., y, name);
         let mut val = option.unwrap_or(fallback);
-        if s.spin(
-            s.row(0., y + 14., s.width()),
-            &mut val,
-            0..=65535,
-            l.pick(" seconds", " 秒"),
-        ) {
+        let field = s.row(0., y + 14., s.width());
+        if s.spin(field, &mut val, 0..=65535, l.pick(" seconds", " 秒")) {
             *option = Some(val);
         }
+        if s.ui.rect_contains_pointer(field) && s.ui.input(|i| i.pointer.secondary_clicked()) {
+            *option = None;
+            s.ui.ctx().request_repaint();
+        }
+        s.explain(field, if option.is_some() { reset } else { inherit });
     }
 }
 
@@ -298,14 +314,18 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
         false,
         s.note(),
     );
-    s.check(
-        39.,
+    s.check_at(
+        s.row(0., 39., s.width()),
         l.pick(
             "Preserve original &file modification time",
             "保留文件原始修改时间",
         ),
         &mut draft.options.preserve_times,
-    );
+    )
+    .on_hover_text(l.pick(
+        "OpenSSH sftp -p preserves modification time, access time and file permissions.",
+        "OpenSSH 的 sftp -p 会同时保留修改时间、访问时间和文件权限。",
+    ));
     s.fixed_check(
         69.,
         l.pick(
