@@ -111,57 +111,84 @@ impl Pen {
         let origin = Vec2::ZERO;
         let mid = vec2(0.25, 0.25);
         match symbol {
-            Square => self.polygon(&[vec2(-4., -4.), vec2(4., -4.), vec2(4., 4.), vec2(-4., 4.)]),
-            Circle => self.dot(origin, 4.5),
+            Square => self.polygon(&[
+                vec2(-4., -4.),
+                vec2(4.034, -4.),
+                vec2(4.034, 4.034),
+                vec2(-4., 4.034),
+            ]),
+            Circle => self.dot(vec2(0.12, 0.135), 4.445),
             Pinwheel => {
                 for n in 0..4 {
                     let d = Vec2::angled(n as f32 * PI / 2.);
-                    let mut blade = vec![mid];
-                    for i in 0..=12 {
-                        let a = PI * i as f32 / 12.;
-                        blade.push(mid + d * (2.5 + 2.5 * a.cos()) + d.rot90() * (2. * a.sin()));
-                    }
-                    self.polygon(&blade);
+                    let at = |x, y| {
+                        let v: Vec2 = d * x + d.rot90() * y;
+                        point((12.1 + v.x) * self.scale, (12.1 + v.y) * self.scale)
+                    };
+                    self.raster.draw_cubic(
+                        at(0., 0.),
+                        at(-0.38, 2.73),
+                        at(5.24, 2.73),
+                        at(5.1, 0.),
+                    );
+                    self.raster.draw_line(at(5.1, 0.), at(0., 0.));
                 }
             }
             Star => {
                 let mut star = [origin; 10];
                 for (i, point) in star.iter_mut().enumerate() {
                     let angle = -PI / 2. + i as f32 * PI / 5.;
-                    *point = mid + Vec2::angled(angle) * if i % 2 == 0 { 5.3 } else { 2. };
+                    *point = vec2(0.125, 0.66)
+                        + Vec2::angled(angle) * if i % 2 == 0 { 5.36 } else { 2.05 };
                 }
                 self.polygon(&star);
             }
-            Marker => {
-                self.dot(vec2(0., -1.8), 3.2);
-                self.polygon(&[vec2(-2.9, -0.4), vec2(2.9, -0.4), vec2(0., 5.)]);
+            Marker | Heart => {
+                // Both contours have two mirrored halves with a shared lower point.
+                let heart = symbol == Heart;
+                let (top, shoulder, control, side, tip) = if heart {
+                    (-2.91, (0.78, -5.47), (4.75, -5.), (4.75, -2.08), 4.87)
+                } else {
+                    (-4.8, (1.99, -4.8), (3.06, -3.38), (3.06, -1.5), 5.2)
+                };
+                for sign in [-1., 1.] {
+                    let at = |(x, y): (f32, f32)| {
+                        point((12.12 + sign * x) * self.scale, (12. + y) * self.scale)
+                    };
+                    let mut cap = [at((0., top)), at(shoulder), at(control), at(side)];
+                    let mut edge = [at(side), at((3.06, 0.15)), at((0.88, 1.63)), at((0., tip))];
+                    if sign < 0. {
+                        cap.reverse();
+                        edge.reverse();
+                    }
+                    self.raster.draw_cubic(cap[0], cap[1], cap[2], cap[3]);
+                    if heart {
+                        self.raster.draw_quad(edge[0], at((4.75, 0.425)), edge[3]);
+                    } else {
+                        self.raster.draw_cubic(edge[0], edge[1], edge[2], edge[3]);
+                    }
+                }
             }
             Plane => self.polygon(&[
-                vec2(-4.7, -0.5),
-                vec2(4.9, -4.9),
-                vec2(0.3, 5.),
-                vec2(-0.6, 0.6),
+                vec2(-4.73, -0.44),
+                vec2(4.9, -4.66),
+                vec2(0.65, 5.13),
+                vec2(-0.23, 0.61),
             ]),
             Bookmark => self.polygon(&[
                 vec2(-2.5, 5.),
-                vec2(-2.5, -2.5),
-                vec2(0., -4.5),
-                vec2(2.5, -2.5),
-                vec2(2.5, 5.),
-                vec2(0., 2.5),
+                vec2(-2.5, -2.23),
+                vec2(0.23, -4.65),
+                vec2(2.525, -2.23),
+                vec2(2.525, 5.),
+                vec2(0.23, 2.51),
             ]),
             Wifi => {
-                let at = vec2(0., 3.);
-                for radius in [3.7, 6.1] {
-                    self.arc(at, radius, -0.78 * PI..=-0.22 * PI, 1.45);
+                let at = vec2(0.1, 3.69);
+                for radius in [3.91, 6.47] {
+                    self.arc(at, radius, -0.755 * PI..=-0.245 * PI, 1.5);
                 }
-                self.dot(vec2(0., 2.1), 1.2);
-            }
-            Heart => {
-                for x in [-2., 2.] {
-                    self.dot(vec2(x, -1.9), 2.6);
-                }
-                self.polygon(&[vec2(-4., -0.1), vec2(4., -0.1), vec2(0., 5.)]);
+                self.arc(vec2(0.1, 3.82), 1.11, -0.75 * PI..=-0.25 * PI, 2.22);
             }
             Settings => {
                 self.ring(mid, 3., 1.);
@@ -251,22 +278,20 @@ impl Pen {
                 }
             }
             Command => {
+                let mid = vec2(0.22, 0.14);
+                let arm = 2.96;
+                let radius = 1.645;
+                let width = 1.29;
                 for sign in [-1., 1.] {
-                    self.line(
-                        mid + vec2(-3., sign * 1.45),
-                        mid + vec2(3., sign * 1.45),
-                        1.38,
-                    );
-                    self.line(
-                        mid + vec2(sign * 1.45, -3.),
-                        mid + vec2(sign * 1.45, 3.),
-                        1.38,
-                    );
+                    let cross = sign * (arm - radius);
+                    self.line(mid + vec2(-arm, cross), mid + vec2(arm, cross), width);
+                    self.line(mid + vec2(cross, -arm), mid + vec2(cross, arm), width);
                 }
                 for i in 0..4 {
                     let start = PI / 2. * i as f32;
-                    let center = mid + Vec2::angled(start + PI / 4.) * 4.3;
-                    self.arc(center, 1.59, start + PI * 1.5..=start + PI * 3., 1.38);
+                    let center =
+                        mid + Vec2::angled(start + PI / 4.) * arm * std::f32::consts::SQRT_2;
+                    self.arc(center, radius, start + PI * 1.5..=start + PI * 3., width);
                 }
             }
             New | Disconnect | Connect => {

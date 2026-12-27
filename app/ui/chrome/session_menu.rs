@@ -143,7 +143,6 @@ impl TerminalApp {
                         (Modifiers::ALT, Key::Enter, Edit(index)),
                         (Modifiers::COMMAND, Key::D, DuplicateSaved(index)),
                         (Modifiers::NONE, Key::Delete, Delete(index)),
-                        (Modifiers::NONE, Key::Enter, open),
                     ]
                     .into_iter()
                     .find_map(|(mods, key, cmd)| input.consume_key(mods, key).then_some(cmd))
@@ -153,7 +152,11 @@ impl TerminalApp {
                     menu.ui.close();
                 }
                 let first = menu.row(l.pick("&Open", "打开"), "Return", true);
-                if first.clicked() {
+                let arrow = server.options.sftp
+                    && first
+                        .interact_pointer_pos()
+                        .is_some_and(|pos| pos.x >= first.rect.right() - 28.);
+                if first.clicked() && !arrow {
                     *menu.pending = Some(open);
                     menu.ui.close();
                 }
@@ -199,6 +202,16 @@ impl TerminalApp {
                     .on_hover_text(l.pick("Session import is unavailable.", "暂不支持导入会话。"));
                 menu.separator();
                 menu.action(l.pick("&Property", "属性"), "Alt+Return", Some(Edit(index)));
+                // A focused item (including the protocol submenu) owns Return.
+                if menu.pending.is_none()
+                    && menu.ui.memory(|m| m.focused().is_none())
+                    && menu
+                        .ui
+                        .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+                {
+                    *menu.pending = Some(open);
+                    menu.ui.close();
+                }
             });
     }
 

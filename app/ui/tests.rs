@@ -1125,6 +1125,75 @@ fn saved_session_context_menu_opens_the_property_sheet() {
 }
 
 #[test]
+fn saved_menu_arrow_and_keyboard_focus_do_not_open_the_default_connection() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    // Invalid even if a regression dispatches Open. No network is needed.
+    app.cfg.servers.push(Server {
+        host: "invalid host".into(),
+        name: "Example".into(),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let at = label_rect(&frame, "Example").unwrap().center();
+    right_click(&ctx, &mut app, at);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let target = label_rect(&frame, "Property").unwrap().center();
+    // Tab through the actual focus order instead of depending on auto-generated IDs.
+    for _ in 0..80 {
+        let focused = ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id));
+        if focused.is_some_and(|r| r.rect.height() == 28. && r.rect.contains(target)) {
+            break;
+        }
+        let mut tab = enter();
+        if let Event::Key { key, .. } = &mut tab {
+            *key = Key::Tab;
+        }
+        window_frame(&ctx, &mut app, vec![tab]);
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    assert!(
+        ctx.memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| r.rect.height() == 28. && r.rect.contains(target))
+    );
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Server {
+            mode: SessionEdit::Saved(0),
+            ..
+        })
+    ));
+    click_label(&ctx, &mut app, "Cancel");
+    right_click(&ctx, &mut app, at);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let open = label_rect(&frame, "Open").unwrap();
+    window_click(&ctx, &mut app, open.left_center() + vec2(139., 0.));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let sub = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&sub, "Open SSH").is_some() && label_rect(&sub, "Open SFTP").is_some());
+    assert_eq!(app.desk.panes.len(), 1);
+}
+
+#[test]
 fn connection_overrides_can_return_to_the_system_configuration() {
     let (ctx, mut app) = desk_in(
         "/bin/cat",
