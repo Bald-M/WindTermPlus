@@ -112,6 +112,11 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
+    // Keep the times of the lines still on screen when the scrollback goes away.
+    pub fn drop_history(&mut self, count: usize) {
+        self.primary.drain(..count.min(self.primary.len()));
+    }
+
     // A full scrollback reuses the same physical indices. Invalidate annotations when
     // the text changes, without retaining another copy of the terminal contents.
     pub fn observe(&mut self, term: &mut Grid, count: usize) -> &mut [Annotation] {

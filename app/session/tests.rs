@@ -389,3 +389,40 @@ fn custom_punctuation_keeps_spaces_as_semantic_selection_boundaries() {
     ));
     assert_eq!(s.copy().as_deref(), Some("beta"));
 }
+
+#[test]
+fn exit_code_survives_a_full_event_queue() {
+    let mut s = shell(r#"i=0; while [ $i -lt 350 ]; do printf '\007'; i=$((i+1)); done; exit 42"#);
+    for _ in 0..300 {
+        if s.exited() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(s.exited());
+    s.update_test();
+    assert!(
+        s.status(crate::Language::English)
+            .as_deref()
+            .is_some_and(|v| v.contains("42")),
+        "{:?}",
+        s.status(crate::Language::English)
+    );
+}
+
+#[test]
+fn clearing_history_keeps_the_times_of_visible_lines() {
+    let mut s = shell("i=0; while [ $i -lt 60 ]; do echo line-$i; i=$((i+1)); done; read -r end");
+    wait(&mut s, |s| s.text().contains("line-59"));
+    let times = |s: &mut Session| {
+        let grid = s.grid.clone();
+        let mut term = grid.lock();
+        let rows = s.lines.observe(&mut term, 24);
+        rows.iter().map(|row| row.time).collect::<Vec<_>>()
+    };
+    let before = times(&mut s);
+    std::thread::sleep(Duration::from_millis(5));
+    s.clear_history();
+    assert!(!s.text().contains("line-1\n"));
+    assert_eq!(times(&mut s), before);
+}

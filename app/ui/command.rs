@@ -400,11 +400,10 @@ impl TerminalApp {
                 }
             }
             Clear => {
-                if let Some(s) = self.active()
-                    && !s.mode().contains(TermMode::ALT_SCREEN)
+                if let Some(pane) = active.and_then(|id| self.desk.panes.get_mut(&id))
+                    && let Ok(s) = &mut pane.session
                 {
-                    s.grid.lock().grid_mut().clear_history();
-                    s.input(vec![12]);
+                    s.clear_history();
                 }
             }
             Zoom(delta) => {

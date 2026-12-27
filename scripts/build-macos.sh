@@ -17,11 +17,14 @@ mkdir -p "$out"
 stage="$(mktemp -d "$out/.macos.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-cargo build --release --locked --target-dir "$target_dir" --bin windterm-plus
+# Pin the host so a configured build target cannot leave a stale binary to package.
+host="$(rustc -vV | awk '/^host: / { print $2 }')"
+[[ "$host" == *-apple-darwin ]]
+cargo build --release --locked --target "$host" --target-dir "$target_dir" --bin windterm-plus
 contents="$stage/WindTermPlus.app/Contents"
 icons="$stage/WindTermPlus.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources/zh-Hans.lproj" "$icons"
-install -m 755 "$target_dir/release/windterm-plus" "$contents/MacOS/WindTermPlus"
+install -m 755 "$target_dir/$host/release/windterm-plus" "$contents/MacOS/WindTermPlus"
 install -m 644 assets/fonts/LICENSE.txt "$contents/Resources/RobotoMono-LICENSE.txt"
 install -m 644 assets/Info.plist "$contents/Info.plist"
 install -m 644 assets/zh-Hans.lproj/InfoPlist.strings "$contents/Resources/zh-Hans.lproj/InfoPlist.strings"

@@ -18,7 +18,7 @@ use alacritty_terminal::{
 use eframe::egui;
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -39,12 +39,17 @@ pub struct Listener {
     ctx: egui::Context,
     events: SyncSender<Event>,
     closed: Arc<AtomicBool>,
+    // The exit code must not compete with bursts of title and bell events.
+    code: Arc<OnceLock<Option<i32>>>,
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Wakeup => (),
+            Event::ChildExit(status) => {
+                let _ = self.code.set(status.code());
+            }
             Event::Exit => self.closed.store(true, Ordering::Release),
             Event::MouseCursorDirty | Event::ClipboardLoad(..) | Event::ClipboardStore(..) => {
                 return;
@@ -65,6 +70,7 @@ pub struct Session {
     tx: EventLoopSender,
     events: Receiver<Event>,
     closed: Arc<AtomicBool>,
+    code: Arc<OnceLock<Option<i32>>>,
     pub title: String,
     pub size: WindowSize,
     status: Option<End>,
@@ -172,10 +178,12 @@ impl Session {
         }
         let (sender, events) = mpsc::sync_channel(256);
         let closed = Arc::new(AtomicBool::new(false));
+        let code = Arc::new(OnceLock::new());
         let listener = Listener {
             ctx: ctx.clone(),
             events: sender,
             closed: closed.clone(),
+            code: code.clone(),
         };
         let mut grid = Term::new(
             config(settings, &cmd.profile),
@@ -203,6 +211,7 @@ impl Session {
             tx,
             events,
             closed,
+            code,
             size: dim,
             title: String::new(),
             status: None,
@@ -231,14 +240,11 @@ impl Session {
                     self.title = s.chars().filter(|c| !c.is_control()).take(140).collect()
                 }
                 Event::ResetTitle => self.title.clear(),
-                Event::ChildExit(s) => {
-                    self.status = Some(End::Exit(s.code()));
-                }
                 _ => (),
             }
         }
         if self.exited() && self.status.is_none() {
-            self.status = Some(End::Exit(Some(0)));
+            self.status = Some(End::Exit(self.code.get().copied().unwrap_or(Some(0))));
         }
     }
 
@@ -366,6 +372,16 @@ impl Session {
 
     pub fn copy(&self) -> Option<String> {
         self.grid.lock().selection_to_string()
+    }
+
+    pub fn clear_history(&mut self) {
+        let mut t = self.grid.lock();
+        if !t.mode().contains(TermMode::ALT_SCREEN) {
+            t.scroll_display(Scroll::Bottom);
+            t.selection = None;
+            self.lines.drop_history(t.history_size());
+            t.grid_mut().clear_history();
+        }
     }
 
     pub fn select_all(&self) {

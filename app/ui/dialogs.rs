@@ -2,7 +2,10 @@ mod bevel;
 mod controls;
 mod forms;
 use super::{widgets::*, *};
-use crate::{connection::expand_home, settings::Theme};
+use crate::{
+    connection::{check_entry, expand_home},
+    settings::Theme,
+};
 use egui::{
     Align, Align2, Button, Frame, Layout, Margin, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
@@ -230,6 +233,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
 fn session_directory(value: &str, lang: crate::Language) -> Result<PathBuf, String> {
     let path = expand_home(value.trim());
     if path.is_absolute() && path.is_dir() {
+        check_entry(&path).map_err(|e| e.text(lang))?;
         Ok(path)
     } else {
         Err(lang
@@ -894,6 +898,22 @@ impl TerminalApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_directory_without_traversal_permission_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        let value = blocked.to_str().unwrap();
+        assert!(session_directory(value, crate::Language::English).is_ok());
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::metadata(blocked.join(".")).is_ok() {
+            return; // A privileged account may still enter the directory.
+        }
+        assert!(session_directory(value, crate::Language::English).is_err());
+    }
 
     fn setup() -> (Context, TerminalApp) {
         let ctx = Context::default();

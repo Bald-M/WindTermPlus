@@ -216,3 +216,29 @@ fn dragging_the_side_separator_resizes_the_live_grid() {
     window_frame(&ctx, &mut app, vec![]);
     assert_eq!(app.active().unwrap().size.num_cols, 67);
 }
+
+#[test]
+fn clearing_history_does_not_send_control_bytes_to_the_child() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &[
+            "-c",
+            "i=0; while [ $i -lt 50 ]; do echo line-$i; i=$((i+1)); done; echo READY; read -r var; test \"$var\" = exact && echo CLEAN || echo CORRUPT",
+        ],
+        std::env::temp_dir(),
+    );
+    wait_for_text(&app, "READY");
+    app.active().unwrap().find("line-1", false, false);
+    app.run(&ctx, Command::Clear);
+    send(&ctx, &mut app, vec![Event::Text("exact".into()), enter()]);
+    for _ in 0..200 {
+        if app.active().unwrap().exited() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let session = app.active().unwrap();
+    assert!(session.text().contains("CLEAN"));
+    assert!(!session.text().contains("line-1"));
+    assert!(session.copy().is_none());
+}

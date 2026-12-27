@@ -226,6 +226,15 @@ pub struct Launch {
     pub cwd: PathBuf,
 }
 
+// Alacritty's Unix child ignores chdir errors. Stat an entry inside
+// the directory to check search permission without listing it.
+pub(crate) fn check_entry(dir: &std::path::Path) -> Result<(), UiError> {
+    std::fs::metadata(dir.join(".")).map_err(|e| {
+        UiError::new("Cannot open the start directory", "无法进入启动目录").with_detail(e)
+    })?;
+    Ok(())
+}
+
 impl Target {
     pub fn terminal_options(&self) -> &TerminalOptions {
         match self {
@@ -272,12 +281,7 @@ impl Target {
                         "启动目录不存在或不是绝对路径",
                     ));
                 }
-                // Alacritty's Unix child ignores chdir errors. Stat an entry inside
-                // the directory to check search permission without listing it.
-                std::fs::metadata(cwd.join(".")).map_err(|e| {
-                    UiError::new("Cannot open the start directory", "无法进入启动目录")
-                        .with_detail(e)
-                })?;
+                check_entry(cwd)?;
                 Ok(Launch {
                     profile: self.terminal_options().clone(),
                     program: shell.path(),
