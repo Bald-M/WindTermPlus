@@ -1,6 +1,7 @@
 mod connection;
 mod input;
 mod layout;
+mod monitor;
 mod session;
 mod settings;
 mod transfer;

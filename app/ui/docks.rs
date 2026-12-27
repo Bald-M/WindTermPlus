@@ -202,7 +202,15 @@ impl TerminalApp {
         .enumerate()
         {
             let [upper, lower] = panels.map(|v| self.docks.layout.visible[v as usize]);
-            if !upper && !lower {
+            let resources = (side == 0)
+                .then(|| self.desk.current(Group::Main).map(|tab| tab.active))
+                .flatten()
+                .and_then(|id| self.desk.panes.get_mut(&id))
+                .filter(|pane| pane.live())
+                .and_then(|pane| pane.session.as_mut().ok())
+                .and_then(|session| session.monitor.as_deref_mut())
+                .filter(|monitor| monitor.open);
+            if resources.is_none() && !upper && !lower {
                 continue;
             }
             let remaining = if side == 0 {
@@ -233,6 +241,10 @@ impl TerminalApp {
                 rect = a;
                 b
             };
+            if let Some(monitor) = resources {
+                super::resources::show(ui, p, column, monitor);
+                continue;
+            }
             match (upper, lower) {
                 (true, true) => {
                     let (a, b) = split(

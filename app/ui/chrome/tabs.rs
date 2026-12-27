@@ -105,6 +105,23 @@ impl TerminalApp {
             ui.painter().rect_filled(foot, 0., p.canvas);
             let button =
                 Rect::from_center_size(foot.right_center() - vec2(44., 0.), vec2(63., 22.));
+            if let Some(pane) = self.desk.panes.get_mut(&id)
+                && pane.live()
+                && let Ok(session) = &mut pane.session
+                && let Some(monitor) = &mut session.monitor
+            {
+                let area = button.translate(vec2(-77., 0.)).expand2(vec2(6., 0.));
+                let label = super::super::resources::LABEL;
+                let toggle = hit(ui, area, label);
+                if toggle.clicked() {
+                    monitor.open ^= true;
+                    *pending = Some(Command::Focus(id));
+                }
+                if monitor.open || toggle.hovered() {
+                    ui.painter().rect_filled(area, 3., p.selected);
+                }
+                text(ui, area.center(), Align2::CENTER_CENTER, label, 12., p.text);
+            }
             let info = hit(ui, button, "Sysmon");
             text(
                 ui,

@@ -68,6 +68,7 @@ pub struct Session {
     pub status: Option<String>,
     pub bell: Option<Instant>,
     pub lines: lines::Lines,
+    pub monitor: Option<Box<crate::monitor::Monitor>>,
 }
 
 fn config(settings: &Settings) -> Config {
@@ -107,6 +108,8 @@ impl Session {
         settings: &Settings,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
+        let mut cmd = cmd;
+        let monitor = crate::monitor::Monitor::prepare(&mut cmd);
         let mut options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -162,6 +165,7 @@ impl Session {
             status: None,
             bell: None,
             lines: Default::default(),
+            monitor,
         })
     }
 

@@ -1,0 +1,16 @@
+WTP1
+ip 192.0.2.21
+time 1123210
+load 1.63 1.03 0.81
+cpu 10 0 10 75 5 0 0 0 4 0
+MemTotal: 492544
+MemAvailable: 308224
+SwapTotal: 0
+SwapFree: 0
+net eth0 10000 12000
+net eth1 20 30
+proc 10240 4.5 server
+proc 6144 4.0 sshd
+proc 4210 2.1 worker
+proc 3584 1.2 top
+END
