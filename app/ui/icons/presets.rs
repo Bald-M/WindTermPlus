@@ -3,7 +3,8 @@ use crate::ui::{
     theme::hex,
     widgets::{shell_icon, text},
 };
-use eframe::egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
+use ab_glyph_rasterizer::{Rasterizer, point};
+use eframe::egui::{Align2, Color32, ColorImage, Id, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
 use std::f32::consts::TAU;
 
 pub(super) const NAMES: [&str; 18] = [
@@ -26,6 +27,34 @@ pub(super) const NAMES: [&str; 18] = [
     "Terminal",
     "Window",
 ];
+
+/// Rasterize one possibly concave outline around the center of a 24-point canvas.
+fn outline(vertices: &[(f32, f32)], side: usize) -> ColorImage {
+    let mut raster = Rasterizer::new(side, side);
+    let scale = side as f32 / 24.;
+    let at = |(x, y): (f32, f32)| point((x + 12.) * scale, (y + 12.) * scale);
+    let mut prev = vertices[vertices.len() - 1];
+    for &next in vertices {
+        raster.draw_line(at(prev), at(next));
+        prev = next;
+    }
+    super::mask(raster, side)
+}
+
+/// Turn `(x, y, width)` nodes into the outline of a tapered stroke.
+fn ribbon(nodes: &[(f32, f32, f32)]) -> Vec<(f32, f32)> {
+    let edge = |i: usize, side: f32| {
+        let (a, b) = (
+            nodes[i.saturating_sub(1)],
+            nodes[(i + 1).min(nodes.len() - 1)],
+        );
+        let (x, y, width) = nodes[i];
+        let offset = vec2(b.0 - a.0, b.1 - a.1).normalized().rot90() * (side * width / 2.);
+        (x + offset.x, y + offset.y)
+    };
+    let back = (0..nodes.len()).rev().map(|i| edge(i, -1.));
+    (0..nodes.len()).map(|i| edge(i, 1.)).chain(back).collect()
+}
 
 pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
     let p = ui.painter();
@@ -57,6 +86,15 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
     let caption = |s: &str, size, ink| {
         text(ui, at, Align2::CENTER_CENTER, s, size, hex(ink));
     };
+    let shape = |layer: usize, ink, vertices: &[(f32, f32)]| {
+        let scale = ui.ctx().pixels_per_point();
+        let center = (at * scale).round() / scale;
+        let side = (24. * scale).round().clamp(12., 120.) as usize;
+        let id = Id::new(("preset-mask", index, layer, side));
+        super::show(ui, center - vec2(12., 12.), id, hex(ink), || {
+            outline(vertices, side)
+        });
+    };
     match index {
         0 => {
             for (a, b) in [(-7.5, -1.), (-0.5, 7.5)] {
@@ -75,92 +113,322 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
         }
         1 => {
             let gray = 0x808080;
-            for sign in [-1., 1.] {
-                dot(sign * 2.5, -0.3, 3.9, gray);
-                dot(sign * 1.95, 3.85, 3.35, gray);
-            }
-            block(-3.5, -2., 7., 8., gray);
-            fill(&[(0., -4.2), (0.8, -6.6), (3.6, -7.5), (2.6, -5.3)], gray);
-            dot(6., -0.7, 2.2, 0x333333);
+            shape(
+                1,
+                gray,
+                &[
+                    (-4., -3.5),
+                    (-2.5, -4.),
+                    (-1.2, -3.7),
+                    (0., -3.),
+                    (1.2, -3.4),
+                    (2.5, -4.),
+                    (4., -3.8),
+                    (5.6, -2.6),
+                    (4.7, -1.5),
+                    (4.2, 0.),
+                    (4.4, 1.8),
+                    (5.2, 2.9),
+                    (6.1, 3.6),
+                    (5.4, 5.3),
+                    (4.2, 7.),
+                    (3.2, 7.5),
+                    (2., 7.3),
+                    (0.6, 6.7),
+                    (-0.6, 6.9),
+                    (-2., 7.5),
+                    (-3., 7.3),
+                    (-4.3, 5.8),
+                    (-5.5, 3.5),
+                    (-6., 1.),
+                    (-5.9, -1.),
+                    (-5.2, -2.5),
+                ],
+            );
+            shape(
+                2,
+                gray,
+                &[
+                    (0.2, -4.),
+                    (0.3, -5.5),
+                    (1.2, -6.8),
+                    (2.9, -7.6),
+                    (2.9, -6.),
+                    (2., -4.7),
+                    (1., -4.),
+                ],
+            );
         }
         2 => {
             let lime = 0x97c52d;
-            dot(0., -1.7, 4.5, lime);
-            block(-4.5, -1.3, 9., 6.1, lime);
-            for s in [-1., 1.] {
-                line(s * 2.4, -4., s * 3.7, -7.5, 0.7, lime);
-                dot(s * 2., -4.15, 0.53, black);
-                line(s * 5.8, -1.6, s * 5.8, 3.2, 1.75, lime);
-                line(s * 2.1, 3., s * 2.1, 7.5, 1.8, lime);
+            shape(
+                1,
+                lime,
+                &[
+                    (-4., -3.25),
+                    (-3.9, -4.3),
+                    (-3.2, -5.5),
+                    (-1.8, -6.5),
+                    (2., -6.5),
+                    (3.4, -5.5),
+                    (4.1, -4.3),
+                    (4.2, -3.25),
+                ],
+            );
+            line(-2., -6.3, -2.5, -7.5, 0.5, lime);
+            line(2.2, -6.3, 2.8, -7.5, 0.5, lime);
+            for x in [-1.8, 2.] {
+                dot(x, -5., 0.45, 0x333333);
             }
-            line(-4.7, -2., 4.7, -2., 0.65, 0x333333);
+            block(-4., -2.5, 8.2, 7., lime);
+            for (x, w) in [(-6.3, 1.8), (5., 1.5)] {
+                block(x, -2.5, w, 5.2, lime);
+            }
+            for x in [-2.5, 1.] {
+                block(x, 4.5, 1.6, 3., lime);
+            }
         }
         3 => {
-            dot(0., -4., 3.25, black);
-            dot(0., 1.5, 5.1, black);
-            dot(0., 2., 3.7, 0xe8edf2);
-            for s in [-1., 1.] {
-                line(2.9 * s, -1., 6. * s, 4., 1.6, black);
-                dot(s, -4., 0.75, white);
-                line(2.3 * s, 5., 5.6 * s, 6.8, 2.5, 0xf9be14);
-            }
-            fill(&[(-1.9, -2.), (0., -3.3), (1.9, -2.), (0., -0.7)], 0xf9be14);
+            let gold = 0xf9be14;
+            shape(
+                1,
+                black,
+                &[
+                    (-1.5, -7.),
+                    (0., -7.6),
+                    (1.5, -7.2),
+                    (2.3, -6.),
+                    (2.5, -3.),
+                    (3.5, -1.),
+                    (4.5, 0.5),
+                    (5.3, 2.),
+                    (5.4, 3.2),
+                    (4., 4.),
+                    (2., 6.3),
+                    (-1.3, 6.3),
+                    (-2.5, 4.5),
+                    (-4., 2.5),
+                    (-3.7, 1.),
+                    (-2.3, -1.),
+                    (-1.7, -2.5),
+                    (-2., -5.5),
+                ],
+            );
+            shape(
+                2,
+                0xe8edf2,
+                &[
+                    (-1.3, -2.4),
+                    (1.5, -2.4),
+                    (2.3, -0.7),
+                    (3., 1.),
+                    (3.5, 2.5),
+                    (2.5, 4.5),
+                    (2., 5.9),
+                    (-0.8, 5.9),
+                    (-2.2, 3.8),
+                    (-3.4, 2.2),
+                    (-2.8, 0.7),
+                    (-1.5, -1.2),
+                ],
+            );
+            dot(-1., -4.9, 0.6, 0xe8edf2);
+            dot(1., -4.8, 0.65, 0xe8edf2);
+            dot(0.8, -4.4, 0.3, black);
+            shape(
+                3,
+                gold,
+                &[
+                    (-1.5, -3.4),
+                    (-0.5, -4.),
+                    (0.6, -4.),
+                    (1.5, -3.4),
+                    (0.5, -2.1),
+                    (-0.8, -2.1),
+                ],
+            );
+            shape(
+                4,
+                gold,
+                &[
+                    (-6.3, 4.1),
+                    (-4.5, 2.6),
+                    (-3.6, 2.6),
+                    (-2.5, 4.),
+                    (-1.5, 5.7),
+                    (-1.5, 7.2),
+                    (-2.5, 7.6),
+                    (-4., 7.),
+                    (-6.4, 6.6),
+                    (-6.1, 5.2),
+                ],
+            );
+            shape(
+                5,
+                gold,
+                &[
+                    (2.5, 3.2),
+                    (3.5, 3.9),
+                    (5.3, 3.3),
+                    (5.6, 4.5),
+                    (6.4, 5.2),
+                    (5., 6.5),
+                    (3.8, 7.5),
+                    (2.1, 7.4),
+                    (2., 5.5),
+                ],
+            );
         }
         4 => {
             let orange = 0xdc4a29;
             dot(0., 0., 7.6, orange);
-            ring(0., 0., 3.75, 1.75, white);
+            ring(0., 0., 3.65, 1.65, white);
             for i in 0..3 {
                 let d = Vec2::angled(TAU * i as f32 / 3.);
-                let at = d * -5.7;
-                dot(at.x, at.y, 1.93, orange);
-                dot(at.x, at.y, 1.15, white);
-                line(d.x * 2., d.y * 2., d.x * 5., d.y * 5., 0.8, orange);
+                let at = d * -5.4;
+                dot(at.x, at.y, 1.5, orange);
+                dot(at.x, at.y, 1.05, white);
+                line(d.x * 2., d.y * 2., d.x * 5., d.y * 5., 0.55, orange);
             }
         }
         5 => {
-            let path = (0..=66)
-                .map(|n| {
-                    let t = n as f32 / 66.;
-                    at + vec2(0., -0.6)
-                        + Vec2::angled(0.35 * TAU + (1. - t) * 1.53 * TAU) * (0.35 + 7.85 * t * t)
-                })
-                .collect();
-            p.add(Shape::line(path, Stroke::new(1.1_f32, hex(0xd02454))));
+            let red = 0xd02454;
+            shape(
+                1,
+                red,
+                &ribbon(&[
+                    (0., 7.6, 0.3),
+                    (-2., 6.5, 0.7),
+                    (-3.8, 4.6, 0.8),
+                    (-5., 2.3, 0.9),
+                    (-5.6, -0.5, 0.9),
+                    (-5.3, -2.9, 1.),
+                    (-4.2, -5., 1.2),
+                    (-2.4, -6.4, 1.3),
+                    (0., -7., 1.1),
+                    (2.3, -6.6, 1.),
+                    (4.2, -5.4, 1.1),
+                    (5.4, -3.3, 1.),
+                    (5.5, -1.3, 0.9),
+                    (4.8, 0.5, 0.7),
+                    (3.6, 1.7, 0.7),
+                    (1.8, 2.3, 0.7),
+                    (0.2, 1.7, 0.6),
+                    (-0.9, 0.3, 0.6),
+                    (-1.3, -1., 0.6),
+                    (-0.8, -2.4, 0.5),
+                    (0.2, -3.1, 0.5),
+                    (1.5, -3.4, 0.4),
+                ]),
+            );
+            dot(3.1, -1.4, 0.2, red);
+            dot(1.6, 0.7, 0.25, red);
         }
         6 => {
-            for (i, color) in [
-                0x262577, 0x262577, 0x9ccd2a, 0x9ccd2a, 0x932279, 0x932279, 0xefa724, 0xefa724,
-            ]
-            .into_iter()
-            .enumerate()
+            // Four arms and four square corners cycle through the same colors.
+            let colors = [0xefa724, 0x932279, 0x262577, 0x9ccd2a];
+            let turned = |v: Vec2, n: usize| (0..n).fold(v, |v, _| v.rot90());
+            let quad = |points: [Vec2; 4], n: usize, ink| {
+                fill(&points.map(|v| turned(v, n)).map(|v| (v.x, v.y)), ink);
+            };
+            fill(&[(0., -7.5), (7.5, 0.), (0., 7.5), (-7.5, 0.)], white);
+            block(-5.4, -5.4, 10.8, 10.8, white);
+            for (n, color) in [colors[0], colors[1], colors[3], colors[2]]
+                .into_iter()
+                .enumerate()
             {
-                let v = Vec2::angled(TAU * i as f32 / 8.);
-                let t = v.rot90();
-                let points = vec![
-                    at,
-                    at + v * 4. + t * 3.3,
-                    at + v * 7.4,
-                    at + v * 4. - t * 3.3,
+                let tip = [
+                    vec2(0., -6.9),
+                    vec2(1.3, -5.6),
+                    vec2(0., -5.4),
+                    vec2(-1.3, -5.6),
                 ];
-                p.add(Shape::convex_polygon(
-                    points,
-                    hex(color),
-                    Stroke::new(0.52_f32, Color32::WHITE),
-                ));
+                quad(tip, n, color);
+                quad(
+                    [
+                        vec2(-0.25, -5.6),
+                        vec2(0.25, -5.6),
+                        vec2(0.25, -0.6),
+                        vec2(-0.25, -0.6),
+                    ],
+                    n,
+                    color,
+                );
+            }
+            for (n, color) in [colors[1], colors[3], colors[2], colors[0]]
+                .into_iter()
+                .enumerate()
+            {
+                quad(
+                    [
+                        vec2(0.6, -5.),
+                        vec2(5., -5.),
+                        vec2(5., -0.6),
+                        vec2(0.6, -0.6),
+                    ],
+                    n,
+                    color,
+                );
+                for side in [-0.4, 0.4] {
+                    let [a, b] = [vec2(0.8 + side, -0.8 + side), vec2(3.8 + side, -3.8 + side)]
+                        .map(|v| turned(v, n));
+                    line(a.x, a.y, b.x, b.y, 0.4, white);
+                }
             }
         }
         7 => {
             let green = 0x3ab276;
-            dot(-3.8, 0.5, 3.4, green);
-            dot(-3.7, 0.5, 1.9, black);
-            dot(-3.2, 0.4, 1.1, green);
-            fill(
-                &[(-4., -2.8), (1., -3.6), (5.2, -2.9), (7.5, 0.3), (1.5, 0.3)],
+            shape(
+                1,
                 green,
+                &[
+                    (-6.6, -1.),
+                    (-5.6, -2.3),
+                    (-3.5, -3.4),
+                    (0., -3.6),
+                    (2., -3.4),
+                    (3.8, -2.6),
+                    (4.1, -3.6),
+                    (5.3, -3.3),
+                    (7., -2.2),
+                    (7.6, -0.6),
+                    (6.6, 0.6),
+                    (5., 0.9),
+                    (3.6, 1.),
+                    (4.4, 2.),
+                    (4.4, 2.5),
+                    (3., 2.4),
+                    (2.4, 1.4),
+                    (0., 1.5),
+                    (1., 2.1),
+                    (0.8, 2.5),
+                    (-0.9, 2.4),
+                    (-1.5, 1.2),
+                    (-2., 0.1),
+                    (-2.9, -0.6),
+                    (-4.4, -0.9),
+                    (-5.6, -0.4),
+                ],
             );
-            line(-2., -1.9, 3., 2.7, 1.9, green);
-            dot(4.4, -1.7, 0.9, white);
+            shape(
+                2,
+                green,
+                &ribbon(&[
+                    (-4.4, 1.9, 0.5),
+                    (-5., 1.2, 0.8),
+                    (-4.5, 0.5, 0.7),
+                    (-3.4, 0.6, 0.7),
+                    (-2.7, 1.6, 0.9),
+                    (-3., 2.8, 1.),
+                    (-4.2, 3.4, 1.),
+                    (-5.6, 3., 1.1),
+                    (-6.6, 1.8, 1.2),
+                    (-6.9, 0.2, 1.2),
+                    (-6.3, -1.1, 1.3),
+                ]),
+            );
+            dot(6.4, -1.5, 0.8, white);
+            dot(6.3, -1.4, 0.35, green);
         }
         8 => {
             p.rect_stroke(
@@ -169,71 +437,158 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 Stroke::new(0.65_f32, hex(0x567f98)),
                 eframe::egui::StrokeKind::Inside,
             );
-            caption("KALI", 5.5, 0x527e99);
+            caption("KALI", 4.8, 0x527e99);
         }
         9 => {
             let blue = 0x4a86cf;
-            for (x, y) in [(-4.8, -3.), (-2., -5.), (1., -6.), (4.8, -5.6)] {
-                dot(x, y, 1.5, blue);
+            for (x, y, w, h) in [
+                (-5.2, -2.7, 0.85, 1.3),
+                (-3., -4.5, 1., 1.4),
+                (-0.1, -5.3, 1., 1.75),
+            ] {
+                p.add(eframe::egui::epaint::EllipseShape::filled(
+                    at + vec2(x, y),
+                    vec2(w, h),
+                    hex(blue),
+                ));
             }
-            dot(-1., 2.8, 4.7, blue);
-            line(-2., 0.5, 3., -1., 2.8, blue);
-            dot(1.8, 2., 2.25, 0x333333);
+            shape(
+                1,
+                blue,
+                &[
+                    (2.1, -3.5),
+                    (2., -5.),
+                    (3.2, -6.7),
+                    (5., -7.7),
+                    (6.2, -7.3),
+                    (6.2, -6.),
+                    (5.3, -4.4),
+                    (3.8, -3.1),
+                    (2.6, -3.),
+                ],
+            );
+            shape(
+                2,
+                blue,
+                &[
+                    (-0.5, -2.5),
+                    (1.8, -2.6),
+                    (3.4, -2.),
+                    (4.1, -0.8),
+                    (3.8, 0.3),
+                    (2.4, 1.7),
+                    (0.6, 2.9),
+                    (-0.6, 3.8),
+                    (-0.8, 4.8),
+                    (-0.2, 5.5),
+                    (1., 5.4),
+                    (1.8, 4.3),
+                    (2.6, 3.6),
+                    (3.6, 3.5),
+                    (4.4, 4.2),
+                    (4.2, 5.6),
+                    (3., 7.),
+                    (1., 7.7),
+                    (-1.2, 7.4),
+                    (-3.2, 6.),
+                    (-4.5, 4.1),
+                    (-5., 1.9),
+                    (-4.6, 0.1),
+                    (-3.4, -1.2),
+                    (-1.8, -2.2),
+                ],
+            );
         }
         10 => {
             block(5., -7.5, 2.5, 15., 0xe62129);
             for s in [-1., 1.] {
                 fill(&[(-7.5, 7.5 * s), (5., 7.5 * s), (5., 5.1 * s)], 0xe62129);
             }
-            fill(&[(-5., -5.), (3.3, -3.9), (3.3, 3.9), (-5., 5.)], 0xe62129);
+            fill(
+                &[(-5.6, -5.3), (3.7, -4.5), (3.7, 4.5), (-5.6, 5.6)],
+                0xe62129,
+            );
         }
         11 => {
             block(-7.5, -5., 15., 10., 0xb6b6b7);
-            block(-6.7, -4.2, 13.4, 8.4, 0x474443);
-            caption(r"C:\_", 5., white);
+            block(-6.6, -4.2, 13.1, 8.6, 0x474443);
+            for (x, y, w, h) in [
+                (-5., -1.7, 1., 3.4),
+                (-4.6, -2., 1.7, 0.9),
+                (-4.6, 1., 1.7, 1.),
+                (-1.9, -0.6, 0.8, 0.8),
+                (-1.9, 1., 0.8, 1.),
+                (2., 1.5, 3.5, 0.8),
+            ] {
+                block(x, y, w, h, white);
+            }
+            line(-0.3, -2., 1.1, 2., 0.8, white);
         }
         12 => shell_icon(ui, at, "sh"),
         13 => {
             block(-7.5, -6., 15., 12., 0x232e3d);
             text(
                 ui,
-                at - vec2(0., 1.),
+                at - vec2(-0.2, 1.8),
                 Align2::CENTER_CENTER,
                 "aws",
-                7.,
+                7.5,
                 Color32::WHITE,
             );
-            p.add(Shape::line(
-                vec![
-                    at + vec2(-6., 2.),
-                    at + vec2(-2., 4.),
-                    at + vec2(2., 4.),
-                    at + vec2(6., 2.),
-                ],
-                Stroke::new(1_f32, hex(0xf39814)),
-            ));
+            let orange = 0xf39814;
+            shape(
+                1,
+                orange,
+                &ribbon(&[
+                    (-6.5, 1.6, 0.4),
+                    (-4., 2.9, 0.8),
+                    (-1.5, 3.6, 1.),
+                    (1., 3.7, 1.),
+                    (3.5, 3.1, 0.8),
+                    (5.4, 2.3, 0.4),
+                ]),
+            );
+            shape(
+                2,
+                orange,
+                &ribbon(&[
+                    (4.6, 1.5, 0.4),
+                    (5.8, 1.2, 0.6),
+                    (6.7, 1.4, 0.6),
+                    (6.4, 3.3, 0.4),
+                ]),
+            );
         }
         14 => {
             let blue = 0x036ab3;
-            for (i, height) in [1, 2, 2, 3, 1].into_iter().enumerate() {
+            for (x, height) in [(-6., 1), (-4.5, 2), (-2.5, 2), (-0.5, 3), (1.4, 1)] {
                 for n in 0..height {
-                    block(-6. + i as f32 * 2.1, -2. - n as f32 * 2.1, 1.7, 1.65, blue);
+                    block(x, -1.9 - n as f32 * 1.6, 1.45, 1.4, blue);
                 }
             }
-            fill(
+            shape(
+                1,
+                blue,
                 &[
                     (-7.5, 0.),
-                    (5.5, 0.),
-                    (3.7, 3.6),
-                    (-0.5, 5.5),
-                    (-4.5, 5.),
-                    (-7., 3.),
+                    (3.9, 0.),
+                    (4.2, -1.),
+                    (3.7, -1.8),
+                    (4.1, -2.9),
+                    (5.2, -2.2),
+                    (5.5, -1.5),
+                    (6.8, -1.6),
+                    (7.5, -1.),
+                    (6.9, 0.),
+                    (5.4, 0.5),
+                    (4.6, 2.),
+                    (3., 3.8),
+                    (0.8, 5.),
+                    (-2., 5.5),
+                    (-4.5, 4.9),
+                    (-6.3, 3.6),
+                    (-7.3, 1.8),
                 ],
-                blue,
-            );
-            fill(
-                &[(4., 0.), (4.8, -3.8), (6., -1.9), (7.8, -1.6), (5., 1.)],
-                blue,
             );
         }
         15 => shell_icon(ui, at, "bash"),
@@ -243,9 +598,22 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 2.,
                 hex(0x373737),
             );
-            for sign in [-1., 1.] {
-                fill(&[(-3., 2.5 * sign), (5., 0.), (-1., 0.)], 0x39eb39);
-            }
+            line(-4.4, -5.8, 2.3, -5.8, 0.45, 0x777777);
+            line(-5.6, -4.7, -4.5, -5.8, 0.45, 0x909090);
+            line(-5.8, -4., -5.8, 2., 0.45, 0x4d4d4d);
+            line(-3., 4.2, 1.4, 4.2, 0.45, 0x707070);
+            shape(
+                1,
+                0x39eb39,
+                &[
+                    (-2., -2.1),
+                    (0.8, -1.9),
+                    (6.5, 0.),
+                    (0.8, 1.6),
+                    (-2., 2.4),
+                    (-0.4, 0.1),
+                ],
+            );
         }
         17 => {
             p.rect_filled(

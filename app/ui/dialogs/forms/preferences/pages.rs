@@ -119,7 +119,11 @@ fn security(s: &mut Sheet<'_>) {
         ),
     );
     s.group_box(l.pick("Login Wizard", "登录向导"), 104., 192.);
-    s.caption(12., 142., l.pick("&Username echo mode:", "用户名回显模式:"));
+    s.caption(
+        12.,
+        142.5,
+        l.pick("&Username echo mode:", "用户名回显模式:"),
+    );
     s.fixed(
         s.pref(12., 157.),
         l.pick("Managed by the SSH client", "由 SSH 客户端管理"),

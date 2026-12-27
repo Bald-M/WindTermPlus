@@ -153,22 +153,25 @@ pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
     let color = match label {
         "sh" => {
             let points =
-                [(-5., -5.), (8., -5.), (5., 5.), (-8., 5.)].map(|(x, y)| center + vec2(x, y));
+                [(-5., -4.9), (7.5, -4.9), (5.4, 5.), (-7.5, 5.)].map(|(x, y)| center + vec2(x, y));
             paint.add(egui::Shape::convex_polygon(
                 points.to_vec(),
                 hex(0x1470b8),
                 egui::Stroke::NONE,
             ));
-            let stroke = egui::Stroke::new(1.3_f32, Color32::WHITE);
+            let stroke = egui::Stroke::new(1.35_f32, Color32::WHITE);
             paint.add(egui::Shape::line(
                 vec![
-                    center + vec2(-2.5, -3.6),
-                    center + vec2(1., -0.5),
-                    center + vec2(-4.5, 3.1),
+                    center + vec2(-2.4, -3.5),
+                    center + vec2(1.2, -0.1),
+                    center + vec2(-4.4, 3.5),
                 ],
                 stroke,
             ));
-            paint.line_segment([center + vec2(-0.5, 2.9), center + vec2(3., 2.9)], stroke);
+            paint.line_segment(
+                [center + vec2(-0.6, 3.15), center + vec2(3.3, 3.15)],
+                stroke,
+            );
             return;
         }
         "bash" => {
@@ -180,19 +183,19 @@ pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
             ] {
                 let at = center + vec2(x, y);
                 let points =
-                    [(-3.5, 0.), (0., -3.5), (3.5, 0.), (0., 3.5)].map(|(x, y)| at + vec2(x, y));
+                    [(-3.6, 0.), (0., -3.6), (3.6, 0.), (0., 3.6)].map(|(x, y)| at + vec2(x, y));
                 paint.add(egui::Shape::convex_polygon(
                     points.to_vec(),
                     hex(c),
                     egui::Stroke::NONE,
                 ));
             }
-            let branch = hex(0x222222);
-            let node = center + vec2(-1., -2.);
-            let side = center + vec2(2.5, 1.5);
-            let end = center + vec2(-1., 3.);
+            let branch = hex(0x2d2d2d);
+            let node = center + vec2(0.2, -2.6);
+            let side = center + vec2(3.2, 0.2);
+            let end = center + vec2(0., 3.2);
             let pen = egui::Stroke::new(1_f32, branch);
-            paint.line_segment([center - vec2(4., 5.), side], pen);
+            paint.line_segment([center - vec2(2.8, 5.6), side], pen);
             paint.line_segment([node, end], pen);
             for at in [node, end, side] {
                 paint.circle_filled(at, 1.2, branch);
