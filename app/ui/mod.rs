@@ -83,6 +83,12 @@ struct Search {
     focus: bool,
 }
 
+impl Search {
+    fn editor_id() -> egui::Id {
+        egui::Id::new("terminal-search-query")
+    }
+}
+
 pub struct TerminalApp {
     desk: Workspace,
     cfg: Settings,
@@ -477,14 +483,33 @@ impl TerminalApp {
 
     #[cfg(target_os = "macos")]
     fn keyboard_with_menu(&mut self, ctx: &Context, raw: &mut egui::RawInput, menu: &[Command]) {
-        // macOS delivers menu actions separately from winit's input. Only a
-        // request to edit locally can safely precede an already queued paste.
-        if menu.contains(&Command::FocusCommandBar) {
-            self.dispatch_menu(ctx, Command::FocusCommandBar);
+        // macOS delivers menu actions separately from winit's input. Local
+        // editors and dialogs must claim a queued paste before the PTY sees it.
+        // Actions that change the target must wait for the original pane.
+        use Command::*;
+        let live = self.desk.active().is_some_and(Pane::live);
+        let takes_input = |cmd| {
+            matches!(
+                cmd,
+                FocusCommandBar | Find | Connect | Settings | FocusSettings | Help | Quit
+            ) || (live && matches!(cmd, ClosePane | CloseTab))
+        };
+        let had_dialog = self.dialog.is_some();
+        for &command in menu {
+            if takes_input(command) {
+                self.dispatch_menu(ctx, command);
+            }
+        }
+        if !had_dialog && self.dialog.is_some() {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
         }
         self.keyboard(ctx, raw);
         for &command in menu {
-            if command != Command::FocusCommandBar {
+            if !takes_input(command) {
                 self.dispatch_menu(ctx, command);
             }
         }

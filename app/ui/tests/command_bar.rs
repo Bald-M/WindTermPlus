@@ -613,9 +613,76 @@ fn focus_shortcut_takes_an_immediate_paste_from_search() {
 }
 
 #[cfg(target_os = "macos")]
+fn native_frame(ctx: &Context, app: &mut TerminalApp, command: Command, events: Vec<Event>) {
+    use eframe::App;
+    let mut raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160., 740.))),
+        events,
+        ..Default::default()
+    };
+    app.keyboard_with_menu(ctx, &mut raw, &[command]);
+    let _ = ctx.run(raw, |ctx| {
+        app.update(ctx, &mut eframe::Frame::_new_kittest())
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_find_claims_immediate_input_from_terminal_and_command_bar() {
+    for editing in [false, true] {
+        let (ctx, mut app) = desk(
+            "/bin/sh",
+            &["-c", "read a; echo FIRST:$a"],
+            std::env::temp_dir(),
+        );
+        window_frame(&ctx, &mut app, vec![]);
+        if editing {
+            app.edit_command(&ctx, None);
+            window_frame(&ctx, &mut app, vec![Event::Text("draft".into())]);
+        }
+        native_frame(
+            &ctx,
+            &mut app,
+            Command::Find,
+            vec![Event::Paste("search-only".into()), enter()],
+        );
+        assert_eq!(app.find.as_ref().unwrap().query, "search-only");
+        window_frame(&ctx, &mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+        if editing {
+            let out = window_frame(&ctx, &mut app, vec![]);
+            assert!(label_rect(&out, "draft").is_some());
+        }
+        window_frame(&ctx, &mut app, vec![Event::Text("marker".into()), enter()]);
+        wait_for_text(&app, "FIRST:marker");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_forms_never_forward_same_frame_paste_to_the_terminal() {
+    for command in [Command::Connect, Command::Settings] {
+        let (ctx, mut app) = desk(
+            "/bin/sh",
+            &["-c", "read a; echo FIRST:$a"],
+            std::env::temp_dir(),
+        );
+        window_frame(&ctx, &mut app, vec![]);
+        native_frame(
+            &ctx,
+            &mut app,
+            command,
+            vec![Event::Paste("form-only".into()), enter()],
+        );
+        assert!(app.dialog.is_some());
+        app.dialog = None;
+        app.input(b"marker\r".to_vec());
+        wait_for_text(&app, "FIRST:marker");
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn native_switch_cannot_redirect_a_batched_paste_to_the_other_pty() {
-    use eframe::App;
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     let first = app.desk.active_id().unwrap();
     app.run(&ctx, Command::Split(Axis::Across));
@@ -631,15 +698,7 @@ fn native_switch_cannot_redirect_a_batched_paste_to_the_other_pty() {
         &ctx,
     );
     let switch = |app: &mut TerminalApp, events| {
-        let mut raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160., 740.))),
-            events,
-            ..Default::default()
-        };
-        app.keyboard_with_menu(&ctx, &mut raw, &[Command::NextPane]);
-        let _ = ctx.run(raw, |ctx| {
-            app.update(ctx, &mut eframe::Frame::_new_kittest())
-        });
+        native_frame(&ctx, app, Command::NextPane, events);
     };
     window_frame(&ctx, &mut app, vec![]);
     switch(

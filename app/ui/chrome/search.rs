@@ -22,6 +22,7 @@ impl TerminalApp {
         let input = ui.place(
             field.with_max_x(field.right() - 86.),
             egui::TextEdit::singleline(&mut search.query)
+                .id(Search::editor_id())
                 .frame(false)
                 .margin(egui::Margin::symmetric(6, 3))
                 .desired_width(field.width() - 90.)

@@ -312,6 +312,7 @@ impl TerminalApp {
             Find => {
                 if self.active().is_some() {
                     self.find.get_or_insert_with(Search::default).focus = true;
+                    ctx.memory_mut(|m| m.request_focus(Search::editor_id()));
                 }
             }
             Copy => {
