@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Build the Ghidra decompile target list.
+
+Output: workspace/targets/decompile_targets.tsv  (addr <TAB> label <TAB> demangled)
+        workspace/targets/targets_summary.txt
+
+Every defined function symbol (nm type t/T) whose demangled name belongs to a
+WindTerm-owned class / namespace gets one row.  Duplicate addresses (aliases,
+C1/C2 ctor pairs) collapse to a single row.
+"""
+import json
+import re
+from collections import Counter, defaultdict
+
+from coverage import is_own, class_of, PSEUDO
+from project_paths import INVENTORY, SYMBOL_TABLE, TARGETS
+
+# libssh wrappers are compiled into the main binary (not the dylib) and are the
+# transport every session goes through, so they are decompiled as well.
+EXTRA_CLASS_PREFIXES = ('Ssh::', 'QtPrivate::QFunctorSlotObject', 'QtPrivate::FunctorCall')
+# translation-unit static initialisers + the C entry point
+EXTRA_NAME_PREFIXES = ('GLOBAL__sub_I_',)
+EXTRA_NAMES = ('_main',)
+
+
+def label_for(cls):
+    """Class -> file label.  Nested/templated parts collapse to underscores."""
+    out = []
+    depth = 0
+    for ch in cls:
+        if ch == '<':
+            depth += 1
+            continue
+        if ch == '>':
+            depth -= 1
+            continue
+        if depth:
+            continue
+        out.append(ch)
+    name = ''.join(out).replace('::', '__')
+    name = re.sub(r'[^A-Za-z0-9_]', '_', name)
+    return name or 'misc'
+
+
+def main():
+    inv_classes = set(json.load(open(INVENTORY))['classes'])
+    rows = {}
+    per_class = Counter()
+    skipped = Counter()
+    free_own = []
+    for line in open(SYMBOL_TABLE, errors='replace'):
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) != 4:
+            continue
+        addr, typ, mangled, demangled = parts
+        if typ not in ('t', 'T') or not addr:
+            continue
+        addr = addr.lstrip('0').lower() or '0'
+        cls = class_of(demangled)
+        if cls is not None and any(cls.startswith(p) for p in EXTRA_CLASS_PREFIXES):
+            label = label_for(cls)
+            if addr not in rows:
+                rows[addr] = (label, demangled)
+                per_class[label] += 1
+            continue
+        if any(p in demangled for p in EXTRA_NAME_PREFIXES) or demangled in EXTRA_NAMES:
+            label = 'main' if demangled in EXTRA_NAMES else 'global_static_init'
+            if addr not in rows:
+                rows[addr] = (label, demangled)
+                per_class[label] += 1
+            continue
+        if cls is None:
+            # free function: keep it only when the namespace is WindTerm's own
+            ns = demangled.split('(')[0].rsplit('::', 1)[0] if '::' in demangled.split('(')[0] else ''
+            top = ns.split('::')[0]
+            if top and top in inv_classes and is_own(ns):
+                free_own.append((addr, demangled))
+            else:
+                skipped['free/foreign'] += 1
+            continue
+        if any(cls.startswith(p) for p in PSEUDO):
+            skipped['pseudo'] += 1
+            continue
+        if not is_own(cls):
+            skipped['foreign'] += 1
+            continue
+        label = label_for(cls)
+        if addr in rows:
+            continue
+        rows[addr] = (label, demangled)
+        per_class[label] += 1
+
+    # free functions of own namespaces -> grouped by their namespace
+    for addr, demangled in free_own:
+        if addr in rows:
+            continue
+        ns = demangled.split('(')[0].rsplit('::', 1)[0]
+        label = label_for(ns) + '__fn'
+        rows[addr] = (label, demangled)
+        per_class[label] += 1
+
+    TARGETS.mkdir(parents=True, exist_ok=True)
+    with open(TARGETS / 'decompile_targets.tsv', 'w') as f:
+        for addr, (label, demangled) in sorted(rows.items(), key=lambda kv: int(kv[0], 16)):
+            f.write(f'{addr}\t{label}\t{demangled}\n')
+
+    with open(TARGETS / 'targets_summary.txt', 'w') as f:
+        f.write(f'targets: {len(rows)}  labels: {len(per_class)}\n')
+        for label, n in per_class.most_common():
+            f.write(f'{n:5d}  {label}\n')
+        f.write('\nskipped:\n')
+        for k, v in skipped.most_common():
+            f.write(f'{v:6d}  {k}\n')
+
+    print(f'targets={len(rows)} labels={len(per_class)}')
+    print('skipped:', dict(skipped))
+    print('top labels:')
+    for label, n in per_class.most_common(15):
+        print(f'{n:5d}  {label}')
+
+
+if __name__ == '__main__':
+    main()

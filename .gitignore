@@ -1,0 +1,61 @@
+# Local WindTerm analysis, Ghidra project, logs and external toolchain link
+/workspace
+/.wind/
+/WindTerm.app/
+*.log
+*.gpr
+*.rep/
+*.c.part
+benchmark_randomdata
+
+# Protect outputs from older copies of the scripts and old workspace backups
+/engine
+/ghidra_project/
+/decompiled/
+/decompiled_run/
+/meta/
+/logs/
+/nm_posix.txt
+/nm_demangled.txt
+/symbols_unique.txt
+/symbols_unique.txt.inventory.json
+/actions.json
+/keymaps.json
+/tools/decompile_targets.tsv
+/tools/targets_summary.txt
+/report/coverage.tsv
+
+# Local credentials and upstream libssh fixtures containing test private keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+/src/libssh/tests/keys/
+/src/libssh/tests/torture_key.c
+/src/libssh/tests/fuzz/ssh_server_fuzzer.cpp
+
+# Python, Java and native build products
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.class
+/build/
+/dist/
+*.o
+*.obj
+*.dSYM/
+
+# macOS and editor state
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*~
+.claude/settings.local.json

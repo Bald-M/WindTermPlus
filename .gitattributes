@@ -1,0 +1,11 @@
+* text=auto
+*.md text eol=lf
+*.py text eol=lf
+*.java text eol=lf
+*.sh text eol=lf
+*.png binary
+
+# Preserve upstream snapshots byte for byte and identify vendored sources.
+src/** -text linguist-vendored
+docs/upstream/** -text linguist-vendored
+benchmarks/** -text linguist-vendored
