@@ -535,7 +535,7 @@ impl TerminalApp {
                 });
                 if actions(ui, p, if target.is_none() { "退出" } else { "关闭" }) {
                     if let Some((id, whole)) = *target {
-                        self.close(id, whole);
+                        self.close(ctx, id, whole);
                     } else {
                         self.quit(ctx);
                     }

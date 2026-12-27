@@ -198,9 +198,9 @@ impl TerminalApp {
         self.find = None;
     }
 
-    fn close(&mut self, id: u64, whole: bool) {
+    fn close(&mut self, ctx: &Context, id: u64, whole: bool) {
         self.desk.close(id, whole);
-        self.command_bar.retain_panes(&self.desk);
+        self.command_bar.retain_panes(ctx, &self.desk);
         if self.desk.active_id().is_none() {
             self.desk.focused = if self.docks.layout.bottom
                 && !self.docks.layout.sending
@@ -411,7 +411,7 @@ impl TerminalApp {
                         if let Some(command) = command::shortcut(*key, *modifiers) {
                             self.run(ctx, command);
                             consume = self.dialog.is_some() || self.find.is_some();
-                            local_edit = command == Command::EditCommand;
+                            local_edit = command == Command::FocusCommandBar;
                         } else if let Some(s) = self.active() {
                             let scroll = match (*key, modifiers.shift) {
                                 (Key::PageUp, true) => Some(Scroll::PageUp),
@@ -461,6 +461,23 @@ impl TerminalApp {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn dispatch_menu(&mut self, ctx: &Context, command: Command) {
+        if self.dialog.is_some() && command != Command::Quit {
+            return;
+        }
+        if command == Command::NextPane
+            && self
+                .desk
+                .active_id()
+                .is_some_and(|id| ctx.memory(|m| m.has_focus(command_bar::editor_id(id))))
+        {
+            self.command_bar.switch = Some(command);
+        } else {
+            self.run(ctx, command);
+        }
+    }
+
     fn update_focus(&mut self, ctx: &Context) {
         let focused = ctx.input(|i| i.focused)
             && self.terminal_visible()
@@ -493,6 +510,11 @@ impl TerminalApp {
 impl eframe::App for TerminalApp {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         self.click_input.clear();
+        // Resolve native focus changes before routing a paste from the same frame.
+        #[cfg(target_os = "macos")]
+        while let Some(command) = self.menu.as_ref().and_then(|menu| menu.next()) {
+            self.dispatch_menu(ctx, command);
+        }
         self.keyboard(ctx, raw);
     }
 
@@ -500,12 +522,6 @@ impl eframe::App for TerminalApp {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.run(ctx, Command::Quit);
-        }
-        #[cfg(target_os = "macos")]
-        while let Some(command) = self.menu.as_ref().and_then(|menu| menu.next()) {
-            if self.dialog.is_none() || command == Command::Quit {
-                self.run(ctx, command);
-            }
         }
         let p = Palette::new(ctx.style().visuals.dark_mode);
         for pane in self.desk.panes.values_mut() {

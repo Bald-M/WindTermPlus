@@ -14,7 +14,7 @@ pub(super) enum Command {
     Fullscreen,
     ScrollTop,
     ScrollBottom,
-    EditCommand,
+    FocusCommandBar,
     ShowSender,
     ShowShell,
     DismissTool,
@@ -94,7 +94,7 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
         Key::Num7 => Select(6),
         Key::Num8 => Select(7),
         Key::Num9 => Select(8),
-        Key::L => EditCommand,
+        Key::L => FocusCommandBar,
         Key::K => Clear,
         Key::A => SelectAll,
         Key::C => Copy,
@@ -137,7 +137,7 @@ impl TerminalApp {
             ToggleSidebar => self.docks.toggle_side(true),
             ToggleRight => self.docks.toggle_side(false),
             TogglePanel(panel) => self.docks.toggle_panel(panel),
-            EditCommand => self.edit_command(ctx, None),
+            FocusCommandBar => self.edit_command(ctx, None),
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
             ToggleTime => self.docks.timestamp = !self.docks.timestamp,
             ToggleNumbers => self.docks.numbers = !self.docks.numbers,
@@ -281,7 +281,7 @@ impl TerminalApp {
                 if live {
                     self.dialog = Some(Dialog::ConfirmClose(Some((id, whole))));
                 } else {
-                    self.close(id, whole);
+                    self.close(ctx, id, whole);
                 }
             }
             Rename(id) => {

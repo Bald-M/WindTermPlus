@@ -96,7 +96,7 @@ impl TerminalApp {
             (
                 "编辑",
                 &[
-                    ("编辑命令    ⌘L", EditCommand),
+                    ("编辑命令    ⌘L", FocusCommandBar),
                     ("复制    ⌘C", Copy),
                     ("粘贴    ⌘V", Paste),
                     ("清除回滚历史    ⌘K", Clear),

@@ -48,7 +48,7 @@ pub(super) fn destination(id: u64, target: &Target) -> String {
     name
 }
 
-fn editor_id(id: u64) -> Id {
+pub(super) fn editor_id(id: u64) -> Id {
     Id::new(("command-editor", id))
 }
 
@@ -119,8 +119,15 @@ impl Bar {
         }
     }
 
-    pub fn retain_panes(&mut self, desk: &Workspace) {
-        self.drafts.retain(|id, _| desk.panes.contains_key(id));
+    pub fn retain_panes(&mut self, ctx: &Context, desk: &Workspace) {
+        self.drafts.retain(|id, _| {
+            if desk.panes.contains_key(id) {
+                return true;
+            }
+            // TextEdit keeps full-text undo snapshots outside our draft.
+            ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(editor_id(*id)));
+            false
+        });
     }
 
     pub fn height(&self, active: Option<u64>) -> f32 {
@@ -188,6 +195,7 @@ impl Draft {
         let editor = editor_id(id);
         let focused = ui.memory(|m| m.has_focus(editor));
         // The Enter that accepts a candidate must never execute the composition.
+        let mut submit = false;
         let mut ime = self.composing;
         if focused {
             ui.input(|i| {
@@ -206,6 +214,8 @@ impl Draft {
                 }
             });
             if enabled && !ime {
+                // Check order before history navigation consumes the arrow keys.
+                submit = take_plain_key(ui.ctx(), Key::Enter);
                 self.navigate(ui.ctx(), editor, history, scope);
             }
         } else {
@@ -237,11 +247,7 @@ impl Draft {
             self.height = height;
             ui.ctx().request_repaint();
         }
-        enabled
-            && focused
-            && !ime
-            && output.response.has_focus()
-            && take_plain_key(ui.ctx(), Key::Enter)
+        submit && output.response.has_focus()
     }
 }
 

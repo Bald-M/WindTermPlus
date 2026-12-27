@@ -445,3 +445,101 @@ fn review_identifies_the_actual_destination_even_for_duplicate_display_names() {
         matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains("demo@dev.example.test:2222")
             && t.visual_bounding_rect().top() < 600.)));
 }
+
+#[test]
+fn enter_before_history_navigation_cannot_execute_recalled_text() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "read a; echo FIRST:$a; read b; echo NEXT:$b"],
+        std::env::temp_dir(),
+    );
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![Event::Text("previous".into()), enter()],
+    );
+    wait_for_text(&app, "FIRST:previous");
+    window_frame(&ctx, &mut app, vec![Event::Text("draft".into())]);
+    for (arrow, expected) in [(Key::ArrowUp, "previous"), (Key::ArrowDown, "draft")] {
+        window_frame(&ctx, &mut app, vec![enter(), key(arrow, Modifiers::NONE)]);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        assert!(
+            label_rect(&out, expected).is_some(),
+            "{expected} must stay local"
+        );
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("!".into()), enter()]);
+    wait_for_text(&app, "NEXT:draft!");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_next_pane_preserves_local_editing_during_a_split_switch() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let dock = app.desk.active_id().unwrap();
+    app.run(&ctx, Command::Split(Axis::Across));
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    window_frame(&ctx, &mut app, vec![Event::Text("other-pane".into())]);
+    app.dispatch_menu(&ctx, Command::NextPane);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert_eq!(app.desk.active_id(), Some(dock));
+    window_frame(&ctx, &mut app, vec![Event::Paste("unsent".into())]);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "unsent").is_some());
+    assert!(!app.active().unwrap().text().contains("unsent"));
+}
+
+#[test]
+fn closing_a_tab_drops_private_drafts_and_undo_states() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.private_commands = true;
+    app.run(&ctx, Command::New);
+    let left = app.desk.active_id().unwrap();
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    window_frame(&ctx, &mut app, vec![Event::Text("draft-one".into())]);
+    app.run(&ctx, Command::Split(Axis::Across));
+    let right = app.desk.active_id().unwrap();
+    click_label(&ctx, &mut app, "输入命令，回车执行");
+    window_frame(&ctx, &mut app, vec![Event::Text("draft-two".into())]);
+    for id in [left, right] {
+        assert!(egui::TextEdit::load_state(&ctx, crate::ui::command_bar::editor_id(id)).is_some());
+    }
+    app.run(&ctx, Command::CloseTab);
+    for id in [left, right] {
+        assert!(!app.desk.panes.contains_key(&id));
+        assert!(egui::TextEdit::load_state(&ctx, crate::ui::command_bar::editor_id(id)).is_none());
+    }
+}
+
+#[test]
+fn focus_shortcut_and_immediate_paste_are_local_even_with_hidden_bar() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "read t; echo GOT:$t"],
+        std::env::temp_dir(),
+    );
+    app.run(&ctx, Command::ToggleQuick);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::L, Modifiers::MAC_CMD),
+            Event::Paste("pending".into()),
+        ],
+    );
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "pending").is_some());
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text("edited".into()),
+            enter(),
+        ],
+    );
+    wait_for_text(&app, "GOT:edited");
+    assert!(!app.active().unwrap().text().contains("pending"));
+}

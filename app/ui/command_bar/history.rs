@@ -98,12 +98,32 @@ impl History {
 
     fn change(&mut self, update: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
         if let Some(path) = &self.path {
-            // Re-read before changing the file so we don't resurrect another window's deletions.
+            // Lock a stable sibling: atomic replacement changes the history file's inode.
+            #[cfg(unix)]
+            let lock = {
+                use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+                let lock = open(
+                    path.with_extension("lock"),
+                    OFlags::CREATE
+                        | OFlags::WRONLY
+                        | OFlags::CLOEXEC
+                        | OFlags::NOFOLLOW
+                        | OFlags::NONBLOCK,
+                    Mode::RUSR | Mode::WUSR,
+                )
+                .map_err(|e| format!("无法打开命令历史锁 · {e}"))?;
+                flock(&lock, FlockOperation::NonBlockingLockExclusive)
+                    .map_err(|e| format!("命令历史未更新，无法获取写入锁 · {e}"))?;
+                lock
+            };
             let mut entries = Self::read(path)?;
             update(&mut entries);
             let bytes = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
             crate::settings::save_private(path, &bytes)
                 .map_err(|e| format!("无法保存命令历史 · {e}"))?;
+            // A concurrently spawned PTY can briefly inherit the descriptor before exec.
+            #[cfg(unix)]
+            let _ = rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock);
             self.entries = entries;
         } else {
             update(&mut self.entries);
@@ -200,5 +220,25 @@ mod tests {
         );
         assert_eq!(history.list(&scope).next(), Some("500"));
         assert_eq!(history.list(&scope).last(), Some("1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_writers_cannot_restore_deleted_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let mut first = History::open(Some(&settings)).unwrap();
+        let scope = Scope::Local(Shell::Sh);
+        first.record(scope.clone(), "delete me".into()).unwrap();
+        let mut second = History::open(Some(&settings)).unwrap();
+        first
+            .change(|entries| {
+                entries.clear();
+                assert!(second.record(scope.clone(), "keep me".into()).is_err());
+            })
+            .unwrap();
+        second.record(scope.clone(), "keep me".into()).unwrap();
+        let latest = History::open(Some(&settings)).unwrap();
+        assert_eq!(latest.list(&scope).collect::<Vec<_>>(), ["keep me"]);
     }
 }
