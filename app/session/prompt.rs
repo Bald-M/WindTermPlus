@@ -14,7 +14,7 @@ pub(crate) struct Input {
     pub text: String,
     /// The cursor is after the last character and nothing else follows it.
     pub at_end: bool,
-    /// The shell itself, rather than just a familiar looking prompt, was identified.
+    /// The shell reported this prompt, so it is more than a familiar looking line.
     pub confirmed: bool,
 }
 
@@ -23,6 +23,8 @@ pub(crate) enum Console {
     Line(Input),
     /// A program owns the terminal, or a command is still running.
     Busy,
+    /// The line editor holds something that cannot be read reliably.
+    Editing,
     Unknown,
 }
 
@@ -77,7 +79,9 @@ impl Session {
         }
         let marks = self.marks.lock().unwrap();
         if marks.phase == Phase::Running {
-            return Some(Console::Busy);
+            // Without a local shell to inspect, the mark may be stale: a nested
+            // remote shell can end without telling us.
+            return self.foreground.is_some().then_some(Console::Busy);
         }
         let grid = term.grid();
         let cursor = grid.cursor.point;
@@ -109,10 +113,12 @@ impl Session {
         };
         let input = match &marks.report {
             Some(report) => {
-                let report = report.as_ref()?;
+                let Some(report) = report else {
+                    return Some(Console::Editing);
+                };
                 // The report precedes the redraw it describes.
                 if report.at_end && !from(0)?.ends_with(&report.text) {
-                    return None;
+                    return Some(Console::Editing);
                 }
                 Input {
                     text: report.text.clone(),
@@ -122,7 +128,9 @@ impl Session {
             }
             None => {
                 let column = match marks.column {
-                    Some(column) => column,
+                    // The rows differ when the prompt wraps or the screen has moved.
+                    Some((row, column)) if start.0 == row as i32 => column,
+                    Some(_) => return None,
                     None => prompt(first)? + 2,
                 };
                 let text = from(column)?;
@@ -135,7 +143,7 @@ impl Session {
                     text,
                     at_end: blank(&row[cursor.column.0..])
                         && (!wraps(row) || next > term.bottommost_line() || blank(&grid[next][..])),
-                    confirmed: self.foreground.is_some() || marks.phase != Phase::Unknown,
+                    confirmed: marks.phase != Phase::Unknown,
                 }
             }
         };

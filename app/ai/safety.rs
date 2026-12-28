@@ -49,7 +49,14 @@ pub(crate) fn asks_for_privileges(request: &str) -> bool {
     [
         "sudo",
         "doas",
-        "root",
+        "as root",
+        "root user",
+        "root权限",
+        "root 权限",
+        "root用户",
+        "root 用户",
+        "root身份",
+        "root 身份",
         "admin",
         "superuser",
         "privilege",
@@ -64,8 +71,12 @@ pub(crate) fn asks_for_privileges(request: &str) -> bool {
 
 /// Remove a plain `sudo` that nobody asked for. Forms with options stay and are flagged.
 pub(crate) fn without_sudo(command: &str) -> String {
-    static SUDO: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(^|[;&|(]\s*)(?:(?:sudo|doas)\s+)+([\w./~])").unwrap());
+    static SUDO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+                r"(^|[;&|({]\s*|\b(?:time|xargs|nohup|then|do|else)\s+|(?:^|\s)\w+=\S*\s+)(?:(?:sudo|doas)\s+)+([\w./~])",
+            )
+            .unwrap()
+    });
     SUDO.replace_all(command, "$1$2").into_owned()
 }
 
@@ -88,6 +99,8 @@ pub(crate) fn sensitive(text: &str) -> bool {
             r"\b(?:mysql|mysqldump|mysqladmin|mariadb)\b.*\s-p\S",
             r"|\b(?:curl|wget)\b.*\s(?:-u|--user)[\s=]*[^\s:]+:\S",
             r"|\b(?:redis-cli)\b.*\s-a\s*\S|\bopenssl\b.*\spass:\S",
+            r"|(?i:\b(?:password|identified\s+by)\s+['\x22])|\|\s*sudo\s.*-S\b|\bhtpasswd\s+-\w*b",
+            r"|\bzip\b.*\s-P\s*\S|\bsmbclient\b.*\s-U\s*\S+%\S",
             r"|\b(?:docker|podman|helm|npm|az|aws)\b.*\blogin\b.*\s-p\s*\S",
         ))
         .unwrap()
@@ -146,7 +159,7 @@ impl Risk {
 struct Parsed {
     /// Words of each simple command, and whether it reads from a pipe.
     commands: Vec<(Vec<String>, bool)>,
-    /// Files truncated by a redirection.
+    /// Files written by a redirection.
     outputs: Vec<String>,
     /// Command substitutions.
     nested: Vec<String>,
@@ -158,7 +171,7 @@ struct Lexer {
     words: Vec<String>,
     word: Option<String>,
     piped: bool,
-    // The next word is a redirection target. `true` if it truncates the file.
+    // The next word is a redirection target. `true` if it is written to.
     target: Option<bool>,
 }
 
@@ -252,10 +265,8 @@ impl Lexer {
                 }
                 '$' => self.dollar(&mut chars),
                 '`' => self.backtick(&mut chars),
-                '#' if self.word.is_none() => {
-                    chars.by_ref().find(|c| *c == '\n');
-                    self.end_command(false);
-                }
+                // An interactive zsh runs what follows a `#`. Treat it as a command.
+                '#' if self.word.is_none() => self.end_command(false),
                 '<' | '>' => {
                     // A leading file descriptor number is not an argument.
                     if self
@@ -270,11 +281,11 @@ impl Lexer {
                         self.substitution(&mut chars);
                         continue;
                     }
-                    let append = c == '>' && chars.next_if_eq(&'>').is_some();
+                    let _ = chars.next_if(|next| c == '>' && *next == '>');
                     let _ = chars.next_if(|c| matches!(c, '|' | '<' | '>'));
                     // `2>&1` duplicates a descriptor instead of naming a file.
                     let duplicate = chars.next_if_eq(&'&').is_some();
-                    self.target = Some(c == '>' && !append && !duplicate);
+                    self.target = Some(c == '>' && !duplicate);
                 }
                 '&' if chars.peek() == Some(&'>') => self.end_word(),
                 '|' => {
@@ -356,10 +367,24 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"]
             }
             "xargs" => &["-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E", "-J", "-R"],
-            "env" => &["-u", "-C", "-S"],
+            "env" => {
+                if let Some(at) = rest.iter().position(|a| a.starts_with("-S")) {
+                    let script = rest[at..].join(" ");
+                    inspect(&script[2..], depth + 1, found);
+                }
+                &["-u", "-C", "-S"]
+            }
             "nice" | "ionice" => &["-n", "-c", "-p"],
             "timeout" | "gtimeout" => &["-s", "-k"],
-            "watch" => &["-n", "--interval"],
+            "watch" | "trap" => {
+                // These take the command as one quoted word.
+                for arg in rest.iter().filter(|a| a.contains(' ')) {
+                    inspect(arg, depth + 1, found);
+                }
+                &["-n", "--interval"]
+            }
+            "parallel" => &["-j", "-n", "-N", "-I", "--jobs"],
+            "flock" => &["-w", "-E"],
             "exec" => &["-a"],
             "nohup" | "command" | "builtin" | "time" | "caffeinate" | "setsid" | "stdbuf"
             | "busybox" | "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!"
@@ -375,7 +400,7 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 words = words.get(1..).unwrap_or_default();
             }
         }
-        if name.ends_with("timeout") {
+        if name.ends_with("timeout") || name == "flock" {
             words = words.get(1..).unwrap_or_default();
         }
     };
@@ -391,18 +416,31 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
     let mut add = |risk| found.push(risk);
     match name.as_str() {
         _ if name.contains(['$', '*', '?']) => add(Risk::Script),
+        // History expansion runs something that is not shown here.
+        _ if args.iter().chain([&name]).any(|a| {
+            a.strip_prefix('!').is_some_and(|a| {
+                a.starts_with(|c: char| c.is_alphanumeric() || "!-?#$".contains(c))
+            })
+        }) =>
+        {
+            add(Risk::Script)
+        }
         "rm" | "rmdir" | "unlink" | "shred" | "srm" | "del" | "trash" => add(Risk::Delete),
         "find" | "fd" => {
             if has(&["-delete"]) {
                 add(Risk::Delete);
             }
-            for (i, arg) in args.iter().enumerate() {
-                if matches!(
-                    arg.as_str(),
-                    "-exec" | "-execdir" | "-ok" | "-okdir" | "-x" | "-X" | "--exec"
-                ) {
-                    command_risks(&args[i + 1..], false, depth, found);
-                }
+            // Each part ends at the next one, so every word is looked at once.
+            for part in args
+                .split(|arg| {
+                    matches!(
+                        arg.as_str(),
+                        "-exec" | "-execdir" | "-ok" | "-okdir" | "-x" | "-X" | "--exec"
+                    )
+                })
+                .skip(1)
+            {
+                command_risks(part, false, depth, found);
             }
         }
         "git" => {
@@ -414,7 +452,8 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 || (has(&["push"]) && forced)
                 || (has(&["branch", "tag"]) && (short('D') || short('d') || has(&["--delete"])))
                 || (has(&["stash"]) && has(&["drop", "clear"]))
-                || has(&["filter-branch", "filter-repo"])
+                || has(&["filter-branch", "filter-repo", "restore"])
+                || (has(&["checkout"]) && has(&["--", "."]))
             {
                 add(Risk::Delete);
             }
@@ -434,6 +473,14 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
             }
             if has(&["kill", "stop", "restart"]) {
                 add(Risk::Process);
+            }
+            // Look at the command after the container's name.
+            let shell =
+                |a: &String| matches!(a.rsplit('/').next(), Some("sh" | "bash" | "ash" | "rm"));
+            if has(&["exec", "run"])
+                && let Some(at) = args.iter().position(shell)
+            {
+                command_risks(&args[at..], false, depth, found);
             }
         }
         "apt" | "apt-get" | "yum" | "dnf" | "brew" | "snap" | "zypper" | "apk" | "port" | "npm"
@@ -461,7 +508,6 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
         "crontab" if short('r') => add(Risk::Delete),
         "truncate" => add(Risk::Overwrite),
         "tee" | "cp" | "mv" | "install" | "ln" => {
-            let append = name == "tee" && (short('a') || has(&["--append"]));
             if args
                 .iter()
                 .any(|a| a.starts_with("/dev/") && a != "/dev/null")
@@ -469,7 +515,7 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 add(Risk::Disk);
             } else if name == "mv" && has(&["/dev/null"]) {
                 add(Risk::Delete);
-            } else if !append && args.last().is_some_and(|a| system_path(a)) {
+            } else if args.last().is_some_and(|a| system_path(a)) {
                 add(Risk::Overwrite);
             }
         }
@@ -480,8 +526,9 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
         }
         "dd" | "fdisk" | "sfdisk" | "cfdisk" | "parted" | "gdisk" | "sgdisk" | "wipefs"
         | "mkswap" | "lvremove" | "vgremove" | "pvremove" | "mdadm" | "cryptsetup" | "zpool"
-        | "blkdiscard" | "hdparm" | "format" => add(Risk::Disk),
+        | "blkdiscard" | "hdparm" | "format" | "resize2fs" | "umount" => add(Risk::Disk),
         _ if name.starts_with("mkfs") || name.starts_with("newfs") => add(Risk::Disk),
+        "mount" if !args.is_empty() => add(Risk::Disk),
         "zfs" | "btrfs" if has(&["destroy", "delete"]) => add(Risk::Disk),
         "diskutil" => {
             let verb = first.to_lowercase();
@@ -544,9 +591,18 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
         "source" | "." if first.contains('$') => add(Risk::Script),
         "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "csh" | "tcsh" | "ssh" => {
             if name == "ssh" {
-                if let Some(at) = args.iter().position(|a| !a.starts_with('-')) {
-                    inspect(&args[at + 1..].join(" "), depth + 1, found);
+                let mut rest = args.iter();
+                while let Some(arg) = rest.next() {
+                    if !arg.starts_with('-') {
+                        break;
+                    }
+                    // An option such as `-p 22`, but not `-p22`.
+                    if arg.len() == 2 && "BbcDEeFIiJLlmOopQRSWw".contains(&arg[1..]) {
+                        rest.next();
+                    }
                 }
+                let remote: Vec<_> = rest.map(String::as_str).collect();
+                inspect(&remote.join(" "), depth + 1, found);
             } else if let Some(at) = args
                 .iter()
                 .position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
@@ -554,7 +610,9 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 if let Some(script) = args.get(at + 1) {
                     inspect(script, depth + 1, found);
                 }
-            } else if first.contains('$') || (piped && matches!(first, "" | "/dev/stdin")) {
+            } else if first.contains('$')
+                || (piped && (matches!(first, "" | "/dev/stdin") || short('s')))
+            {
                 add(Risk::Script);
             }
         }

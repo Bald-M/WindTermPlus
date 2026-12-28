@@ -66,8 +66,9 @@ struct Answer {
 struct Plan {
     steps: Vec<Step>,
     index: usize,
-    /// Set by a first Enter that needs another one, for exactly this command.
-    armed: Option<(Instant, String)>,
+    since: Instant,
+    /// Set by a first key that needs another one, for exactly this command. `true` runs it.
+    armed: Option<(Instant, String, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -296,19 +297,24 @@ impl TerminalApp {
         open
     }
 
-    /// Whether `text` is the prefix that starts a request on an empty command line.
+    /// Whether `text` starts a request on an empty command line. An input method
+    /// may commit the prefix together with the first words.
     pub(super) fn assistant_prefix(&mut self, ctx: &Context, text: &str) -> bool {
         let cfg = &self.cfg.ai;
-        let starts = cfg.enabled
-            && cfg.generation
-            && cfg.configured()
-            && !text.is_empty()
-            && text == cfg.prefix
-            && self.settled_line().is_some_and(|line| line.text.is_empty());
-        if starts {
-            self.open_assistant(ctx);
+        if !cfg.enabled || !cfg.generation || !cfg.configured() || cfg.prefix.is_empty() {
+            return false;
         }
-        starts
+        let Some(request) = text.strip_prefix(&cfg.prefix).map(str::to_owned) else {
+            return false;
+        };
+        if !self.settled_line().is_some_and(|line| line.text.is_empty()) {
+            return false;
+        }
+        self.open_assistant(ctx);
+        if let Some(panel) = &mut self.assistant.panel {
+            panel.request.push_str(&request);
+        }
+        true
     }
 
     pub(super) fn open_assistant(&mut self, ctx: &Context) {
@@ -396,6 +402,7 @@ impl TerminalApp {
                     Stage::Ready(Plan {
                         steps: answer.steps,
                         index: 0,
+                        since: Instant::now(),
                         armed: None,
                     })
                 }
@@ -484,18 +491,19 @@ impl TerminalApp {
         };
         let mut shared = Shared::default();
         if self.cfg.ai.share_context {
+            // Lines behind a guessed prompt may belong to another program.
+            let confirmed = match session.console() {
+                Console::Line(input) if input.confirmed => Some(input.text),
+                _ => None,
+            };
+            let recent = self.suggestions.recent(session.serial);
             shared = Shared {
                 directory: session.directory(),
-                current_input: match session.console() {
-                    Console::Line(input) if input.confirmed => input.text,
-                    _ => String::new(),
-                },
-                recent_commands: self
-                    .suggestions
-                    .recent(session.serial)
-                    .take(10)
+                recent_commands: recent
+                    .take(if confirmed.is_some() { 10 } else { 0 })
                     .cloned()
                     .collect(),
+                current_input: confirmed.unwrap_or_default(),
                 last_exit_status: session.last_exit(),
                 ..shared
             };
@@ -536,58 +544,54 @@ impl TerminalApp {
         let Ok(session) = &pane.session else {
             return false;
         };
+        if run && plan.since.elapsed() < CONFIRM_DELAY {
+            // Meant for the request: nobody has read the command yet.
+            return true;
+        }
         let console = session.console();
-        let replace = match &console {
-            Console::Busy => {
-                panel.notice = lang
-                    .pick(
-                        "A program is still running in this terminal. Wait for the prompt",
-                        "终端中的程序仍在运行，请等待命令提示符",
-                    )
-                    .into();
-                return true;
-            }
-            Console::Line(input) if input.text.is_empty() && input.at_end => false,
-            Console::Line(input) if input.confirmed => true,
-            Console::Line(_) => {
-                panel.notice = lang
-                    .pick(
-                        "Clear the text on the command line first",
-                        "请先清空命令行中已有的内容",
-                    )
-                    .into();
-                return true;
-            }
-            Console::Unknown => false,
+        let refused = match &console {
+            Console::Busy => Some(lang.pick(
+                "A program is still running in this terminal. Wait for the prompt",
+                "终端中的程序仍在运行，请等待命令提示符",
+            )),
+            Console::Line(input) if input.text.is_empty() && input.at_end => None,
+            // No key clears the line in every editing mode, so leave that to the user.
+            Console::Line(_) | Console::Editing => Some(lang.pick(
+                "Clear the text on the command line first",
+                "请先清空命令行中已有的内容",
+            )),
+            Console::Unknown => None,
         };
+        if let Some(reason) = refused {
+            panel.notice = reason.into();
+            return true;
+        }
+        let guessed = !matches!(&console, Console::Line(input) if input.confirmed);
         let risky = self.cfg.ai.confirm_risky && !safety::risks(&command).is_empty();
-        if run && (risky || console == Console::Unknown) {
-            let confirmed = plan
-                .armed
-                .as_ref()
-                .is_some_and(|(since, text)| *text == command && since.elapsed() >= CONFIRM_DELAY);
-            if !confirmed {
-                if plan.armed.as_ref().is_none_or(|(_, text)| *text != command) {
-                    plan.armed = Some((Instant::now(), command));
+        if (run && (risky || guessed)) || console == Console::Unknown {
+            let same = |armed: &&(Instant, String, bool)| armed.1 == command && armed.2 == run;
+            let armed = plan.armed.as_ref().filter(same);
+            if armed.is_none_or(|(since, ..)| since.elapsed() < CONFIRM_DELAY) {
+                if armed.is_none() {
+                    plan.armed = Some((Instant::now(), command, run));
                 }
-                panel.notice = if console == Console::Unknown {
-                    lang.pick(
+                panel.notice = match (guessed, run) {
+                    (true, true) => lang.pick(
                         "Cannot tell whether a shell is waiting for input. Check the terminal, then press Enter again to run",
                         "无法确认终端正在等待命令。请核对终端后再次按回车执行",
-                    )
-                } else {
-                    lang.pick(
+                    ),
+                    (true, false) => lang.pick(
+                        "Cannot tell whether a shell is waiting for input. Check the terminal, then press Tab again to insert",
+                        "无法确认终端正在等待命令。请核对终端后再次按 Tab 插入",
+                    ),
+                    _ => lang.pick(
                         "Check the command, then press Enter again to run it",
                         "请核对命令，再次按回车确认执行",
-                    )
+                    ),
                 }
                 .into();
                 return true;
             }
-        }
-        if replace {
-            // Ctrl+E, Ctrl+U: empty the line in both zsh and readline.
-            session.input(vec![5, 21]);
         }
         if run {
             if !session.send_command(&command) {

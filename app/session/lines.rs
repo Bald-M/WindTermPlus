@@ -25,6 +25,10 @@ pub(super) fn prompt(cells: &[Cell]) -> Option<usize> {
     if cells[mark].c == '>' && !cells[..mark].iter().map(|c| c.c).eq("sftp".chars()) {
         return None;
     }
+    // psql: `name=#`, and `name-#` or `name(#` for a continued statement.
+    if cells[mark].c == '#' && mark > 0 && matches!(cells[mark - 1].c, '=' | '-' | '(' | '\'') {
+        return None;
+    }
     Some(mark)
 }
 

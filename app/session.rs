@@ -344,7 +344,17 @@ impl Session {
         }
         self.size = size;
         self.grid.lock().resize(Viewport(size));
+        // Reflow moves the prompt to a row that nobody reported.
+        if let Some((row, _)) = &mut self.marks.lock().unwrap().column {
+            *row = usize::MAX;
+        }
         let _ = self.tx.send(Msg::Resize(size));
+    }
+
+    /// Behave like an SSH client, which says nothing about the far end.
+    #[cfg(test)]
+    pub(crate) fn forget_shell(&mut self) {
+        self.foreground = None;
     }
 
     pub fn write(&self, bytes: Vec<u8>) {
@@ -367,11 +377,15 @@ impl Session {
             return false;
         }
         {
+            // Enter and Ctrl+C end the line, and so does Ctrl+D on an empty one.
+            // Its prompt marks no longer apply.
+            let ended = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 3))
+                || (bytes.contains(&4)
+                    && matches!(self.console(), Console::Line(i) if i.text.is_empty()));
             let mut t = self.grid.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
-            // Enter, Ctrl+C and Ctrl+D end the line. Its prompt marks no longer apply.
-            if bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 3 | 4)) {
+            if ended {
                 self.marks.lock().unwrap().submitted();
             }
         }

@@ -47,26 +47,24 @@ fn wait(s: &mut Session, what: &str, until: impl Fn(&Session) -> bool) {
 }
 
 fn line(text: &str) -> impl Fn(&Session) -> bool {
-    let expected = Console::Line(Input {
-        text: text.into(),
-        at_end: true,
-        confirmed: true,
-    });
-    move |s| s.console() == expected
+    let text = text.to_owned();
+    move |s| matches!(s.console(), Console::Line(i) if i.at_end && i.text == text)
 }
 
 fn exercise(shell: &str, integrated: bool) {
     let home = tempfile::tempdir().unwrap();
     // An unfamiliar prompt can only be located through the integration.
-    let (zsh, bash) = if integrated {
-        ("PROMPT='[%1~] go: '\n", "PS1='[\\W] go: '\n")
+    let zsh = if integrated {
+        "PROMPT='[%1~] go: '\n"
     } else {
-        ("PROMPT='test %% '\n", "PS1='test \\$ '\n")
+        "PROMPT='test %% '\n"
     };
+    let bash = "PS1='test \\$ '\n";
     fs::write(home.path().join(".zshrc"), zsh).unwrap();
     fs::write(home.path().join(".profile"), bash).unwrap();
     let mut s = open(shell, home.path(), integrated);
     wait(&mut s, "empty prompt", line(""));
+    assert!(matches!(s.console(), Console::Line(i) if i.confirmed == integrated));
     s.input("echo 中文e\u{301}".into());
     wait(&mut s, "wide text", line("echo 中文e\u{301}"));
     // A moved cursor is not at the end of the line.
@@ -127,7 +125,7 @@ fn zsh_reports_its_edit_buffer() {
 }
 
 #[test]
-fn bash_marks_the_end_of_any_prompt() {
+fn bash_reports_its_prompt() {
     exercise("bash", true);
 }
 
@@ -184,6 +182,7 @@ fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
         "[sudo] password for demo: ",
         "Password:",
         "mysql> ",
+        "postgres=# sel",
         "user@host's password: ",
     ] {
         let mut s = s(&format!("printf '%s' \"{text}\"; sleep 5"));
@@ -204,4 +203,80 @@ fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
     let mut hint = s("printf '$ git sta\\033[90mtus\\033[3D'; sleep 5");
     wait(&mut hint, "hint", |s| s.text().contains("status"));
     assert!(matches!(hint.console(), Console::Line(line) if !line.at_end));
+}
+
+fn marked(prompt: &str) -> Session {
+    super::tests::shell(&format!(
+        "printf '\\033]133;A\\007{prompt}\\033]133;B\\007git sta'; sleep 5"
+    ))
+}
+
+#[test]
+fn a_marked_prompt_is_located_unless_it_wraps() {
+    for (prompt, expected) in [
+        ("[work] go: ".to_owned(), Some("git sta")),
+        (format!("{}go: ", "long/path/".repeat(15)), None),
+    ] {
+        let mut s = marked(&prompt);
+        s.foreground = None;
+        wait(&mut s, "marks", |s| {
+            s.text().contains("git sta") && s.marks.lock().unwrap().column.is_some()
+        });
+        let text = match s.console() {
+            Console::Line(i) => Some(i.text),
+            _ => None,
+        };
+        assert_eq!(text.as_deref(), expected);
+        s.resize(size(57, 20));
+        assert_eq!(s.console(), Console::Unknown);
+    }
+}
+
+#[test]
+fn a_stale_running_mark_is_not_trusted_without_a_local_shell() {
+    let mut s = marked("$ ");
+    s.foreground = None;
+    wait(&mut s, "marks", line("git sta"));
+    // Ctrl+D deletes a character here. It does not end the line.
+    s.input(vec![4]);
+    assert!(matches!(s.console(), Console::Line(_)));
+    s.input(b"\r".to_vec());
+    assert_eq!(s.console(), Console::Unknown);
+}
+
+#[test]
+fn bash_draws_a_wrapped_prompt_correctly() {
+    let home = tempfile::tempdir().unwrap();
+    let prompt = format!("{}$ ", "p".repeat(100));
+    fs::write(home.path().join(".profile"), format!("PS1='{prompt}'\n")).unwrap();
+    let mut s = open("bash", home.path(), true);
+    wait(&mut s, "prompt", |s| s.text().contains("p$"));
+    s.input(b"git sta".to_vec());
+    wait(&mut s, "text", |s| s.text().contains("p$ git sta"));
+    assert!(!matches!(s.console(), Console::Line(_)));
+}
+
+#[test]
+fn zsh_reports_a_line_it_cannot_describe() {
+    let home = tempfile::tempdir().unwrap();
+    // The vi command mode, and startup files that replace the hook lists.
+    fs::write(home.path().join(".zshrc"), "PROMPT='%% '\nbindkey -v\n").unwrap();
+    let mut s = open("zsh", home.path(), true);
+    wait(&mut s, "prompt", line(""));
+    s.input(b"git st".to_vec());
+    wait(&mut s, "typed", line("git st"));
+    s.input(b"\x1b".to_vec());
+    wait(&mut s, "command mode", |s| s.console() == Console::Editing);
+
+    fs::write(
+        home.path().join(".zshrc"),
+        "PROMPT='%% '\nmine() { : }\nprecmd_functions=(mine)\n",
+    )
+    .unwrap();
+    let mut s = open("zsh", home.path(), true);
+    wait(&mut s, "prompt", line(""));
+    s.input(b"echo done\r".to_vec());
+    wait(&mut s, "not stuck", |s| {
+        s.text().contains("\ndone") && line("")(s)
+    });
 }

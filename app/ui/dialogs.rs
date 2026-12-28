@@ -630,7 +630,18 @@ impl TerminalApp {
                         },
                     );
                 }
-                if submit && changed {
+                match assistant.saved() {
+                    Some(Ok(settings)) => match self.save(ctx, settings) {
+                        Ok(()) => ui.close(),
+                        Err(e) => *error = e,
+                    },
+                    Some(Err(reason)) => {
+                        *page = Page::Assistant;
+                        *error = reason.text(lang);
+                    }
+                    None => (),
+                }
+                if submit && changed && !assistant.is_saving() {
                     // An unrelated edit (e.g. the application language) must
                     // still work while a configured drive is offline.
                     if draft.session_defaults.ssh.jump_host
@@ -671,10 +682,13 @@ impl TerminalApp {
                         && let Err(reason) = draft
                             .ai
                             .validate()
-                            .and_then(|()| assistant.store_key(&draft.ai))
+                            .and_then(|()| assistant.store_key(ctx, draft))
                     {
                         *page = Page::Assistant;
                         *error = reason.text(lang);
+                        return;
+                    }
+                    if assistant.is_saving() {
                         return;
                     }
                     match self.save(ctx, draft.clone()) {

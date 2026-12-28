@@ -50,7 +50,8 @@ pub(crate) struct State {
     queue: VecDeque<Mark>,
     armed: bool,
     pub phase: Phase,
-    pub column: Option<usize>,
+    /// Screen row and column where the input starts.
+    pub column: Option<(usize, usize)>,
     /// `Some(None)` means that the line editor is in a state we cannot predict.
     pub report: Option<Option<Report>>,
     pub exit: Option<i32>,
@@ -67,24 +68,26 @@ impl State {
         if !std::mem::take(&mut self.armed) {
             return false;
         }
-        let column = text
+        let position = text
             .strip_prefix("\x1b[")
             .and_then(|s| s.strip_suffix('R'))
             .and_then(|s| s.split_once(';'))
-            .and_then(|(_, column)| column.parse::<usize>().ok());
-        let (Some(column), Some(mark)) = (column, self.queue.pop_front()) else {
+            .and_then(|(row, column)| {
+                Some((row.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+            });
+        let (Some((row, column)), Some(mark)) = (position, self.queue.pop_front()) else {
             return false;
         };
-        self.apply(mark, column.saturating_sub(1));
+        self.apply(mark, (row.saturating_sub(1), column.saturating_sub(1)));
         true
     }
 
-    fn apply(&mut self, mark: Mark, column: usize) {
+    fn apply(&mut self, mark: Mark, position: (usize, usize)) {
         match mark {
             Mark::Prompt => self.enter(Phase::Prompt),
             Mark::Input => {
                 self.enter(Phase::Input);
-                self.column = Some(column);
+                self.column = Some(position);
             }
             Mark::Running => self.enter(Phase::Running),
             Mark::Done(code) => {
@@ -402,7 +405,7 @@ mod tests {
         state.queue.push_back(Mark::Input);
         assert!(!state.answer("\x1b[4;9R"));
         assert!(state.answer(LABEL) && state.answer("\x1b[4;9R"));
-        assert_eq!((state.phase, state.column), (Phase::Input, Some(8)));
+        assert_eq!((state.phase, state.column), (Phase::Input, Some((3, 8))));
         assert!(!state.answer("\x1b[4;9R"));
         state.submitted();
         assert_eq!((state.phase, state.column), (Phase::Running, None));

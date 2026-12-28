@@ -26,6 +26,9 @@ pub(in crate::ui) struct AssistantForm {
     listing: Option<Job<Vec<String>>>,
     test: Option<Job<std::time::Duration>>,
     result: Option<Result<String, String>>,
+    removal: Option<Job<()>>,
+    /// Settings to save once their key is stored.
+    saving: Option<(Job<()>, Box<Settings>)>,
 }
 
 fn key_id() -> egui::Id {
@@ -45,6 +48,8 @@ impl AssistantForm {
             listing: None,
             test: None,
             result: None,
+            removal: None,
+            saving: None,
         }
     }
 
@@ -57,16 +62,33 @@ impl AssistantForm {
         !self.key.trim().is_empty()
     }
 
-    pub fn store_key(&mut self, cfg: &AiSettings) -> Result<(), UiError> {
+    /// Store the typed key in the background. The credential store may ask the
+    /// user for permission, which must not freeze the window.
+    pub fn store_key(&mut self, ctx: &Context, cfg: &Settings) -> Result<(), UiError> {
         if let Some(key) = Secret::new(&self.key) {
-            let endpoint = cfg.endpoint()?;
+            let endpoint = cfg.ai.endpoint()?;
             let base = endpoint.base.clone();
             // Refuse a key that could only travel unencrypted.
             connect(endpoint, Some(key.clone()))?;
-            self.vault.set(&base, &key)?;
-            self.key.clear();
+            let vault = self.vault.clone();
+            let job = Job::start(ctx, blocking(move || vault.set(&base, &key)));
+            self.saving = Some((job, Box::new(cfg.clone())));
         }
         Ok(())
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// The settings that may be saved now, or why their key was not stored.
+    pub fn saved(&mut self) -> Option<Result<Settings, UiError>> {
+        let result = self.saving.as_ref()?.0.poll()?;
+        let (_, cfg) = self.saving.take()?;
+        Some(result.map(|()| {
+            self.key.clear();
+            *cfg
+        }))
     }
 
     fn follow_address(&mut self, ctx: &Context, cfg: &AiSettings) {
@@ -82,6 +104,7 @@ impl AssistantForm {
             self.test = None;
             self.result = None;
             self.stored = None;
+            self.removal = None;
             self.lookup = base.clone().map(|base| {
                 let vault = self.vault.clone();
                 Job::start(
@@ -104,6 +127,16 @@ impl AssistantForm {
                 Ok(found) => self.stored = Some(found),
                 Err(e) => self.result = Some(Err(e.text(lang))),
             }
+        }
+        if let Some(result) = self.removal.as_ref().and_then(Job::poll) {
+            self.removal = None;
+            self.result = Some(match result {
+                Ok(()) => {
+                    self.stored = Some(false);
+                    Ok(lang.pick("API key deleted", "已删除 API Key").into())
+                }
+                Err(e) => Err(e.text(lang)),
+            });
         }
         if let Some(result) = self.listing.as_ref().and_then(Job::poll) {
             self.listing = None;
@@ -328,20 +361,18 @@ impl AssistantForm {
         if controls::button(s.ui, s.p, button, show, false, true).clicked() {
             self.reveal = !self.reveal;
         }
-        let stored = self.stored == Some(true);
+        let stored = self.stored == Some(true) && self.removal.is_none();
         let button = row.with_min_x(delete);
         let remove = controls::button(s.ui, s.p, button, l.pick("&Delete", "删除"), false, stored);
         if stored
             && remove.clicked()
-            && let Some(base) = &self.base
+            && let Some(base) = self.base.clone()
         {
-            self.result = Some(match self.vault.delete(base) {
-                Ok(()) => {
-                    self.stored = Some(false);
-                    Ok(l.pick("API key deleted", "已删除 API Key").into())
-                }
-                Err(e) => Err(e.text(l)),
-            });
+            let vault = self.vault.clone();
+            self.removal = Some(Job::start(
+                s.ui.ctx(),
+                blocking(move || vault.delete(&base)),
+            ));
         }
         let status = match (&self.base, self.stored) {
             (None, _) if !cfg.base_url.trim().is_empty() => l.pick(

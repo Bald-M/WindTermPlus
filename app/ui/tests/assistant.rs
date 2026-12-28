@@ -9,6 +9,9 @@ use crate::{
 };
 use std::path::Path;
 
+/// Longer than the pause before a command may run.
+const CONFIRMABLE: Duration = Duration::from_millis(650);
+
 /// A real interactive zsh with the bundled integration and nothing of the user's.
 fn zsh(home: &Path, ai: AiSettings) -> (Context, TerminalApp) {
     let (ctx, mut app) = desk("/bin/cat", &[], home.into());
@@ -345,17 +348,18 @@ fn risky_commands_need_a_second_confirmation() {
     wait_label(&ctx, &mut app, "删除文件。");
     let warning = format!("{} 高风险：删除数据", egui_phosphor::regular::WARNING);
     wait_label(&ctx, &mut app, &warning);
+    std::thread::sleep(CONFIRMABLE);
     hit(&ctx, &mut app, Key::Enter);
     hit(&ctx, &mut app, Key::Enter);
     wait_label(&ctx, &mut app, "请核对命令，再次按回车确认执行");
     assert!(panel(&app) && home.path().join("victim").exists());
     assert_eq!(line(&app).as_deref(), Some(""));
-    std::thread::sleep(Duration::from_millis(650));
+    std::thread::sleep(CONFIRMABLE);
     // Changing the command withdraws the confirmation.
     window_frame(&ctx, &mut app, vec![Event::Text(" -f".into())]);
     hit(&ctx, &mut app, Key::Enter);
     assert!(panel(&app));
-    std::thread::sleep(Duration::from_millis(650));
+    std::thread::sleep(CONFIRMABLE);
     // Holding Enter down is not a decision.
     let mut held = enter();
     if let Event::Key { repeat, .. } = &mut held {
@@ -367,6 +371,94 @@ fn risky_commands_need_a_second_confirmation() {
     let victim = home.path().join("victim");
     until(&ctx, &mut app, "removed", |_| !victim.exists());
     assert!(!panel(&app));
+}
+
+#[test]
+fn a_command_is_never_joined_to_typed_text_or_run_unseen() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, answer(&[("mkdir made", "创建目录。")])));
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    let made = home.path().join("made");
+    // An input method may commit the prefix and the request at once.
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![Event::Ime(ImeEvent::Commit("#创建目录".into()))],
+    );
+    assert!(panel(&app));
+    window_frame(&ctx, &mut app, vec![]);
+    hit(&ctx, &mut app, Key::Enter);
+    wait_label(&ctx, &mut app, "创建目录。");
+    // An impatient second Enter was meant for the request.
+    hit(&ctx, &mut app, Key::Enter);
+    assert!(panel(&app));
+    hit(&ctx, &mut app, Key::Escape);
+    assert_eq!(line(&app).as_deref(), Some(""));
+
+    write(&ctx, &mut app, "echo left");
+    until(&ctx, &mut app, "typed", |app| {
+        line(app).as_deref() == Some("echo left")
+    });
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "创建目录");
+    wait_label(&ctx, &mut app, "创建目录。");
+    std::thread::sleep(CONFIRMABLE);
+    for key in [Key::Tab, Key::Enter] {
+        hit(&ctx, &mut app, key);
+        wait_label(&ctx, &mut app, "请先清空命令行中已有的内容");
+        assert_eq!(line(&app).as_deref(), Some("echo left"));
+    }
+    assert!(panel(&app) && !made.exists());
+}
+
+#[test]
+fn an_unrecognized_program_gets_no_text_without_a_second_key() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, answer(&[("echo from-model", "输出。")])));
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "printf 'db=# '; cat"],
+        home.path().into(),
+    );
+    app.cfg.ai = configured(&mock);
+    let id = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&id).unwrap().target = Target::Remote(
+        Protocol::Ssh,
+        crate::connection::Server {
+            host: "a.test".into(),
+            ..Default::default()
+        },
+    );
+    app.desk
+        .panes
+        .get_mut(&id)
+        .unwrap()
+        .session
+        .as_mut()
+        .unwrap()
+        .forget_shell();
+    until(&ctx, &mut app, "prompt", |app| {
+        app.active().unwrap().text().contains("db=#")
+    });
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "输出");
+    wait_label(&ctx, &mut app, "输出。");
+    hit(&ctx, &mut app, Key::Tab);
+    wait_label(
+        &ctx,
+        &mut app,
+        "无法确认终端正在等待命令。请核对终端后再次按 Tab 插入",
+    );
+    std::thread::sleep(CONFIRMABLE);
+    // Agreeing to insert is not agreeing to run.
+    hit(&ctx, &mut app, Key::Enter);
+    assert!(panel(&app) && !app.active().unwrap().text().contains("from-model"));
+    hit(&ctx, &mut app, Key::Tab);
+    std::thread::sleep(CONFIRMABLE);
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "insert", |app| {
+        app.active().unwrap().text().contains("from-model")
+    });
 }
 
 #[test]
@@ -382,6 +474,7 @@ fn steps_run_one_at_a_time() {
     open(&ctx, &mut app);
     ask(&ctx, &mut app, "两层目录");
     wait_label(&ctx, &mut app, "第一。");
+    std::thread::sleep(CONFIRMABLE);
     hit(&ctx, &mut app, Key::Enter);
     let dir = home.path().join("one");
     until(&ctx, &mut app, "first step", |_| dir.is_dir());
@@ -605,7 +698,7 @@ fn keys_go_to_the_vault_and_stay_with_their_address() {
         std::thread::sleep(Duration::from_millis(5));
     }
     click_label(&ctx, &mut app, "应用设置");
-    assert!(app.dialog.is_none());
+    until(&ctx, &mut app, "saved", |app| app.dialog.is_none());
     let key = app.assistant.vault.get(&mock.url).unwrap();
     assert!(key.is_some_and(|k| k.expose() == "sk-private-value"));
     for file in std::fs::read_dir(temp.path()).unwrap().flatten() {
@@ -703,7 +796,7 @@ fn a_remote_shell_is_identified_and_kept_apart_from_local_ones() {
     });
     hit(&ctx, &mut app, Key::Enter);
     until(&ctx, &mut app, "silent read", |app| {
-        app.active().unwrap().console() == Console::Busy
+        app.active().unwrap().console() == Console::Unknown
     });
     hit(&ctx, &mut app, Key::Enter);
     ready(&ctx, &mut app);

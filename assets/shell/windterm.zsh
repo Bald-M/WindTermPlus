@@ -27,6 +27,7 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
         if (( ! ${+_windterm_hooked} )); then
             # Register after ~/.zshrc so other line editor plugins keep working.
             typeset -g _windterm_hooked=1
+            preexec_functions+=(_windterm_preexec)
             autoload -Uz add-zle-hook-widget
             add-zle-hook-widget line-init _windterm_line 2>/dev/null
             add-zle-hook-widget line-pre-redraw _windterm_line 2>/dev/null
@@ -37,7 +38,8 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
         _windterm_osc '133;C'
     }
 
+    # The rest is registered by the first prompt. If ~/.zshrc replaces this list,
+    # nothing is reported at all, instead of only the start of each command.
     typeset -ga precmd_functions preexec_functions
     precmd_functions=(_windterm_precmd $precmd_functions)
-    preexec_functions+=(_windterm_preexec)
 fi
