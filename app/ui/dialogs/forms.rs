@@ -129,7 +129,7 @@ fn columns(
     let right = area.with_min_x(left.right() + 9.);
     // Mouse clicks on checkboxes and tabs don't take egui's text focus.
     // Remember the last active column only for the lifetime of this form.
-    let in_fields = fields_active.is_some_and(|active| {
+    let active_column = || {
         let target = ui
             .ctx()
             .interaction_snapshot(|s| s.clicked)
@@ -139,17 +139,24 @@ fn columns(
         {
             let center = response.rect.center();
             if left.contains(center) || right.contains(center) {
-                *active = right.contains(center);
+                return Some(right.contains(center));
             }
         }
+        None
+    };
+    let in_fields = if let Some(active) = fields_active {
+        if let Some(right) = active_column() {
+            *active = right;
+        }
         *active
-    });
+    } else {
+        *page == Page::SearchEngines && active_column() == Some(true)
+    };
     let mut tree_colors = p;
     tree_colors.selected = match (p.dark, in_fields) {
-        (true, false) => p.inactive_tab,
+        (_, false) => p.focused_selection(),
         // The inactive selection also shades the tree's thin right edge.
         (true, true) => egui::Color32::from_rgba_unmultiplied(51, 51, 51, 128),
-        (false, false) => theme::hex(0xc0c0c0),
         (false, true) => p.selected,
     };
     let border = if p.dark {
@@ -232,7 +239,7 @@ fn columns(
                     );
                 }
                 let at = item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.);
-                if !p.dark && (item.hovered() || (selected && !in_fields)) {
+                if !p.dark && selected && !in_fields {
                     highlighted_label(ui, item.rect.with_min_x(at.x), label, p.tree_ink());
                 } else {
                     text(ui, at, Align2::LEFT_CENTER, label, 12., p.tree_ink());

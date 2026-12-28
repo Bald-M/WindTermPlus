@@ -5,6 +5,7 @@ use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
 
 mod attributes;
+mod footer;
 mod table;
 
 struct Entry {
@@ -417,67 +418,19 @@ impl TerminalApp {
         files.poll();
         ui.painter().rect_filled(rect, 0., p.panel);
         let foot = bottom(&mut rect, 30.);
-        ui.painter().rect_filled(foot, 0., p.panel);
-        let status = if files.loading.is_some() {
-            lang.pick("Loading...", "正在读取…").to_owned()
-        } else if files.total_size > 0 {
-            crate::language::local_format!(
-                lang,
-                "{} items {}",
-                "{} 项 {}",
-                files.entries.len(),
-                bytes(files.total_size)
-            )
-        } else {
-            crate::language::local_format!(lang, "{} items", "{} 项", files.entries.len())
-        };
-        clipped(
-            ui,
-            foot.with_max_x(foot.right() - 80.)
-                .translate(vec2(0., -0.5)),
-            &status,
-            12.,
-            p.text,
-        );
-        let open = tool(
-            ui,
-            p,
-            foot.right_center() - vec2(68., 1.),
-            ico::FOLDER_OPEN,
-            lang.pick("Open Local Shell Here", "在此目录打开本地终端"),
-            16.,
-        )
-        .clicked();
-        if tool(
-            ui,
-            p,
-            foot.right_center() - vec2(42., 1.),
-            ico::MAP_PIN,
-            lang.pick("Copy Directory Path", "复制目录路径"),
-            15.,
-        )
-        .clicked()
-        {
-            ui.ctx()
-                .copy_text(files.directory.to_string_lossy().into_owned());
-        }
-        if tool(
-            ui,
-            p,
-            foot.right_center() - vec2(16., 1.),
-            ico::MAP_PIN_LINE,
-            lang.pick("Go to Session Directory", "返回会话起始目录"),
-            15.,
-        )
-        .clicked()
-        {
-            files.visit(ui.ctx(), local.unwrap().clone());
+        let action = files.footer(ui, p, foot);
+        match action {
+            Some(footer::Action::Copy) => ui
+                .ctx()
+                .copy_text(files.directory.to_string_lossy().into_owned()),
+            Some(footer::Action::Home) => files.visit(ui.ctx(), local.unwrap().clone()),
+            _ => {}
         }
         let (enter, insert) = files.table(ui, p, rect);
         if let Some(path) = enter {
             files.visit(ui.ctx(), path);
         }
-        if open {
+        if action == Some(footer::Action::Open) {
             let path = files.directory.clone();
             self.open(
                 ui.ctx(),

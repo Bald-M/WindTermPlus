@@ -15,8 +15,26 @@ fn column_widths(viewport: f32, size_chars: Option<usize>) -> [f32; 5] {
 }
 
 impl Entry {
-    fn paint(&self, ui: &Ui, p: Palette, row: Rect, name: &str, widths: [f32; 5]) {
+    fn paint(
+        &self,
+        ui: &Ui,
+        p: Palette,
+        response: &egui::Response,
+        selected: bool,
+        name: &str,
+        widths: [f32; 5],
+    ) {
         let lang = crate::Language::current(ui.ctx());
+        let row = response.rect;
+        let highlight = !p.dark && selected && response.has_focus();
+        let ink = if selected { p.tree_ink() } else { p.text };
+        let label = |rect, value: &str, ink| {
+            if highlight {
+                highlighted_label(ui, rect, value, ink);
+            } else {
+                clipped(ui, rect, value, 12., ink);
+            }
+        };
         let mut x = row.left();
         let cells = widths.map(|width| {
             let cell = row.with_min_x(x).with_max_x(x + width);
@@ -25,29 +43,38 @@ impl Entry {
         });
         if ui.is_rect_visible(cells[0]) {
             let center = row.left_center() + vec2(14., 0.);
-            if self.directory {
-                folder_icon(ui, center);
+            let (symbol, fallback, tint) = if self.directory {
+                (
+                    icons::ColorSymbol::Folder,
+                    ico::FOLDER,
+                    theme::hex(0x54d2ff),
+                )
             } else {
-                icons::color_symbol(
-                    ui,
-                    center,
+                (
                     icons::ColorSymbol::File(&self.extension, self.executable()),
                     ico::FILE,
                     p.muted,
-                );
-            }
-            clipped(
+                )
+            };
+            let inactive = !p.dark && selected && !response.has_focus();
+            icons::color_symbol_on(
                 ui,
+                center,
+                symbol,
+                fallback,
+                tint,
+                inactive.then_some(p.selected),
+            );
+            label(
                 cells[0]
                     .with_min_x(row.left() + 25.)
                     .with_max_x(cells[0].right() - 4.),
                 name,
-                12.,
                 p.tree_ink(),
             );
         }
         let cell = |n: usize, value: &str| {
-            clipped(ui, cells[n].shrink2(vec2(5., 0.)), value, 12., p.text);
+            label(cells[n].shrink2(vec2(5., 0.)), value, ink);
         };
         if ui.is_rect_visible(cells[1])
             && let Some(time) = self.modified
@@ -59,14 +86,8 @@ impl Entry {
             cell(2, self.kind(lang));
         }
         if ui.is_rect_visible(cells[3]) && self.size.is_some() {
-            text(
-                ui,
-                cells[3].right_center() - vec2(5., 0.),
-                Align2::RIGHT_CENTER,
-                &self.size_label,
-                12.,
-                p.text,
-            );
+            let left = cells[3].right() - 5. - theme::ui_width(&self.size_label);
+            label(cells[3].with_min_x(left), &self.size_label, ink);
         }
         if ui.is_rect_visible(cells[4]) {
             cell(4, &self.permissions(lang));
@@ -170,6 +191,7 @@ impl Files {
                     let r = list_row(ui, p, &label, self.selected == Some(index));
                     if r.clicked() {
                         self.selected = Some(index);
+                        r.request_focus();
                     }
                     if double_click(&r, &entry.path) {
                         if entry.directory {
@@ -178,7 +200,7 @@ impl Files {
                             insert = Some(entry.path.clone())
                         }
                     }
-                    entry.paint(ui, p, r.rect, &label, widths);
+                    entry.paint(ui, p, &r, self.selected == Some(index), &label, widths);
                     r.on_hover_text(entry.path.to_string_lossy())
                         .context_menu(|ui| {
                             if ui.button(lang.pick("Copy Path", "复制路径")).clicked() {
@@ -247,6 +269,63 @@ impl Files {
             x += width;
         }
         (enter, insert)
+    }
+}
+
+#[test]
+fn file_selection_follows_clicks_and_focus_instead_of_pointer_motion() {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("sample.txt"), "test").unwrap();
+    for dark in [true, false] {
+        let ctx = egui::Context::default();
+        let p = Palette::new(dark);
+        let mut files = Files {
+            entries: list(dir.path(), false).unwrap(),
+            ..Default::default()
+        };
+        let table = Rect::from_min_size(pos2(16., 16.), vec2(712., 160.));
+        let at = pos2(124., 49.);
+        let mut frame = |pos, click| {
+            let mut raw = egui::RawInput::default();
+            raw.events.push(Event::PointerMoved(pos));
+            if click {
+                for pressed in [true, false] {
+                    raw.events.push(Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            let output = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    files.table(ui, p, table);
+                });
+            });
+            output
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r)
+                        if r.rect.contains(at) && r.rect.height() == ROW_HEIGHT =>
+                    {
+                        Some(r.fill)
+                    }
+                    _ => None,
+                })
+        };
+        let away = pos2(134., 285.);
+        frame(away, false);
+        assert_eq!(frame(at, false), None);
+        frame(at, true);
+        let focused = if dark { p.inactive_tab } else { p.line };
+        assert_eq!(frame(away, false), Some(focused));
+        frame(away, true);
+        assert_eq!(frame(away, false), Some(p.selected));
+        assert_eq!(files.selected, Some(0));
     }
 }
 

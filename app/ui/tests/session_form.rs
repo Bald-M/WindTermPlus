@@ -736,6 +736,39 @@ fn undo_cannot_copy_an_identity_path_from_a_different_platform() {
 }
 
 #[test]
+fn light_order_list_distinguishes_hover_from_selection() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    theme::setup(&ctx, crate::Theme::Light);
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Ciphers");
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let item = "aes256-ctr";
+    let at = label_rect(&frame, item).unwrap().center();
+    let hovered = window_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+    let ink = |name: &str| {
+        hovered.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == name => {
+                let color = t.galley.job.sections[0].format.color;
+                Some(if color == egui::Color32::PLACEHOLDER {
+                    t.fallback_color
+                } else {
+                    color
+                })
+            }
+            _ => None,
+        })
+    };
+    let p = Palette::new(false);
+    assert_eq!(ink("aes256-gcm@openssh.com"), Some(p.tree_ink()));
+    assert_eq!(ink(item), Some(p.text));
+    window_click(&ctx, &mut app, at);
+    let active = window_frame(&ctx, &mut app, vec![Event::PointerGone]);
+    assert!(active.shapes.iter().any(|shape| matches!(
+        &shape.shape, egui::Shape::Rect(r) if r.rect.contains(at) && r.fill == p.focused_selection()
+    )));
+}
+
+#[test]
 fn authentication_fields_dim_the_tree_and_browse_only_on_the_host() {
     use crate::connection::Platform;
     let (ctx, mut app) = desk_without_shell(crate::Language::English);

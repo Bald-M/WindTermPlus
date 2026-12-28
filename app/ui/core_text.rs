@@ -145,10 +145,7 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
             let a = alpha as u8;
             let mut ink = tint.gamma_multiply_u8(a);
             if let Some(bg) = background {
-                let rounding = |bg: Color32| {
-                    let gpu = bg.gamma_multiply_u8(255 - a).r();
-                    gpu.saturating_sub(super::theme::attenuate(bg.r(), 255 - a))
-                };
+                let rounding = |bg| super::theme::blend_excess(bg, a);
                 let mut delta = rounding(bg);
                 if !dark && tint == paper.tree_ink() {
                     delta = delta.max(rounding(paper.panel));
@@ -266,6 +263,21 @@ fn label_alpha(atlas: &ColorImage, px: usize) -> Vec<u8> {
         .collect()
 }
 
+// Light active rows and hover-only rows need separate ink. The latter
+// rounds differently from the protocol tabs even at the same text color.
+// Extra planes in the main 2× atlas would exceed its 2048-pixel limit.
+fn row_inks(alpha: &[u8], px: usize) -> ColorImage {
+    let paper = super::theme::Palette::new(false);
+    let mut pixels = Vec::with_capacity(alpha.len() * 2);
+    pixels.extend(alpha.iter().map(|&a| paper.tree_ink().gamma_multiply_u8(a)));
+    pixels.extend(alpha.iter().map(|&a| {
+        let delta = super::theme::blend_excess(paper.selected, a);
+        let v = paper.text.gamma_multiply_u8(a).r() - delta;
+        Color32::from_rgba_premultiplied(v, v, v, a - delta)
+    }));
+    ColorImage::new([px * COLS, ROWS * px * 3], pixels)
+}
+
 fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
     if !matches!(height, 24 | 48) {
         return None;
@@ -365,12 +377,18 @@ impl NativeText {
         } else {
             t.override_text_color.unwrap_or(format.color)
         };
+        let paper = super::theme::Palette::new(false);
         let (atlas, tone, rows, color) = if uncolored
             && size == 12.
-            && color == super::theme::Palette::new(false).tree_ink()
+            && (color == paper.tree_ink() || color == paper.text)
             && let Some(highlight) = &self.highlight
         {
-            (highlight, 0, ROWS as f32, Color32::WHITE)
+            (
+                highlight,
+                usize::from(color == paper.text),
+                (2 * ROWS) as f32,
+                Color32::WHITE,
+            )
         } else {
             let tints = tints(px);
             let tone = tints.iter().position(|&v| color == v).unwrap_or(0);
@@ -476,19 +494,9 @@ impl egui::Plugin for NativeText {
                     if px == sizes[0] {
                         self.label_alpha = label_alpha(&pixels, px);
                         if !dark {
-                            // The active row has a different rounding boundary
-                            // from the panel. Premultiply before the GPU blend.
-                            // A ninth plane in the 2× atlas would exceed 2048 px.
-                            let ink = super::theme::Palette::new(false).tree_ink();
-                            let glyphs = self
-                                .label_alpha
-                                .iter()
-                                .map(|&a| ink.gamma_multiply_u8(a))
-                                .collect();
-                            let size = [pixels.width(), ROWS * px * 3 / 2];
                             self.highlight = Some(ctx.load_texture(
                                 "Roboto Mono selection",
-                                ColorImage::new(size, glyphs),
+                                row_inks(&self.label_alpha, px),
                                 TextureOptions::NEAREST,
                             ));
                         }
@@ -611,14 +619,18 @@ fn highlighted_text_preserves_the_glyph_mask_for_the_row_color() {
         // Alpha 47 must yield 170 on a focused row. Reusing the panel's
         // preblended ink gives 169, and tinting a white mask loses precision.
         assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
-        assert_eq!(image.size, [px * COLS, px * 3 / 2 * ROWS]);
+        assert_eq!(image.size, [px * COLS, px * 3 * ROWS]);
         let glyphs = rasterize(px, false).unwrap();
-        for (mask, pixel) in glyphs.pixels.iter().zip(&image.pixels) {
+        let (active, hover) = image.pixels.split_at(image.pixels.len() / 2);
+        for ((mask, pixel), hovered) in glyphs.pixels.iter().zip(active).zip(hover) {
             for bg in [192, 207, 217] {
                 let expected = super::theme::attenuate(68, mask.a())
                     + super::theme::attenuate(bg, 255 - mask.a());
                 assert_eq!(Color32::from_gray(bg).blend(*pixel).r(), expected);
             }
+            let expected = super::theme::attenuate(51, mask.a())
+                + super::theme::attenuate(223, 255 - mask.a());
+            assert_eq!(Color32::from_gray(223).blend(*hovered).r(), expected);
         }
     }
 }
@@ -653,7 +665,7 @@ fn table_text_rounds_on_the_header_highlight_as_well_as_the_panel() {
         let plane = COLS * ROWS * px * (px * 3 / 2);
         for (mask, ink) in image.pixels[..plane].iter().zip(&image.pixels[2 * plane..]) {
             let a = mask.a();
-            for bg in [236, 239, 241, 245, 247, 255] {
+            for bg in [220, 236, 239, 241, 245, 247, 255] {
                 let expected =
                     super::theme::attenuate(51, a) + super::theme::attenuate(bg, 255 - a);
                 assert_eq!(

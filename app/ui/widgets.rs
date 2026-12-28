@@ -66,7 +66,7 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
 }
 
 /// Keep the glyph coverage independent of the surrounding panel's ink
-/// when drawing a label on an active selection.
+/// when drawing a label on an active or hovered row.
 pub(super) fn highlighted_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) {
     clipped_label(ui, rect, label, 12., Color32::PLACEHOLDER, ink);
 }
@@ -328,16 +328,15 @@ pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Respons
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    if response.hovered() || selected {
-        ui.painter().rect_filled(
-            rect,
-            0.,
-            if response.hovered() {
-                p.hover
-            } else {
-                p.selected
-            },
-        );
+    // Moving over a tree does not move its selection. Keep the active
+    // and inactive highlights separate when the row takes focus.
+    if selected {
+        let fill = if response.has_focus() {
+            p.focused_selection()
+        } else {
+            p.selected
+        };
+        ui.painter().rect_filled(rect, 0., fill);
     }
     response
 }

@@ -312,11 +312,34 @@ fn cache_file_icon(
     data.insert_temp(id, texture);
 }
 
+#[cfg(target_os = "macos")]
+fn adjust_file_coverage(image: &mut egui::ColorImage, background: Color32) {
+    // Qt and the GPU round the uncovered part of a gray row differently
+    // at very low alpha. Preserve AppKit's premultiplied foreground.
+    for pixel in &mut image.pixels {
+        if super::theme::blend_excess(background, pixel.a()) != 0 {
+            *pixel =
+                Color32::from_rgba_premultiplied(pixel.r(), pixel.g(), pixel.b(), pixel.a() + 1);
+        }
+    }
+}
+
 pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol<'_>, fallback: &str, tint: Color32) {
+    color_symbol_on(ui, center, symbol, fallback, tint, None);
+}
+
+pub(super) fn color_symbol_on(
+    ui: &Ui,
+    center: Pos2,
+    symbol: ColorSymbol<'_>,
+    fallback: &str,
+    tint: Color32,
+    selection: Option<Color32>,
+) {
     #[cfg(target_os = "macos")]
     {
         let scale = ui.ctx().pixels_per_point().round().clamp(1., 4.) as usize;
-        let id = egui::Id::new(("color-symbol", symbol, scale));
+        let id = egui::Id::new(("color-symbol", symbol, scale, selection));
         let texture = ui
             .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
             .unwrap_or_else(|| {
@@ -327,7 +350,10 @@ pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol<'_>, fallback: &s
                         super::core_text::file_symbol(Some((ext, executable)), scale)
                     }
                 }
-                .map(|image| {
+                .map(|mut image| {
+                    if let Some(background) = selection {
+                        adjust_file_coverage(&mut image, background);
+                    }
                     ui.ctx()
                         .load_texture("color symbol", image, egui::TextureOptions::LINEAR)
                 });
@@ -352,13 +378,28 @@ pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol<'_>, fallback: &s
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = symbol;
+    let _ = (symbol, selection);
     super::widgets::text(ui, center, egui::Align2::CENTER_CENTER, fallback, 14., tint);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn file_shadow_keeps_its_coverage_on_an_inactive_selection() {
+        let paper = super::super::theme::Palette::new(false);
+        let ink = Color32::from_black_alpha(4);
+        let mut image = egui::ColorImage::filled([1, 1], ink);
+        adjust_file_coverage(&mut image, paper.selected);
+        assert_eq!(paper.selected.blend(image[(0, 0)]).r(), 219);
+        for bg in [paper.canvas, paper.focused_selection()] {
+            let mut image = egui::ColorImage::filled([1, 1], ink);
+            adjust_file_coverage(&mut image, bg);
+            assert_eq!(image[(0, 0)], ink);
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

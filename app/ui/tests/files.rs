@@ -80,6 +80,35 @@ fn file_manager_transfers_follow_the_main_session_even_when_dock_has_focus() {
 }
 
 #[test]
+fn narrow_filer_keeps_both_hidden_actions_in_the_overflow_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..16 {
+        std::fs::write(dir.path().join(format!("entry-{n:02}")), "data").unwrap();
+    }
+    let (ctx, mut app) = desk_in("/bin/cat", &[], dir.path().into(), crate::Language::English);
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        if label_rect(&frame, "entry-00").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "file list did not load");
+        std::thread::yield_now();
+    }
+    window_click(&ctx, &mut app, egui::pos2(185., 450.));
+    window_frame(&ctx, &mut app, vec![]);
+    let menu = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&menu, "Go to Session Directory").is_some());
+    let copy = label_rect(&menu, "Copy Directory Path").expect("copy action");
+    let output = window_frame(&ctx, &mut app, click_and_type(copy.center(), vec![]));
+    assert!(output.platform_output.commands.iter().any(|command| {
+        matches!(command, egui::OutputCommand::CopyText(path) if std::path::Path::new(path) == dir.path())
+    }));
+    assert!(!egui::Popup::is_any_open(&ctx));
+}
+
+#[test]
 fn clearing_the_filer_path_only_edits_the_field_until_enter() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("untouched"), "content").unwrap();

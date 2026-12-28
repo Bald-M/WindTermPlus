@@ -37,6 +37,14 @@ pub(super) fn attenuate(value: u8, coverage: u8) -> u8 {
     ((product + (product >> 8) + 128) >> 8) as u8
 }
 
+/// Extra brightness contributed by an 8-bit GPU blend over a gray surface.
+#[cfg(target_os = "macos")]
+pub(super) fn blend_excess(bg: Color32, alpha: u8) -> u8 {
+    let uncovered = 255 - alpha;
+    let gpu = bg.gamma_multiply_u8(uncovered).r();
+    gpu.saturating_sub(attenuate(bg.r(), uncovered))
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
@@ -131,6 +139,14 @@ impl Palette {
 
     pub fn tree_ink(self) -> Color32 {
         if self.dark { self.text } else { hex(0x444444) }
+    }
+
+    pub fn focused_selection(self) -> Color32 {
+        if self.dark {
+            self.inactive_tab
+        } else {
+            self.line
+        }
     }
 
     pub fn ansi(self, index: usize) -> Color32 {

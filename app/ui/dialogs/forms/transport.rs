@@ -248,17 +248,25 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
                 ui.allocate_exact_size(vec2(ui.available_width(), 20.), Sense::click());
             if response.clicked() {
                 *selected = i;
+                response.request_focus();
             }
-            let highlighted = *selected == i || response.hovered();
-            if highlighted {
-                ui.painter().rect_filled(row, 0., s.p.selected);
+            let chosen = *selected == i;
+            let focused = chosen && response.has_focus();
+            if chosen || response.hovered() {
+                let fill = if focused {
+                    s.p.focused_selection()
+                } else {
+                    s.p.selected
+                };
+                ui.painter().rect_filled(row, 0., fill);
             }
-            let ink = if highlighted && !s.p.dark {
-                egui::Color32::from_gray(68)
+            let cell = row.shrink2(vec2(5., 0.));
+            let ink = if chosen { s.p.tree_ink() } else { s.p.text };
+            if !s.p.dark && (focused || (!chosen && response.hovered())) {
+                highlighted_label(ui, cell, name, ink);
             } else {
-                s.p.text
-            };
-            clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., ink);
+                clipped(ui, cell, name, 12., ink);
+            }
             response.on_hover_text(hint);
         }
     });

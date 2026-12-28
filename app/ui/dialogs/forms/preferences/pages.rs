@@ -55,9 +55,10 @@ fn engines(s: &mut Sheet<'_>) {
         let response = hit(s.ui, row, name);
         if response.clicked() {
             s.ui.data_mut(|d| d.insert_temp(id, i));
+            response.request_focus();
         }
-        let bg = if response.hovered() {
-            if s.p.dark { s.p.hover } else { s.p.line }
+        let bg = if i == selected && response.has_focus() {
+            s.p.focused_selection()
         } else if i == selected {
             egui::Color32::from_gray(if s.p.dark { 46 } else { 207 })
         } else {

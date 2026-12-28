@@ -37,6 +37,7 @@ pub(in crate::ui) enum Symbol {
     FolderArrow,
     Pin,
     PinBase,
+    Overflow,
     ClearPath,
     Square,
     Circle,
@@ -265,6 +266,11 @@ impl Pen {
                 }
             }
             OpenSession => self.stroke(&[vec2(-4., -7.), vec2(3., 0.), vec2(-4., 7.)]),
+            Overflow => {
+                for x in [-4.5, 0.] {
+                    self.stroke(&[vec2(x, -2.75), vec2(x + 2.5, 0.), vec2(x, 2.75)]);
+                }
+            }
             Up => {
                 self.line(vec2(0.25, -7.), vec2(0.25, 7.25), 1.);
                 for sign in [-1., 1.] {
@@ -441,7 +447,7 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     use Symbol::*;
     // Each glyph stores a pair of A8 planes interleaved per pixel. The
     // native themes have different pen weights and disabled opacities.
-    const TOOLS: [Symbol; 29] = [
+    const TOOLS: [Symbol; 30] = [
         Find,
         Tunnels,
         Focus,
@@ -471,6 +477,7 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
         Expand,
         Restore,
         OpenSession,
+        Overflow,
     ];
     // On the 1x grid the plus, refresh arrows and connection rings
     // project one extra row above the 16-point glyph box.
@@ -676,6 +683,8 @@ fn filer_controls_keep_their_native_stroke_bounds() {
         (Symbol::FolderArrow, 48, [8, 9, 40, 40]),
         (Symbol::Pin, 48, [14, 9, 35, 40]),
         (Symbol::PinBase, 48, [9, 9, 39, 40]),
+        (Symbol::Overflow, 24, [7, 9, 16, 15]),
+        (Symbol::Overflow, 48, [15, 18, 32, 30]),
     ] {
         for dark in [false, true] {
             let icon = image(symbol, size, Color32::WHITE, dark);
@@ -780,6 +789,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         FolderArrow,
         Pin,
         PinBase,
+        Overflow,
         ClearPath,
     ] {
         for size in [24, 36, 48, 72] {
