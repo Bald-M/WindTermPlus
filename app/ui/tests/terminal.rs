@@ -9,6 +9,7 @@ fn small_type_does_not_hide_the_terminal_at_the_toolbar_threshold() {
     let id = app.desk.active_id().unwrap();
     app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
         Launch {
+            env: Vec::new(),
             profile: Default::default(),
             program: "/bin/cat".into(),
             args: vec![],

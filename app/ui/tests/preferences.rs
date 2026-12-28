@@ -319,6 +319,7 @@ fn preferences_pages_are_navigable_and_appearance_changes_are_transactional() {
         "Widgets",
         "Show hidden items",
         "Show group title",
+        "Service",
     ]
     .into_iter()
     .enumerate()

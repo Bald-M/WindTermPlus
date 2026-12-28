@@ -1,3 +1,4 @@
+mod assistant;
 mod chrome;
 mod command;
 mod command_bar;
@@ -14,6 +15,7 @@ mod panes;
 mod resources;
 mod screen;
 mod sender;
+mod suggestion;
 mod theme;
 mod widgets;
 
@@ -35,6 +37,10 @@ use std::{
 };
 use theme::Palette;
 
+pub(crate) fn reserved_shortcut(key: Key, modifiers: egui::Modifiers) -> bool {
+    command::shortcut(key, modifiers).is_some()
+}
+
 enum SessionEdit {
     New,
     Saved(usize),
@@ -53,6 +59,7 @@ enum Dialog {
         draft: Settings,
         page: dialogs::Page,
         error: String,
+        assistant: Box<dialogs::AssistantForm>,
     },
     Rename {
         id: u64,
@@ -107,6 +114,8 @@ pub struct TerminalApp {
     files: files::Files,
     sender: sender::Sender,
     command_bar: command_bar::Bar,
+    suggestions: suggestion::Suggestions,
+    assistant: assistant::Assistant,
     find: Option<Search>,
     dialog: Option<Dialog>,
     notice: Option<(String, Instant)>,
@@ -142,6 +151,11 @@ impl TerminalApp {
                 app
             }
         };
+        // Only the real application reads shell history and the credential store.
+        app.suggestions.home = dirs::home_dir();
+        if app.path.is_some() {
+            app.assistant.vault = std::sync::Arc::new(crate::ai::credentials::System::default());
+        }
         #[cfg(target_os = "macos")]
         match menu::Native::new(ctx, app.cfg.language) {
             Ok(menu) => app.menu = Some(menu),
@@ -160,6 +174,9 @@ impl TerminalApp {
         #[cfg(target_os = "macos")]
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = cfg.font_size);
         let mut desk = Workspace::default();
+        desk.integration = path
+            .as_ref()
+            .map(|path| path.with_file_name("shell-integration"));
         let mut files = files::Files::default();
         files.set_hidden(ctx, cfg.interface.hidden_files);
         desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
@@ -181,6 +198,8 @@ impl TerminalApp {
             files,
             sender: Default::default(),
             command_bar: Default::default(),
+            suggestions: Default::default(),
+            assistant: Default::default(),
             dialog: None,
             find: None,
             notice: None,
@@ -244,6 +263,9 @@ impl TerminalApp {
         }
         #[cfg(target_os = "macos")]
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = next.font_size);
+        if self.cfg.ai != next.ai {
+            self.suggestions.reset();
+        }
         self.cfg = next;
         Ok(())
     }
@@ -421,6 +443,7 @@ impl TerminalApp {
         if Self::editing(ctx) {
             self.command_bar
                 .capture_switch(ctx, self.desk.active_id(), raw);
+            self.assistant.capture(ctx, &self.cfg.ai, raw);
             return;
         }
         if !self.terminal_visible()
@@ -486,6 +509,10 @@ impl TerminalApp {
                             self.run(ctx, command);
                             consume = self.dialog.is_some() || self.find.is_some();
                             local_edit = command == Command::FocusCommandBar;
+                        } else if self.assistant_key(ctx, *key, *modifiers) {
+                            local_edit = true;
+                        } else if self.preedit.is_empty() && self.suggestion_key(*key, *modifiers) {
+                            // The suggestion took this key.
                         } else if let Some(s) = self.active() {
                             let scroll = match (*key, modifiers.shift) {
                                 (Key::PageUp, true) => Some(Scroll::PageUp),
@@ -497,17 +524,18 @@ impl TerminalApp {
                             if let Some(dir) = scroll {
                                 s.grid.lock().scroll_display(dir);
                             } else if self.preedit.is_empty() {
-                                self.input(s.key(*key, *modifiers));
+                                let bytes = s.key(*key, *modifiers);
+                                self.type_key(*key, *modifiers, bytes);
                             }
                         }
                     }
                     Event::Text(text) if self.preedit.is_empty() => {
-                        self.input(text.as_bytes().to_vec())
+                        local_edit = self.type_text(ctx, text);
                     }
                     Event::Ime(ImeEvent::Preedit(text)) => self.preedit.clone_from(text),
                     Event::Ime(ImeEvent::Commit(text)) => {
                         self.preedit.clear();
-                        self.input(text.as_bytes().to_vec());
+                        local_edit = self.type_text(ctx, text);
                     }
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
@@ -528,6 +556,7 @@ impl TerminalApp {
         if local_edit {
             self.command_bar
                 .capture_switch(ctx, self.desk.active_id(), raw);
+            self.assistant.capture(ctx, &self.cfg.ai, raw);
         }
         if !pointer && !consume && !local_edit && !raw.dropped_files.is_empty() {
             self.insert_paths(
@@ -551,7 +580,14 @@ impl TerminalApp {
         let takes_input = |cmd| {
             matches!(
                 cmd,
-                FocusCommandBar | Find | Connect | Settings | FocusSettings | Help | Quit
+                FocusCommandBar
+                    | Assistant
+                    | Find
+                    | Connect
+                    | Settings
+                    | FocusSettings
+                    | Help
+                    | Quit
             ) || (live && matches!(cmd, ClosePane | CloseTab))
                 || (saved && cmd == Split(Axis::Across))
         };
@@ -657,6 +693,7 @@ impl eframe::App for TerminalApp {
             }
         }
         self.update_focus(ctx);
+        self.suggest(ctx);
         let title = self
             .desk
             .current(Group::Main)
@@ -707,6 +744,7 @@ impl eframe::App for TerminalApp {
                 },
             );
         }
+        self.show_assistant(ctx, p);
         self.dialogs(ctx, p);
         self.send_next(ctx);
         self.notice(ctx, p);

@@ -5,7 +5,10 @@ use crate::{
     settings::Settings,
 };
 use eframe::egui;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub struct Pane {
     pub target: Target,
@@ -13,10 +16,22 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn new(target: Target, cfg: &Settings, ctx: &egui::Context) -> Self {
-        let session = target
-            .launch()
-            .and_then(|cmd| Session::spawn(cmd, size(96, 28), cfg, ctx));
+    pub fn new(
+        target: Target,
+        cfg: &Settings,
+        ctx: &egui::Context,
+        integration: Option<&Path>,
+    ) -> Self {
+        let session = target.launch().and_then(|mut cmd| {
+            if let Some(dir) = integration
+                && cfg.ai.enabled
+                && cfg.ai.shell_integration
+                && matches!(target, Target::Local(..))
+            {
+                crate::session::integration::prepare(&mut cmd, dir);
+            }
+            Session::spawn(cmd, size(96, 28), cfg, ctx)
+        });
         Self { target, session }
     }
     pub fn live(&self) -> bool {
@@ -62,6 +77,8 @@ pub struct Workspace {
     selected: [Option<usize>; 2],
     pub panes: BTreeMap<u64, Pane>,
     sequence: u64,
+    /// Where the bundled shell hooks are kept, if there is a settings directory.
+    pub integration: Option<PathBuf>,
 }
 
 pub fn local(cfg: &Settings, shell: Shell) -> Target {
@@ -112,7 +129,8 @@ impl Workspace {
     ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
-        self.panes.insert(id, Pane::new(target, cfg, ctx));
+        self.panes
+            .insert(id, Pane::new(target, cfg, ctx, self.integration.as_deref()));
         if let (Some(axis), Some(tab)) = (axis, self.active_tab_mut()) {
             tab.root.split(tab.active, id, axis);
             tab.active = id;

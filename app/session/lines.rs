@@ -7,13 +7,13 @@ use alacritty_terminal::term::{
 use chrono::NaiveTime;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-fn wraps(cells: &[Cell]) -> bool {
+pub(super) fn wraps(cells: &[Cell]) -> bool {
     cells
         .last()
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
-fn prompt(cells: &[Cell]) -> Option<usize> {
+pub(super) fn prompt(cells: &[Cell]) -> Option<usize> {
     let mark = cells
         .windows(2)
         .take(128)
@@ -23,6 +23,10 @@ fn prompt(cells: &[Cell]) -> Option<usize> {
         return None;
     }
     if cells[mark].c == '>' && !cells[..mark].iter().map(|c| c.c).eq("sftp".chars()) {
+        return None;
+    }
+    // psql: `name=#`, and `name-#` or `name(#` for a continued statement.
+    if cells[mark].c == '#' && mark > 0 && matches!(cells[mark - 1].c, '=' | '-' | '(' | '\'') {
         return None;
     }
     Some(mark)

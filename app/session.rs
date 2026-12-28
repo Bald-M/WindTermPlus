@@ -1,4 +1,8 @@
+pub(crate) mod integration;
 pub(crate) mod lines;
+mod marks;
+mod prompt;
+pub(crate) use prompt::{Console, Input};
 pub(crate) const TERM: &str = "xterm-256color";
 use crate::connection::Launch;
 use crate::language::UiError;
@@ -18,8 +22,8 @@ use alacritty_terminal::{
 use eframe::egui;
 use std::{
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     time::Instant,
@@ -41,6 +45,7 @@ pub struct Listener {
     closed: Arc<AtomicBool>,
     // The exit code must not compete with bursts of title and bell events.
     code: Arc<OnceLock<Option<i32>>>,
+    marks: Arc<Mutex<marks::State>>,
 }
 
 impl EventListener for Listener {
@@ -54,6 +59,7 @@ impl EventListener for Listener {
             Event::MouseCursorDirty | Event::ClipboardLoad(..) | Event::ClipboardStore(..) => {
                 return;
             }
+            Event::PtyWrite(text) if self.marks.lock().unwrap().answer(&text) => (),
             // The parser runs under the grid lock. Never wait on a busy UI here.
             other => {
                 let _ = self.events.try_send(other);
@@ -78,6 +84,14 @@ pub struct Session {
     pub profile: crate::TerminalOptions,
     pub lines: lines::Lines,
     pub monitor: Option<Box<crate::monitor::Monitor>>,
+    /// Never reused, so late results cannot reach a reconnected pane.
+    pub serial: u64,
+    /// Where the cursor was last painted, for overlays next to it.
+    pub caret: egui::Rect,
+    /// How many times input was sent, whoever sent it.
+    pub inputs: std::cell::Cell<u64>,
+    marks: Arc<Mutex<marks::State>>,
+    foreground: Option<prompt::Foreground>,
 }
 
 fn cursor_shape(cursor: Cursor) -> CursorShape {
@@ -127,6 +141,8 @@ enum End {
     Disconnected,
 }
 
+static SERIAL: AtomicU64 = AtomicU64::new(1);
+
 impl Session {
     pub fn status(&self, lang: crate::Language) -> Option<String> {
         Some(match self.status? {
@@ -149,6 +165,7 @@ impl Session {
     ) -> Result<Self, UiError> {
         let mut cmd = cmd;
         let monitor = crate::monitor::Monitor::prepare(&mut cmd);
+        let remote = matches!(cmd.program.as_str(), "/usr/bin/ssh" | "/usr/bin/sftp");
         let mut options = tty::Options {
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
@@ -163,6 +180,7 @@ impl Session {
         ] {
             options.env.insert(k.into(), v.into());
         }
+        options.env.extend(cmd.env);
         if std::env::var_os("LANG").is_none() {
             options.env.insert("LANG".into(), "en_US.UTF-8".into());
         }
@@ -179,7 +197,9 @@ impl Session {
         let (sender, events) = mpsc::sync_channel(256);
         let closed = Arc::new(AtomicBool::new(false));
         let code = Arc::new(OnceLock::new());
+        let marks = Arc::new(Mutex::new(marks::State::default()));
         let listener = Listener {
+            marks: marks.clone(),
             ctx: ctx.clone(),
             events: sender,
             closed: closed.clone(),
@@ -193,9 +213,17 @@ impl Session {
         // A child may emit mode changes as soon as the PTY reader starts.
         Self::initial_modes(&mut grid, &cmd.profile);
         let grid = Arc::new(FairMutex::new(grid));
-        let pty = tty::new(&options, dim, 0).map_err(|e| {
-            UiError::new("Failed to start the session", "无法启动会话").with_detail(e)
-        })?;
+        let failed = |e| UiError::new("Failed to start the session", "无法启动会话").with_detail(e);
+        let pty = tty::new(&options, dim, 0).map_err(failed)?;
+        let foreground = if remote {
+            None
+        } else {
+            Some(prompt::Foreground {
+                tty: pty.file().try_clone().map_err(failed)?,
+                pid: pty.child().id() as i32,
+            })
+        };
+        let pty = marks::Tapped::new(pty, marks.clone()).map_err(failed)?;
         let io = EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| {
             UiError::new(
                 "Failed to start the terminal reader",
@@ -219,6 +247,11 @@ impl Session {
             profile: cmd.profile,
             lines: Default::default(),
             monitor,
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            caret: egui::Rect::NOTHING,
+            inputs: Default::default(),
+            marks,
+            foreground,
         })
     }
 
@@ -311,7 +344,17 @@ impl Session {
         }
         self.size = size;
         self.grid.lock().resize(Viewport(size));
+        // Reflow moves the prompt to a row that nobody reported.
+        if let Some((row, _)) = &mut self.marks.lock().unwrap().column {
+            *row = usize::MAX;
+        }
         let _ = self.tx.send(Msg::Resize(size));
+    }
+
+    /// Behave like an SSH client, which says nothing about the far end.
+    #[cfg(test)]
+    pub(crate) fn forget_shell(&mut self) {
+        self.foreground = None;
     }
 
     pub fn write(&self, bytes: Vec<u8>) {
@@ -334,10 +377,19 @@ impl Session {
             return false;
         }
         {
+            // Enter and Ctrl+C end the line, and so does Ctrl+D on an empty one.
+            // Its prompt marks no longer apply.
+            let ended = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 3))
+                || (bytes.contains(&4)
+                    && matches!(self.console(), Console::Line(i) if i.text.is_empty()));
             let mut t = self.grid.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
+            if ended {
+                self.marks.lock().unwrap().submitted();
+            }
         }
+        self.inputs.set(self.inputs.get() + 1);
         self.enqueue(bytes)
     }
 
@@ -481,7 +533,9 @@ pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
 }
 
 #[cfg(test)]
+mod prompt_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(all(test, target_os = "macos"))]
-mod openssh_tests;
+pub(crate) mod openssh_tests;

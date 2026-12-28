@@ -15,6 +15,7 @@ pub(super) enum Command {
     ScrollTop,
     ScrollBottom,
     FocusCommandBar,
+    Assistant,
     ShowSender,
     ShowShell,
     DismissTool,
@@ -159,6 +160,7 @@ impl TerminalApp {
             ToggleRight => self.docks.toggle_side(false),
             TogglePanel(panel) => self.docks.toggle_panel(panel),
             FocusCommandBar => self.edit_command(ctx, None),
+            Assistant => self.open_assistant(ctx),
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
             ToggleTime => self.docks.timestamp = !self.docks.timestamp,
             ToggleNumbers => self.docks.numbers = !self.docks.numbers,
@@ -319,7 +321,12 @@ impl TerminalApp {
                 if let Some(pane) = self.desk.panes.get_mut(&id)
                     && !pane.live()
                 {
-                    *pane = Pane::new(pane.target.clone(), &self.cfg, ctx);
+                    *pane = Pane::new(
+                        pane.target.clone(),
+                        &self.cfg,
+                        ctx,
+                        self.desk.integration.as_deref(),
+                    );
                     self.last_focus = None;
                 }
             }
@@ -375,6 +382,7 @@ impl TerminalApp {
                     page: Default::default(),
                     draft: self.cfg.clone(),
                     error: String::new(),
+                    assistant: Box::new(dialogs::AssistantForm::new(self.assistant.vault.clone())),
                 })
             }
             Find => {

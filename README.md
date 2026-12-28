@@ -32,10 +32,12 @@ The script creates `dist/WindTermPlus.app` and `dist/WindTermPlus.zip` for the c
 - After launch, you can type commands directly in the shell at the bottom. Press `⌘T` to open a local terminal in the main area, or expand `Shell sessions` on the right and double-click a shell name.
 - Press `⌘N` to create a session, `⌘D` to split left and right, and `⇧⌘D` to split top and bottom. Drag the divider to resize panes.
 - Press `⌘L` to edit a command locally in the input box at the bottom, then press Return to run it. **History** searches past commands and fills them back in. **Options** can send terminal pastes to the input box first. [Instructions](docs/terminal.md#在本地编辑命令)
+- As you type, commands from history appear in grey after the cursor. Press Tab or → to accept. Press `⌘I`, or type `#` on an empty command line once a model is set, to describe a task in plain language. The generated command is only a suggestion: Tab inserts it, and Return runs it. Set the service and API key in **Preferences → AI Assistant**. [Instructions](docs/terminal.md#ai-助手)
 - Press `⌘F` to search the scrollback, `⌘,` to open preferences, and `⌘/` to view keyboard shortcuts.
 - The interface defaults to English. To switch to Chinese, press `⌘,` and choose **Appearance → Language → 简体中文 → Apply**. The current window and the macOS application menu switch immediately. To switch back, choose **外观 → 语言 → English → 应用设置**.
 - Right-click a session in the session tree and choose **Property**, then open **SSH → Authentication** to set the authentication method and identity file path. **Session → Preferences → Default Session Settings...** changes the defaults for new sessions.
 - Connections use the system OpenSSH. The app saves preferences and only the connection parameters you explicitly choose to save. Command history stays in memory by default, with an option to save it locally in plain text. The system client asks for passwords and key passphrases in the terminal.
+- API keys are stored in the macOS Keychain. Requests go directly to the service you configure. By default a request contains only your text, the operating system and shell names, and whether the session is local or SSH.
 
 The current implementation covers common terminal workflows. The following features of the original WindTerm are not implemented yet: Telnet, raw TCP, serial ports, script triggers, the built-in editor, the graphical remote file tree, tmux control mode, and migration of the original session library. You can run external programs such as Vim in the terminal.
 
@@ -48,7 +50,7 @@ cargo test --locked --all-targets
 python3 -B -m unittest discover -s tests -v
 ```
 
-The [verification guide](docs/terminal.md#验证真实会话) also covers local SSH login, SFTP round trips, host key changes, and desktop screenshot tests.
+The [verification guide](docs/terminal.md#验证真实会话) also covers local SSH login, AI features over SSH, SFTP round trips, host key changes, and desktop screenshot tests.
 
 ## Separate tools for analyzing the original
 
@@ -67,7 +69,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 |---|---|
 | [app/](app/) | Rust desktop app, session management, terminal display, and unit tests |
 | [Cargo.toml](Cargo.toml), [Cargo.lock](Cargo.lock) | Build entry point and dependency versions |
-| [assets/](assets/), [scripts/](scripts/) | Icons, app metadata, and the macOS packaging script |
+| [assets/](assets/), [scripts/](scripts/) | Icons, app metadata, shell integration scripts, and the macOS packaging script |
 | [examples/](examples/) | Desktop verification programs that use an isolated shell |
 | [tools/](tools/), [tools/ghidra/](tools/ghidra/) | Python data processing and query tools, and Ghidra scripts |
 | [tests/](tests/) | Checks for the directory layout, tool reads and writes, and Git ignore rules |
