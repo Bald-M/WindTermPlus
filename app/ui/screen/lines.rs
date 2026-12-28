@@ -79,7 +79,7 @@ pub(super) fn draw(
 ) -> View {
     let p = display.palette;
     let paint = ui.painter_at(rect);
-    let font = FontId::monospace(display.font_size);
+    let font = FontId::new(display.font_size, crate::ui::theme::terminal_family());
     let cursor = screen.cursor.point.line.0 + screen.offset as i32;
     let mut cursor_row = cursor;
     let mut sources = Vec::with_capacity(m.rows);

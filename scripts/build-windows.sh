@@ -25,6 +25,8 @@ app="$stage/$name"
 mkdir "$app"
 install -m 755 "$target_dir/$target/release/windterm-plus.exe" "$app/WindTermPlus.exe"
 install -m 644 assets/fonts/LICENSE.txt "$app/RobotoMono-LICENSE.txt"
+install -m 644 assets/fonts/FiraCode-OFL.txt "$app/FiraCode-OFL.txt"
+install -m 644 assets/fonts/NerdFonts-LICENSE.txt "$app/NerdFonts-LICENSE.txt"
 setup="${name}_Windows_Setup_x86_64.exe"
 # Homebrew's makensis aborts under the C locale.
 LC_ALL=en_US.UTF-8 makensis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" "-DSTAGE=$app" \

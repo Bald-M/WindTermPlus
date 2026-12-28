@@ -9,6 +9,7 @@ mod docks;
 mod files;
 mod focus;
 mod icons;
+mod line_edit;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;

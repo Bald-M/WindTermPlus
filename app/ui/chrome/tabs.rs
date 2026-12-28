@@ -701,32 +701,21 @@ impl TerminalApp {
         } else {
             &mut blank
         };
-        let edit = ui.place(
-            field,
-            egui::TextEdit::singleline(buffer)
-                .id(id)
-                .desired_width((field.width() - 6.).max(1.))
-                .margin(if p.dark {
-                    egui::Margin::symmetric(2, 4)
-                } else if current.is_some() {
-                    egui::Margin {
-                        left: 3,
-                        right: 4,
-                        top: 5,
-                        bottom: 3,
-                    }
-                } else {
-                    egui::Margin {
-                        left: 5,
-                        right: 2,
-                        top: 6,
-                        bottom: 2,
-                    }
-                })
-                .frame(false)
-                .char_limit(512)
-                .hint_text(RichText::new(hint).color(p.line)),
-        );
+        let length = buffer.chars().count();
+        let edit = egui::TextEdit::singleline(buffer)
+            .font(egui::FontId::monospace(12.))
+            .char_limit(512)
+            .hint_text(RichText::new(hint).color(p.line));
+        let (left, right, top) = if p.dark {
+            (2., 2., 4.)
+        } else if current.is_some() {
+            (3., 4., 5.)
+        } else {
+            (5., 2., 6.)
+        };
+        let x = field.left() + left..=field.right() - right;
+        let area = line_edit::row(ui, x, field.top() + top);
+        let edit = line_edit::show(ui, area, p.field, id, length, edit);
         if !editing && edit.gained_focus() {
             self.docks.address = blank;
         }

@@ -247,15 +247,13 @@ impl TerminalApp {
                     short.push(std::path::MAIN_SEPARATOR);
                 }
             }
-            let response = ui.place(
-                input,
-                egui::TextEdit::singleline(if focused { &mut files.path } else { &mut short })
-                    .id(id)
-                    .frame(false)
-                    .desired_width(input.width() - 4.)
-                    .margin(egui::Margin::symmetric(2, 2))
-                    .char_limit(4096),
-            );
+            let path = if focused { &mut files.path } else { &mut short };
+            let length = path.chars().count();
+            let field = egui::TextEdit::singleline(path)
+                .font(egui::FontId::monospace(12.))
+                .char_limit(4096);
+            let area = line_edit::row(ui, input.shrink(2.).x_range(), input.top() + 2.);
+            let response = line_edit::show(ui, area, p.panel, id, length, field);
             ui.painter().rect_filled(
                 Rect::from_min_size(edit.left_bottom() - vec2(0., 1.), vec2(edit.width(), 1.)),
                 0.,

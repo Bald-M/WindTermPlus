@@ -551,6 +551,54 @@ impl Smoke {
                 events.push(key(Key::T, cmd));
                 None
             }
+            // Synthetic text in the fields of the original's authentication page.
+            ("fonts" | "fonts-light", 0) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("fonts" | "fonts-light", 1) => {
+                click(events, 386., 414.);
+                None
+            }
+            ("fonts" | "fonts-light", 2 | 5) => {
+                click(events, 660., 389.);
+                None
+            }
+            ("fonts" | "fonts-light", 3) => {
+                events.push(Event::Text(
+                    "/home/demo/.ssh/sample//id_demo--key.pem".into(),
+                ));
+                Some("path-focus")
+            }
+            ("fonts" | "fonts-light", 4 | 7) => {
+                click(events, 660., 461.);
+                Some(if self.step == 4 { "path" } else { "path-long" })
+            }
+            ("fonts" | "fonts-light", 6) => {
+                events.push(key(Key::A, Modifiers::COMMAND));
+                events.push(Event::Text(
+                    "/home/demo/projects/example/src/components/a-very-long-directory-name/\
+                     another-long-directory/a-long-file-name.txt"
+                        .into(),
+                ));
+                Some("path-long-focus")
+            }
+            ("fonts" | "fonts-light", 8) => {
+                events.push(esc);
+                None
+            }
+            ("fonts" | "fonts-light", 9) => {
+                line(
+                    "printf '\\033c中文字体 mixed 你好，ok -- // -> a:b\\n┌─┬─┐ abcdefghijklmnopqrstuvwxyz│\\nABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789\\n'",
+                );
+                Some("terminal-text")
+            }
+            ("fonts" | "fonts-light", 10) => {
+                line(
+                    "printf '\\033c😀🔒 ab \\u0645\\u0631\\u062d Cafe\\u0301α→★✓\\nＡＢあ한€ x\\n'",
+                );
+                Some("terminal-symbols")
+            }
             ("auth", 0) => {
                 events.push(key(Key::N, cmd));
                 Some("general")
@@ -1004,6 +1052,7 @@ impl eframe::App for Smoke {
                 "advanced" => 21,
                 "edit" => 10,
                 "auth" => 5,
+                "fonts" | "fonts-light" => 11,
                 "reference" => 23,
                 "commands" => 18,
                 "light" => 13,
@@ -1165,6 +1214,8 @@ fn main() -> eframe::Result {
             | "advanced"
             | "reference"
             | "auth"
+            | "fonts"
+            | "fonts-light"
             | "edit"
             | "protocols"
             | "protocols-light"
@@ -1180,7 +1231,12 @@ fn main() -> eframe::Result {
         }
         if matches!(
             scenario.as_str(),
-            "white" | "chrome-light" | "buttons-light" | "engines-light" | "protocols-light"
+            "white"
+                | "chrome-light"
+                | "buttons-light"
+                | "engines-light"
+                | "protocols-light"
+                | "fonts-light"
         ) {
             cfg.theme = Theme::Light;
         } else if scenario == "mixed" {
@@ -1230,6 +1286,8 @@ fn main() -> eframe::Result {
             | "advanced"
             | "reference"
             | "auth"
+            | "fonts"
+            | "fonts-light"
             | "light"
             | "edit"
             | "protocols"
@@ -1248,12 +1306,17 @@ fn main() -> eframe::Result {
     } else {
         [1120., 695.]
     };
+    // "x,y" starts the window on another display, such as one at 1x.
+    let position = env::var("WINDTERM_PLUS_TEST_POSITION").map_or([90., 90.], |at| {
+        let (x, y) = at.split_once(',').expect("x,y");
+        [x, y].map(|v| v.trim().parse().expect("a number"))
+    });
     let options = eframe::NativeOptions {
         dithering: false,
         // Keep pixel comparisons on the primary display when another monitor
         // with a different backing scale has keyboard focus.
         viewport: egui::ViewportBuilder::default()
-            .with_position([90., 90.])
+            .with_position(position)
             .with_inner_size(size),
         ..Default::default()
     };

@@ -15,7 +15,17 @@ pub(super) const fn glyph_advance(ch: char, size: f32) -> f32 {
     } else {
         1229.
     };
+    advance(units, size)
+}
+
+pub(super) const fn advance(units: f32, size: f32) -> f32 {
     (size * units * 64. / 2048.) as u32 as f32 / 64.
+}
+
+/// The original face spans 2701 of 2048 units from ascent to descent.
+#[cfg(target_os = "macos")]
+pub(super) fn line_height(size: f32) -> f32 {
+    (size * 2701. / 2048.).ceil()
 }
 
 pub(super) const UI_ADVANCE: f32 = glyph_advance('M', 12.);
@@ -125,6 +135,15 @@ impl Palette {
         }
     }
 
+    /// The border of a focused field.
+    pub fn focus(self) -> Color32 {
+        if self.dark {
+            self.accent
+        } else {
+            hex(0x1e90ff)
+        }
+    }
+
     pub fn tool_ink(self) -> Color32 {
         if self.dark {
             self.muted
@@ -208,6 +227,11 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
     });
 }
 
+/// Roboto Mono as WindTerm's terminal draws it.
+pub(super) fn terminal_family() -> FontFamily {
+    FontFamily::Name("terminal".into())
+}
+
 pub fn setup(ctx: &egui::Context, theme: Theme) {
     #[cfg(target_os = "macos")]
     ctx.add_plugin(super::core_text::NativeText::default());
@@ -282,13 +306,21 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         "Roboto Mono".into(),
         FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf")).into(),
     );
+    fonts.font_data.insert(
+        "Fira Code".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/FiraCode-Symbols.ttf")).into(),
+    );
     for family in [Monospace, Proportional] {
-        fonts
-            .families
-            .entry(family)
-            .or_default()
-            .insert(0, "Roboto Mono".into());
+        let names = fonts.families.entry(family).or_default();
+        names.splice(0..0, ["Roboto Mono".into(), "Fira Code".into()]);
     }
+    fonts.font_data.insert(
+        "Roboto Mono Terminal".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Terminal.ttf")).into(),
+    );
+    let mut terminal = fonts.families[&Monospace].clone();
+    terminal[0] = "Roboto Mono Terminal".into();
+    fonts.families.insert(terminal_family(), terminal);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -425,7 +457,7 @@ fn small_differences_in_advance_can_move_the_next_glyph_across_a_pixel() {
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
-fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
+fn native_text_uses_half_pixel_phases_and_shapes_marks() {
     use egui::{Align2, RawInput, Shape, pos2};
     let ctx = egui::Context::default();
     setup(&ctx, Theme::Dark);
@@ -463,28 +495,44 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
     let x = |n: usize| (session.vertices[n * 4].pos.x - session.vertices[0].pos.x) * 2.;
     assert_eq!([x(1), x(2), x(3), x(4)], [14., 28., 43., 57.]);
     assert_ne!(session.vertices[2 * 4].uv, session.vertices[3 * 4].uv);
-    let Some(Shape::Mesh(url)) = shapes.next() else {
-        panic!("expected native URL glyphs")
+    let mut meshes = |count: usize| {
+        let Some(Shape::Vec(parts)) = shapes.next() else {
+            panic!("expected prepared glyphs and a ligature")
+        };
+        let [Shape::Mesh(plain), Shape::Mesh(joined)] = parts.as_slice() else {
+            panic!("expected two meshes")
+        };
+        assert_eq!(
+            [plain.vertices.len(), joined.vertices.len()],
+            [count * 4, 4]
+        );
+        plain.clone()
     };
-    // Both slashes in the 13-character URL share one double-width quad.
+    // The slashes of the 13-character URL are one glyph on the other page.
     // The first character of the host still starts eight advances in.
-    assert_eq!(url.vertices.len(), 12 * 4);
-    let slashes = &url.vertices[6 * 4..7 * 4];
-    assert_eq!(slashes[1].pos.x - slashes[0].pos.x, 24.);
+    let url = meshes(11);
     assert_eq!(
-        url.vertices[7 * 4].pos.x - url.vertices[0].pos.x,
+        url.vertices[6 * 4].pos.x - url.vertices[0].pos.x,
         8. * UI_ADVANCE
     );
-    let Some(Shape::Mesh(mode)) = shapes.next() else {
+    // Five trailing dashes make a triple and a pair, which substitutes first.
+    let Some(Shape::Vec(mode)) = shapes.next() else {
         panic!("expected native mode glyphs")
     };
-    // Five trailing dashes make a triple followed by a pair.
-    assert_eq!(mode.vertices.len(), 7 * 4);
-    for (quad, span) in [(5, 36.), (6, 24.)] {
-        let part = &mode.vertices[4 * quad..];
-        assert_eq!(part[1].pos.x - part[0].pos.x, span);
-    }
-    for label in ["中文", "Cafe\u{0301}"] {
-        assert!(matches!(shapes.next(),Some(Shape::Text(t)) if t.galley.text()==label));
-    }
+    assert!(matches!(&mode[1], Shape::Mesh(m) if m.vertices.len() == 2 * 4));
+    let Some(Shape::Mesh(chinese)) = shapes.next() else {
+        panic!("expected native Chinese glyphs")
+    };
+    assert_eq!(chinese.vertices.len(), 2 * 4);
+    // The mark joins the letter before it: three prepared glyphs and "é".
+    let Some(Shape::Vec(accent)) = shapes.next() else {
+        panic!("expected a composed letter")
+    };
+    let counts = [3, 1].map(|n| n * 4);
+    assert!(
+        accent
+            .iter()
+            .zip(counts)
+            .all(|(shape, count)| matches!(shape, Shape::Mesh(m) if m.vertices.len() == count))
+    );
 }

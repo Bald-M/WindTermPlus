@@ -73,15 +73,13 @@ fn destination(s: &mut Sheet<'_>, draft: &mut Server, focus: &mut bool) {
     let r = field_row(s, 39., l.pick("&Port:", "端口:(P)"), false);
     s.field_background(r);
     let input = r.with_max_x(r.right() - 17.);
-    let response = s.ui.put(
-        input.shrink2(vec2(5., 0.)),
-        field(&mut draft.port, "22")
-            .char_limit(5)
-            .vertical_align(Align::Center)
-            .min_size(vec2(0., r.height()))
-            .frame(false)
-            .margin(Margin::ZERO),
-    );
+    let id = s.ui.next_auto_id();
+    s.ui.skip_ahead_auto_ids(1);
+    let edit = field(&mut draft.port, "22")
+        .font(egui::TextStyle::Body)
+        .char_limit(5);
+    let area = input.shrink2(vec2(5., 0.));
+    let response = line_edit::show(s.ui, area, s.p.canvas, id, 5, edit);
     response.clone().on_hover_text(l.pick(
         "Leave blank to use the SSH configuration.",
         "留空时使用 SSH 配置中的端口。",
@@ -90,7 +88,7 @@ fn destination(s: &mut Sheet<'_>, draft: &mut Server, focus: &mut bool) {
         s.ui,
         r,
         if response.has_focus() {
-            s.p.accent
+            s.p.focus()
         } else {
             s.p.line
         },
@@ -119,16 +117,13 @@ fn groups(
         .with_max_x(r.right() - 18.)
         .shrink2(vec2(if s.p.dark { 7. } else { 5. }, 0.))
         .translate(vec2(0., 0.5));
-    let response = s.ui.put(
-        input,
-        field(group, "")
-            .hint_text(RichText::new(hint).color(s.p.line))
-            .margin(Margin::ZERO)
-            .frame(false)
-            .vertical_align(Align::Center)
-            .min_size(input.size())
-            .desired_width(input.width()),
-    );
+    let id = s.ui.next_auto_id();
+    s.ui.skip_ahead_auto_ids(1);
+    let length = group.chars().count();
+    let edit = field(group, "")
+        .font(egui::TextStyle::Body)
+        .hint_text(RichText::new(hint).color(s.p.line));
+    let response = line_edit::show(s.ui, input, s.p.canvas, id, length, edit);
     if focus {
         response.request_focus();
     }
@@ -136,7 +131,7 @@ fn groups(
         s.ui,
         r,
         if response.has_focus() {
-            s.p.accent
+            s.p.focus()
         } else {
             s.p.line
         },
@@ -349,24 +344,29 @@ fn description(s: &mut Sheet<'_>, draft: &mut Server, y: f32, local: bool) {
     let desc = desc.translate(vec2(0., -2.));
     let desc = desc.with_max_y(desc.top() + 96.);
     s.field_background(desc);
+    let mut border = s.p.line;
     if !local {
         let inner = desc.shrink(4.);
         let mut editor = crate::ui::widgets::sub_ui(s.ui, inner, "description");
+        line_edit::selection_colors(&mut editor);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut editor, |ui| {
-                ui.add(
+                let edit = ui.add(
                     TextEdit::multiline(&mut draft.description)
                         .desired_width(ui.available_width())
                         .min_size(egui::vec2(0., inner.height()))
                         .frame(false)
                         .char_limit(1024),
                 );
+                if edit.has_focus() {
+                    border = s.p.focus();
+                }
             });
     } else {
         s.explain(desc, s.note());
     }
-    controls::outline(s.ui, desc, s.p.line);
+    controls::outline(s.ui, desc, border);
 }
 
 pub(super) fn defaults(
@@ -383,16 +383,11 @@ pub(super) fn defaults(
     let inset = if s.p.dark { 5. } else { 3. };
     let input = r.shrink2(vec2(inset, 0.)).with_max_x(r.right() - 17.);
     let mut term = crate::session::TERM;
-    let response = s.ui.put(
-        input,
-        TextEdit::singleline(&mut term)
-            .frame(false)
-            .vertical_align(Align::Center)
-            .margin(Margin::ZERO)
-            .min_size(input.size())
-            .desired_width(input.width())
-            .text_color(s.p.text),
-    );
+    let id = s.ui.next_auto_id();
+    s.ui.skip_ahead_auto_ids(1);
+    let length = term.len();
+    let edit = TextEdit::singleline(&mut term).text_color(s.p.text);
+    let response = line_edit::show(s.ui, input, s.p.canvas, id, length, edit);
     if std::mem::take(focus) && form.local() {
         response.request_focus();
     }
@@ -400,7 +395,7 @@ pub(super) fn defaults(
         s.ui,
         r,
         if response.has_focus() {
-            s.p.accent
+            s.p.focus()
         } else {
             s.p.line
         },

@@ -336,19 +336,14 @@ impl AssistantForm {
             Some(true) => l.pick("Saved. Type to replace it", "已保存，输入新值可替换"),
             _ => l.pick("Not needed for local services", "本地服务可留空"),
         };
-        let response = s.ui.put(
-            field.shrink2(vec2(5., 0.)),
-            super::super::field(&mut self.key, "")
-                .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
-                .id(key_id())
-                .password(!self.reveal)
-                .margin(Margin::ZERO)
-                .frame(false)
-                .vertical_align(Align::Center)
-                .min_size(vec2(0., field.height())),
-        );
+        let length = self.key.chars().count();
+        let edit = super::super::field(&mut self.key, "")
+            .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
+            .password(!self.reveal);
+        let area = field.shrink2(vec2(5., 0.));
+        let response = line_edit::show(s.ui, area, s.p.canvas, key_id(), length, edit);
         let line = if response.has_focus() {
-            s.p.accent
+            s.p.focus()
         } else {
             s.p.line
         };

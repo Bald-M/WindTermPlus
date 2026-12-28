@@ -26,6 +26,8 @@ icons="$stage/WindTermPlus.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources/zh-Hans.lproj" "$icons"
 install -m 755 "$target_dir/$host/release/windterm-plus" "$contents/MacOS/WindTermPlus"
 install -m 644 assets/fonts/LICENSE.txt "$contents/Resources/RobotoMono-LICENSE.txt"
+install -m 644 assets/fonts/FiraCode-OFL.txt "$contents/Resources/FiraCode-OFL.txt"
+install -m 644 assets/fonts/NerdFonts-LICENSE.txt "$contents/Resources/NerdFonts-LICENSE.txt"
 install -m 644 assets/Info.plist "$contents/Info.plist"
 install -m 644 assets/zh-Hans.lproj/InfoPlist.strings "$contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 for key in CFBundleVersion CFBundleShortVersionString; do

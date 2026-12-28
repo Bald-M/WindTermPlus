@@ -31,6 +31,8 @@ app="$stage/$name"
 install -Dm 755 "$binary" "$app/windterm-plus"
 install -m 644 assets/portable.txt assets/WindTermPlus.png "$app/"
 install -m 644 assets/fonts/LICENSE.txt "$app/RobotoMono-LICENSE.txt"
+install -m 644 assets/fonts/FiraCode-OFL.txt "$app/FiraCode-OFL.txt"
+install -m 644 assets/fonts/NerdFonts-LICENSE.txt "$app/NerdFonts-LICENSE.txt"
 tar -C "$stage" --owner=0 --group=0 -czf "$stage/portable.tar.gz" "$name"
 
 deb="$stage/deb"
@@ -39,6 +41,8 @@ install -Dm 644 assets/linux/WindTermPlus.desktop "$deb/usr/share/applications/W
 install -Dm 644 assets/WindTermPlus.png "$deb/usr/share/icons/hicolor/256x256/apps/windterm-plus.png"
 install -Dm 644 assets/WindTermPlus.svg "$deb/usr/share/icons/hicolor/scalable/apps/windterm-plus.svg"
 install -Dm 644 assets/fonts/LICENSE.txt "$deb/usr/share/doc/windterm-plus/RobotoMono-LICENSE.txt"
+install -Dm 644 assets/fonts/FiraCode-OFL.txt "$deb/usr/share/doc/windterm-plus/FiraCode-OFL.txt"
+install -Dm 644 assets/fonts/NerdFonts-LICENSE.txt "$deb/usr/share/doc/windterm-plus/NerdFonts-LICENSE.txt"
 glibc="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
 mkdir "$deb/DEBIAN"
 # winit and glutin load the window system libraries at run time.
