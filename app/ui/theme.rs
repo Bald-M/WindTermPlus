@@ -129,6 +129,10 @@ impl Palette {
         if self.dark { self.panel } else { hex(0xf5f5f5) }
     }
 
+    pub fn tree_ink(self) -> Color32 {
+        if self.dark { self.text } else { hex(0x444444) }
+    }
+
     pub fn ansi(self, index: usize) -> Color32 {
         let base = if self.dark {
             [
@@ -416,9 +420,15 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
         .native_pixels_per_point = Some(2.);
     let output = ctx.run(raw, |ctx| {
         let paint = ctx.debug_painter();
-        for (n, label) in ["Session", "https://exam…", "中文", "Cafe\u{0301}"]
-            .into_iter()
-            .enumerate()
+        for (n, label) in [
+            "Session",
+            "https://exam…",
+            "-rw-r-----",
+            "中文",
+            "Cafe\u{0301}",
+        ]
+        .into_iter()
+        .enumerate()
         {
             paint.text(
                 pos2(33., 46. + n as f32 * 24.),
@@ -449,6 +459,15 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
         url.vertices[7 * 4].pos.x - url.vertices[0].pos.x,
         8. * UI_ADVANCE
     );
+    let Some(Shape::Mesh(mode)) = shapes.next() else {
+        panic!("expected native mode glyphs")
+    };
+    // Five trailing dashes make a triple followed by a pair.
+    assert_eq!(mode.vertices.len(), 7 * 4);
+    for (quad, span) in [(5, 36.), (6, 24.)] {
+        let part = &mode.vertices[4 * quad..];
+        assert_eq!(part[1].pos.x - part[0].pos.x, span);
+    }
     for label in ["中文", "Cafe\u{0301}"] {
         assert!(matches!(shapes.next(),Some(Shape::Text(t)) if t.galley.text()==label));
     }

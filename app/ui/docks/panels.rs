@@ -19,7 +19,13 @@ impl TerminalApp {
                 let response = list_row(ui, p, &name, false);
                 let row = response.rect;
                 target_icon(ui, row.left_center() + vec2(20., 0.), &pane.target);
-                clipped(ui, row.with_min_x(row.left() + 34.), &name, 12., p.text);
+                clipped(
+                    ui,
+                    row.with_min_x(row.left() + 34.),
+                    &name,
+                    12.,
+                    p.tree_ink(),
+                );
                 if response.clicked() {
                     *pending = Some(Command::Focus(id));
                 }
@@ -81,23 +87,14 @@ impl TerminalApp {
                 }
                 let center = folder.rect.left_center();
                 let open = !closed || !filter.is_empty();
-                icons::triangle(
-                    ui,
-                    center + vec2(10., 0.),
-                    open,
-                    if p.dark {
-                        theme::hex(0x7f7f7f)
-                    } else {
-                        p.muted
-                    },
-                );
+                icons::disclosure(ui, center + vec2(10., 0.), open, false);
                 folder_icon(ui, center + vec2(28., 0.));
                 clipped(
                     ui,
                     folder.rect.with_min_x(center.x + 39.),
                     group,
                     12.,
-                    p.text,
+                    p.tree_ink(),
                 );
                 if !open {
                     continue;
@@ -114,7 +111,7 @@ impl TerminalApp {
                     row.with_min_x(row.left() + 41. + indent),
                     server.label(),
                     12.,
-                    p.text,
+                    p.tree_ink(),
                 );
                 if response.clicked() {
                     *pending = Some(Command::Saved(index, server.protocol));
@@ -139,23 +136,14 @@ impl TerminalApp {
         }
         let open = self.docks.shells_open || !filter.is_empty();
         let center = folder.rect.left_center();
-        icons::triangle(
-            ui,
-            center + vec2(10., 0.),
-            open,
-            if p.dark {
-                theme::hex(0x7f7f7f)
-            } else {
-                p.muted
-            },
-        );
+        icons::disclosure(ui, center + vec2(10., 0.), open, false);
         folder_icon(ui, center + vec2(28., 0.));
         clipped(
             ui,
             folder.rect.with_min_x(center.x + 39.),
             group_name,
             12.,
-            p.text,
+            p.tree_ink(),
         );
         if !open {
             return;
@@ -169,7 +157,13 @@ impl TerminalApp {
             let item = list_row(ui, p, &name, selected);
             let row = item.rect;
             shell_icon(ui, row.left_center() + vec2(48., 0.), &name);
-            clipped(ui, row.with_min_x(row.left() + 59.), &name, 12., p.text);
+            clipped(
+                ui,
+                row.with_min_x(row.left() + 59.),
+                &name,
+                12.,
+                p.tree_ink(),
+            );
             if double_click(&item, &name) {
                 *pending = Some(Command::NewShell(shell));
             }
@@ -191,12 +185,14 @@ impl TerminalApp {
             }
             let item = list_row(ui, p, &command, command == "...");
             let row = item.rect;
-            ui.painter().circle_filled(
-                row.left_center() + vec2(14., 0.),
-                2.5,
-                theme::hex(0x6495ed),
+            icons::history_dot(ui, row.left_center() + vec2(14., 0.));
+            clipped(
+                ui,
+                row.with_min_x(row.left() + 25.),
+                &command,
+                12.,
+                p.tree_ink(),
             );
-            clipped(ui, row.with_min_x(row.left() + 26.), &command, 12., p.text);
             if item.clicked() {
                 session.scroll_to(line);
             }

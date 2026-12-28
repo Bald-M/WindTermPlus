@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 mod arrows;
 mod choice;
 mod engines;
-pub(super) use arrows::{disclosure, order_arrow, recent_arrow, spin_arrow, triangle};
+pub(super) use arrows::{disclosure, order_arrow, recent_arrow, sort_arrow, spin_arrow, triangle};
 pub(super) use choice::{radio, switch};
 mod presets;
 pub(super) use presets::fitted_shell;
@@ -84,23 +84,65 @@ pub(super) fn badge(ui: &Ui, at: Pos2, ink: Color32) {
     // A five-point square covers part of one extra row and column.
     // At 1x they precede the solid square, at 2x they follow it.
     let side = (5. * scale) as usize + 1;
-    let edge = if scale == 1. { 0 } else { side - 1 };
     let size = egui::Vec2::splat(side as f32 / scale);
     let origin = at - egui::Vec2::splat(if scale == 1. { 3.5 } else { 3. });
     let id = egui::Id::new(("badge", side, ink));
     bitmap(ui, Rect::from_min_size(origin, size), id, || {
-        let mut image = egui::ColorImage::filled([side, side], ink);
-        let fringe = |coverage: f32| {
-            let [r, g, b, a] = ink.to_array().map(|v| (f32::from(v) * coverage) as u8);
-            Color32::from_rgba_premultiplied(r, g, b, a)
-        };
-        let fraction = 222. / 255.;
-        let partial = fringe(fraction);
-        for n in 0..side {
-            image[(n, edge)] = partial;
-            image[(edge, n)] = partial;
+        badge_image(side, ink)
+    });
+}
+
+fn badge_image(side: usize, ink: Color32) -> egui::ColorImage {
+    let edge = if side == 6 { 0 } else { side - 1 };
+    let mut image = egui::ColorImage::filled([side, side], ink);
+    let fringe = |coverage: f32| {
+        let [r, g, b, a] = ink.to_array().map(|v| (f32::from(v) * coverage) as u8);
+        Color32::from_rgba_premultiplied(r, g, b, a)
+    };
+    // Keep the measured coverage until after premultiplication. Rounding
+    // alpha to 222/255 first drops a level from the purple and pink edges.
+    let fraction = 0.8708;
+    let partial = fringe(fraction);
+    for n in 0..side {
+        image[(n, edge)] = partial;
+        image[(edge, n)] = partial;
+    }
+    image[(edge, edge)] = fringe(fraction * fraction);
+    image
+}
+
+pub(super) fn history_dot(ui: &Ui, at: Pos2) {
+    const SMALL: usize = 6 * 6 * 4;
+    const DATA: &[u8; SMALL + 12 * 12 * 4] = include_bytes!("../../assets/icons/history.rgba");
+    let (size, samples) = match ui.ctx().pixels_per_point() {
+        1. => (6, &DATA[..SMALL]),
+        2. => (12, &DATA[SMALL..]),
+        _ => {
+            ui.painter()
+                .circle_filled(at, 2.5, Color32::from_rgb(100, 149, 237));
+            return;
         }
-        image[(edge, edge)] = fringe(fraction * fraction);
+    };
+    let id = egui::Id::new(("history-dot", size));
+    bitmap(ui, Rect::from_center_size(at, vec2(6., 6.)), id, || {
+        egui::ColorImage::from_rgba_premultiplied([size; 2], samples)
+    });
+}
+
+/// Cover the leading point of the tab accent with a 1:2 slope. Each
+/// crossed pixel column has a three-quarter and a quarter-covered row.
+pub(super) fn tab_tip(ui: &Ui, at: Pos2, ink: Color32) {
+    let width = ui.ctx().pixels_per_point().round().clamp(1., 5.) as usize;
+    let id = egui::Id::new(("tab-tip", width, ink));
+    bitmap(ui, Rect::from_min_size(at, vec2(1., 2.)), id, || {
+        let mut image = egui::ColorImage::filled([width, 2 * width], Color32::TRANSPARENT);
+        for x in 0..width {
+            for y in 0..2 * x {
+                image[(x, y)] = ink;
+            }
+            image[(x, 2 * x)] = ink.gamma_multiply_u8(192);
+            image[(x, 2 * x + 1)] = ink.gamma_multiply_u8(64);
+        }
         image
     });
 }
@@ -245,12 +287,32 @@ fn bitmap(ui: &Ui, rect: Rect, id: egui::Id, image: impl FnOnce() -> egui::Color
 }
 
 #[derive(Clone, Copy, Hash)]
-pub(super) enum ColorSymbol {
+pub(super) enum ColorSymbol<'a> {
     Emoji(char),
     Folder,
+    File(&'a str, bool),
 }
 
-pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol, fallback: &str, tint: Color32) {
+// Extensions come from directory entries and have no fixed vocabulary.
+// Bound the number of file textures and negative lookups per context.
+#[cfg(target_os = "macos")]
+fn cache_file_icon(
+    data: &mut egui::util::IdTypeMap,
+    id: egui::Id,
+    texture: Option<egui::TextureHandle>,
+) {
+    use std::collections::VecDeque;
+    let keys = data.get_temp_mut_or_default::<VecDeque<egui::Id>>(egui::Id::new("file-icon-keys"));
+    keys.push_back(id);
+    if keys.len() > 256
+        && let Some(old) = keys.pop_front()
+    {
+        data.remove::<Option<egui::TextureHandle>>(old);
+    }
+    data.insert_temp(id, texture);
+}
+
+pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol<'_>, fallback: &str, tint: Color32) {
     #[cfg(target_os = "macos")]
     {
         let scale = ui.ctx().pixels_per_point().round().clamp(1., 4.) as usize;
@@ -260,13 +322,22 @@ pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol, fallback: &str, 
             .unwrap_or_else(|| {
                 let texture = match symbol {
                     ColorSymbol::Emoji(ch) => super::core_text::emoji(ch, scale),
-                    ColorSymbol::Folder => super::core_text::folder(scale),
+                    ColorSymbol::Folder => super::core_text::file_symbol(None, scale),
+                    ColorSymbol::File(ext, executable) => {
+                        super::core_text::file_symbol(Some((ext, executable)), scale)
+                    }
                 }
                 .map(|image| {
                     ui.ctx()
                         .load_texture("color symbol", image, egui::TextureOptions::LINEAR)
                 });
-                ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+                ui.data_mut(|d| {
+                    if matches!(symbol, ColorSymbol::File(..)) {
+                        cache_file_icon(d, id, texture.clone());
+                    } else {
+                        d.insert_temp(id, texture.clone());
+                    }
+                });
                 texture
             });
         if let Some(texture) = texture {
@@ -288,6 +359,42 @@ pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol, fallback: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn file_icon_cache_releases_old_entries_including_misses() {
+        let mut data = egui::util::IdTypeMap::default();
+        for i in 0..512 {
+            cache_file_icon(&mut data, egui::Id::new(i), None);
+        }
+        let known = |i: i32| {
+            data.get_temp::<Option<egui::TextureHandle>>(egui::Id::new(i))
+                .is_some()
+        };
+        assert!(!known(0));
+        assert!(known(511));
+    }
+
+    #[test]
+    fn dock_badges_preserve_partial_channels_on_both_edges() {
+        for (side, edge) in [(6, 0), (11, 10)] {
+            for (rgb, line, corner) in [
+                (0xf08080, [208, 111, 111, 222], [181, 97, 97, 193]),
+                (0x5461a1, [73, 84, 140, 222], [63, 73, 122, 193]),
+                (0x1e90ff, [26, 125, 222, 222], [22, 109, 193, 193]),
+                (0xa0d9f6, [139, 188, 214, 222], [121, 164, 186, 193]),
+                (0x9370db, [128, 97, 190, 222], [111, 84, 166, 193]),
+                (0xff1493, [222, 17, 128, 222], [193, 15, 111, 193]),
+            ] {
+                let ink = crate::ui::theme::hex(rgb);
+                let square = badge_image(side, ink);
+                assert_eq!(square[(1, 1)], ink);
+                assert_eq!(square[(1, edge)].to_array(), line);
+                assert_eq!(square[(edge, 1)].to_array(), line);
+                assert_eq!(square[(edge, edge)].to_array(), corner);
+            }
+        }
+    }
 
     #[test]
     fn light_checkbox_preserves_fractional_coverage_inside_the_pen() {

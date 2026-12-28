@@ -70,6 +70,30 @@ pub(in crate::ui) fn order_arrow(ui: &Ui, at: Pos2, down: bool) {
     );
 }
 
+pub(in crate::ui) fn sort_arrow(ui: &Ui, at: Pos2, down: bool, text: Color32) {
+    let scale = ui.ctx().pixels_per_point();
+    let h = (4. * scale).round().clamp(2., 20.) as usize;
+    let key = egui::Id::new(("sort-arrow", h, down, text));
+    let center = (at * scale).round() / scale;
+    bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(8., 4.)),
+        key,
+        || {
+            // Both the full and half-covered strokes show the header gradient.
+            let mut image = wedge(h, true, text.gamma_multiply_u8(180));
+            if !down {
+                image
+                    .pixels
+                    .chunks_exact_mut(2 * h)
+                    .for_each(|row| row.reverse());
+                image.pixels.reverse();
+            }
+            image
+        },
+    );
+}
+
 pub(in crate::ui) fn recent_arrow(ui: &Ui, at: Pos2, ink: Color32) {
     if ui.ctx().pixels_per_point() != 1. {
         return triangle(ui, at, true, ink);

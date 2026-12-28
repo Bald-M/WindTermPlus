@@ -50,11 +50,27 @@ const POWERSHELL: usize = 12;
 const GIT_BASH: usize = 15;
 
 pub(in crate::ui) fn fitted_shell(ui: &Ui, at: Pos2, shell: &str) -> bool {
-    match shell {
-        "sh" => fitted(ui, at, POWERSHELL),
-        "bash" => fitted(ui, at, GIT_BASH),
-        _ => false,
+    let index = match shell {
+        "sh" => POWERSHELL,
+        "bash" => GIT_BASH,
+        _ => return false,
+    };
+    if ui.ctx().pixels_per_point() != 1. {
+        return fitted(ui, at, index);
     }
+    // At 1x the tree and tab strip have a sharper strike than the picker.
+    let key = Id::new(("shell-glyph", index));
+    super::bitmap(ui, Rect::from_center_size(at, vec2(16., 16.)), key, || {
+        small_shell(index)
+    });
+    true
+}
+
+fn small_shell(index: usize) -> ColorImage {
+    const LEN: usize = 16 * 16 * 4;
+    const TILES: &[u8; 2 * LEN] = include_bytes!("../../../assets/icons/shell-16.rgba");
+    let offset = usize::from(index == GIT_BASH) * LEN;
+    ColorImage::from_rgba_premultiplied([16; 2], &TILES[offset..offset + LEN])
 }
 
 fn fitted(ui: &Ui, at: Pos2, index: usize) -> bool {
@@ -701,6 +717,27 @@ mod tests {
 
     fn tile(sheet: &ColorImage, side: usize, i: usize) -> ColorImage {
         sheet.region_by_pixels([(i % COLUMNS) * side, (i / COLUMNS) * side], [side, side])
+    }
+
+    #[test]
+    fn shell_edges_survive_the_selected_row_and_the_dark_panel() {
+        let small = small_shell(POWERSHELL);
+        assert_eq!(small[(1, 8)].to_array(), [1, 10, 17, 24]);
+        assert_eq!(
+            small_shell(GIT_BASH)[(7, 1)].to_array(),
+            [255, 128, 128, 255]
+        );
+        let sheet = atlas(32).unwrap();
+        let sh = tile(&sheet, 32, POWERSHELL);
+        let bash = tile(&sheet, 32, GIT_BASH);
+        assert_eq!(
+            Color32::from_gray(40).blend(sh[(8, 6)]),
+            Color32::from_rgb(29, 77, 115)
+        );
+        assert_eq!(
+            Color32::from_gray(28).blend(bash[(14, 6)]),
+            Color32::from_rgb(249, 125, 125)
+        );
     }
 
     #[test]

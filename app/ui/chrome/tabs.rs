@@ -9,6 +9,37 @@ struct View {
     ordinal: usize,
 }
 
+fn selected_tab(ui: &Ui, p: Palette, r: Rect, dock: bool, dimmed: bool) {
+    let fill = if !dock && !p.dark {
+        r.with_max_y(r.bottom() - 1.)
+    } else {
+        r
+    };
+    ui.painter().rect_filled(fill, 0., p.tab());
+    let mut accent = if p.dark {
+        p.accent
+    } else {
+        theme::hex(0x1e90ff)
+    };
+    if dimmed {
+        accent = accent.lerp_to_gamma(p.panel, 0.5);
+    }
+    let start = if dock {
+        r.left_bottom() - vec2(0., 2.)
+    } else {
+        r.min
+    };
+    let inset = if p.dark { 1. } else { 0. };
+    if p.dark && !dock {
+        icons::tab_tip(ui, start, accent);
+    }
+    ui.painter().rect_filled(
+        Rect::from_min_size(start + vec2(inset, 0.), vec2(r.width() - inset, 2.)),
+        0.,
+        accent,
+    );
+}
+
 impl TerminalApp {
     pub(super) fn session_items(&self, ui: &mut Ui, pending: &mut Option<Command>) {
         let lang = self.cfg.language;
@@ -66,7 +97,7 @@ impl TerminalApp {
                 id,
                 ordinal: 0,
             };
-            let bar = top(&mut rect, if p.dark { 27. } else { 30. });
+            let bar = top(&mut rect, if p.dark { 27. } else { 29. });
             self.tabs(ui, p, bar, view, pending);
         } else if index.is_none() {
             self.view_header(ui, p, &mut rect, None, 0, pending);
@@ -180,7 +211,10 @@ impl TerminalApp {
                 .current(group)
                 .is_some_and(|t| matches!(t.root, Node::Split { .. }));
         let mut tabs_rect = bar.with_max_x(bar.right() - if dock { 42. } else { 63. });
-        let side = |offset| bar.right_center() - vec2(offset, 0.);
+        // The empty group header has an even height. The tab strip has
+        // an odd height, with its tools on the next whole-point row.
+        let baseline = if dock || view.id.is_some() { 0.5 } else { 0. };
+        let side = |offset: f32| bar.right_center() + vec2(-offset, baseline);
         let list = tool(
             ui,
             p,
@@ -237,7 +271,7 @@ impl TerminalApp {
             let a = tool(
                 ui,
                 p,
-                side(50.5) - vec2(0., 0.5),
+                bar.right_center() - vec2(50.5, 0.5),
                 &letter.to_string(),
                 &crate::language::local_format!(lang, "Group {letter}", "分组 {letter}"),
                 12.,
@@ -316,7 +350,8 @@ impl TerminalApp {
                         let close_tab = !(selected && split);
                         let width = (label.chars().count() as f32 * theme::UI_ADVANCE + 72.)
                             .round()
-                            .clamp(100., 196.);
+                            .clamp(100., 196.)
+                            - if p.dark { 0. } else { 1. };
                         let (r, _) =
                             ui.allocate_exact_size(vec2(width, tabs_rect.height()), Sense::hover());
                         if selected && self.reveal_tab {
@@ -338,37 +373,28 @@ impl TerminalApp {
                                 ),
                             );
                         } else {
-                            ui.painter().rect_filled(r, 0., p.tab());
-                            let pos = if dock {
-                                r.left_bottom() + vec2(1., -2.)
-                            } else {
-                                r.min
-                            };
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(
-                                    pos,
-                                    vec2(r.width() - if dock { 1. } else { 0. }, 2.),
-                                ),
-                                0.,
-                                if split && self.desk.active_id() != Some(id) {
-                                    p.accent.lerp_to_gamma(p.panel, 0.5)
-                                } else {
-                                    p.accent
-                                },
+                            selected_tab(
+                                ui,
+                                p,
+                                r,
+                                dock,
+                                split && self.desk.active_id() != Some(id),
                             );
                         }
-                        let at = r.left_center() + vec2(14., -1.);
+                        let label_y = if dock { 0. } else { -0.5 };
+                        let at = r.left_center() + vec2(14., label_y - 1.);
                         if dock
                             && matches!(pane.target, Target::Local(..))
                             && pane.target.terminal_options().icon.is_none()
                         {
-                            icons::draw(ui, at, icons::Symbol::Command, theme::hex(0xb22222));
+                            icons::draw(ui, at, icons::Symbol::ShellCommand, theme::hex(0xb22222));
                         } else {
                             target_icon(ui, at, &pane.target);
                         }
                         clipped(
                             ui,
-                            Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.)),
+                            Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.))
+                                .translate(vec2(0., label_y)),
                             &label,
                             12.,
                             if !pane.live() {
@@ -424,7 +450,11 @@ impl TerminalApp {
                             && tool(
                                 ui,
                                 p,
-                                r.right_center() - vec2(14., 0.),
+                                r.right_center()
+                                    + vec2(
+                                        if p.dark { -15. } else { -14. },
+                                        if dock { 0.5 } else { 0. },
+                                    ),
                                 ico::X,
                                 if close_tab {
                                     lang.pick("Close Tab    ⇧⌘W", "关闭标签页    ⇧⌘W")
@@ -678,6 +708,13 @@ impl TerminalApp {
                 .desired_width((field.width() - 6.).max(1.))
                 .margin(if p.dark {
                     egui::Margin::symmetric(2, 4)
+                } else if current.is_some() {
+                    egui::Margin {
+                        left: 3,
+                        right: 4,
+                        top: 5,
+                        bottom: 3,
+                    }
                 } else {
                     egui::Margin {
                         left: 5,

@@ -12,11 +12,13 @@ use objc2_core_graphics::{
 use objc2_core_text::CTFont;
 use std::ptr::{NonNull, null};
 
-// 97 glyphs and a double-width ligature at two phases, under the 2048-pixel
+// 97 glyphs and three contextual forms at two phases, under the 2048-pixel
 // limit, even at 32 pt on a Retina display or with all eight dialog inks.
-const COLS: usize = 29;
+const COLS: usize = 30;
 const ROWS: usize = 7;
 const URL_SLOT: usize = 2 * 97;
+const DASH_PAIR: usize = URL_SLOT + 4;
+const DASH_TRIPLE: usize = DASH_PAIR + 4;
 const TINTS: [Color32; 8] = [
     Color32::WHITE,
     Color32::from_gray(187),
@@ -88,9 +90,8 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
         }
         Some(())
     })?;
-    // The UI face joins the two slashes in a URL. The regular terminal
-    // face has no contextual alternates. Keep the two native A8 strikes
-    // in the same atlas so the normal ink and clipping rules apply.
+    // The regular face lacks the UI font's joined slashes and hyphens.
+    // Put their two phases in the same atlas for tinting and clipping.
     if matches!(px, 12 | 24) {
         const SMALL: usize = 2 * 24 * 18;
         const PAIR: &[u8; SMALL + 2 * 48 * 36] =
@@ -100,12 +101,23 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
         } else {
             &PAIR[SMALL..]
         };
-        for (phase, mask) in masks.chunks_exact(2 * px * cell_height).enumerate() {
-            let slot = URL_SLOT + phase * 2;
-            let start = slot / COLS * cell_height * width + slot % COLS * px;
-            for (y, line) in mask.chunks_exact(2 * px).enumerate() {
-                for (x, &a) in line.iter().enumerate() {
-                    bgra[4 * (start + y * width + x)] = 255 - a;
+        const DASHES: &[u8; 10 * (12 * 18 + 24 * 36)] =
+            include_bytes!("../../assets/fonts/dashes.a8");
+        let offset = if px == 12 { 0 } else { 10 * 12 * 18 };
+        let (pairs, triples) =
+            DASHES[offset..offset + 10 * px * cell_height].split_at(4 * px * cell_height);
+        for (base, span, data) in [
+            (URL_SLOT, 2, masks),
+            (DASH_PAIR, 2, pairs),
+            (DASH_TRIPLE, 3, triples),
+        ] {
+            for (phase, mask) in data.chunks_exact(span * px * cell_height).enumerate() {
+                let slot = base + phase * span;
+                let start = slot / COLS * cell_height * width + slot % COLS * px;
+                for (y, line) in mask.chunks_exact(span * px).enumerate() {
+                    for (x, &a) in line.iter().enumerate() {
+                        bgra[4 * (start + y * width + x)] = 255 - a;
+                    }
                 }
             }
         }
@@ -115,8 +127,8 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
     let mut pixels = Vec::with_capacity(width * height * tints(px).len());
     let paper = super::theme::Palette::new(false);
     for &tint in tints(px) {
-        // The light list selection uses the same foreground as hints on
-        // dark fields. Only the former needs rounding on gray paper.
+        // Trees on light panels share their ink with dark field hints.
+        // Only light trees need rounding against gray backgrounds.
         let background = if tint == Color32::from_gray(68) && !dark {
             Some(paper.selected)
         } else if tint == paper.text
@@ -138,10 +150,13 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
                     gpu.saturating_sub(super::theme::attenuate(bg.r(), 255 - a))
                 };
                 let mut delta = rounding(bg);
+                if !dark && tint == paper.tree_ink() {
+                    delta = delta.max(rounding(paper.panel));
+                }
                 if !dark && tint == paper.text {
                     // The light bands of table headers have different
                     // rounding boundaries. These corrections preserve white.
-                    for tone in [239, 247] {
+                    for tone in [239, 241, 247] {
                         delta = delta.max(rounding(Color32::from_gray(tone)));
                     }
                 }
@@ -365,29 +380,44 @@ impl NativeText {
         // have independent origins supplied by the fixed column grid.
         let mut pen = origin - left;
         let cell = vec2(px as f32, (px * 3 / 2) as f32) / self.scale;
-        // Both characters keep their own advance. Anchor the combined
-        // outline on the second slash, as in the contextual substitution.
-        let mut join_next = false;
-        for (index, glyph) in row.glyphs.iter().enumerate() {
+        // These outlines are anchored on their final character. A run of
+        // hyphens takes triples before pairs, as in "-rw-r-----".
+        let contextual = size == 12. && matches!(px, 12 | 24);
+        let mut index = 0;
+        while let Some(glyph) = row.glyphs.get(index) {
+            let next = |n: usize| row.glyphs.get(index + n).map(|g| g.chr);
+            let (base, count) = match glyph.chr {
+                '/' if contextual
+                    && index > 0
+                    && row.glyphs[index - 1].chr == ':'
+                    && next(1) == Some('/') =>
+                {
+                    (URL_SLOT, 2)
+                }
+                '-' if contextual && next(1) == Some('-') => {
+                    if next(2) == Some('-') {
+                        (DASH_TRIPLE, 3)
+                    } else {
+                        (DASH_PAIR, 2)
+                    }
+                }
+                ch => (glyph_index(ch)? * 2, 1),
+            };
+            let advance = if count == 1 {
+                super::theme::glyph_advance(glyph.chr, size)
+            } else {
+                super::theme::UI_ADVANCE
+            } * self.scale;
+            pen += (count - 1) as f32 * advance;
             let phase = (pen * 2.).floor() as usize;
-            pen += super::theme::glyph_advance(glyph.chr, size) * self.scale;
+            pen += advance;
+            index += count;
             if glyph.chr == ' ' {
                 continue;
             }
-            if glyph.chr == '/'
-                && size == 12.
-                && index > 0
-                && row.glyphs[index - 1].chr == ':'
-                && row.glyphs.get(index + 1).is_some_and(|g| g.chr == '/')
-            {
-                join_next = true;
-                continue;
-            }
-            let (slot, span, offset) = if std::mem::take(&mut join_next) {
-                (URL_SLOT + (phase % 2) * 2, 2., px)
-            } else {
-                (glyph_index(glyph.chr)? * 2 + phase % 2, 1., px / 6)
-            };
+            let slot = base + (phase % 2) * count;
+            let offset = if count == 1 { px / 6 } else { count * px / 2 };
+            let span = count as f32;
             let uv = Rect::from_min_size(
                 pos2(
                     (slot % COLS) as f32 / COLS as f32,
@@ -521,7 +551,13 @@ fn the_log_size_and_elided_labels_have_their_own_glyphs() {
 #[test]
 fn selected_list_ink_tracks_the_background_without_darkening_hints() {
     let plane = COLS * ROWS * 24 * 36;
-    for (dark, bg) in [(false, 223), (true, 28), (true, 51)] {
+    for (dark, bg) in [
+        (false, 223),
+        (false, 236),
+        (false, 255),
+        (true, 28),
+        (true, 51),
+    ] {
         let image = rasterize(24, dark).unwrap();
         for (mask, pixel) in image.pixels[..plane].iter().zip(&image.pixels[3 * plane..]) {
             let a = mask.a();
@@ -542,7 +578,7 @@ fn table_text_rounds_on_the_header_highlight_as_well_as_the_panel() {
         let plane = COLS * ROWS * px * (px * 3 / 2);
         for (mask, ink) in image.pixels[..plane].iter().zip(&image.pixels[2 * plane..]) {
             let a = mask.a();
-            for bg in [236, 239, 245, 247, 255] {
+            for bg in [236, 239, 241, 245, 247, 255] {
                 let expected =
                     super::theme::attenuate(51, a) + super::theme::attenuate(bg, 255 - a);
                 assert_eq!(
@@ -616,6 +652,13 @@ fn status_icons_are_transparent_native_color_glyphs_at_both_backing_scales() {
             let image = emoji(scalar, scale).unwrap();
             assert_eq!(image.size, [24 * scale; 2]);
             assert_eq!(image.pixels[0], Color32::TRANSPARENT);
+            let advance = 29 * scale / 2;
+            assert!(
+                image
+                    .pixels
+                    .chunks_exact(image.width())
+                    .all(|row| { row[4 * scale + advance..].iter().all(|p| p.a() == 0) })
+            );
             assert!(
                 image
                     .pixels
@@ -629,10 +672,13 @@ fn status_icons_are_transparent_native_color_glyphs_at_both_backing_scales() {
 /// Draw a single color glyph without shipping a bitmap from a system font.
 /// The canvas includes padding for the glyph's overhang and descent.
 pub(super) fn emoji(ch: char, scale: usize) -> Option<ColorImage> {
-    use objc2_core_foundation::CFString;
+    use objc2_core_foundation::{CFString, CGRect, CGSize};
     let name = CFString::from_str("Apple Color Emoji");
+    // Core Text selects a different bitmap strike on the single-scale
+    // display. Using the Retina point size there would overfill the cell.
+    let size = if scale == 1 { 12 } else { 15 * scale };
     // SAFETY: The name lives through the call and a null matrix means identity.
-    let font = unsafe { CTFont::with_name(&name, (15 * scale) as f64, null()) };
+    let font = unsafe { CTFont::with_name(&name, size as f64, null()) };
     let mut codes = [0u16; 2];
     let n = ch.encode_utf16(&mut codes).len();
     let mut glyphs = [0; 2];
@@ -648,6 +694,13 @@ pub(super) fn emoji(ch: char, scale: usize) -> Option<ColorImage> {
         return None;
     }
     symbol_bitmap(24 * scale, |bitmap| {
+        // The status glyph has a 14.5-point advance. Mask the fractional
+        // overhang before uploading so it cannot bleed into the label.
+        let limit = (4 * scale + 29 * scale / 2) as f64;
+        CGContext::clip_to_rect(
+            Some(bitmap),
+            CGRect::new(CGPoint::ZERO, CGSize::new(limit, (24 * scale) as f64)),
+        );
         CGContext::set_should_antialias(Some(bitmap), true);
         CGContext::set_should_smooth_fonts(Some(bitmap), false);
         CGContext::set_text_position(Some(bitmap), (4 * scale) as f64, (7 * scale) as f64);
@@ -664,27 +717,106 @@ pub(super) fn emoji(ch: char, scale: usize) -> Option<ColorImage> {
     })
 }
 
-/// Ask AppKit for its generic folder artwork. This does not look up a
-/// filename or any user-specific Finder icon.
-pub(super) fn folder(scale: usize) -> Option<ColorImage> {
-    use objc2_app_kit::{NSImage, NSImageNameFolder};
+// Average the original premultiplied samples together. Dividing after
+// each axis separately would lose a level at some diagonal edges.
+fn half_size_document(source: &ColorImage) -> ColorImage {
+    let [w, h] = source.size.map(|n| n / 2);
+    let mut result = ColorImage::filled([w, h], Color32::TRANSPARENT);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0_u16; 4];
+            for (dx, dy) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let pixel = source[(x * 2 + dx, y * 2 + dy)];
+                for (v, c) in sum.iter_mut().zip(pixel.to_array()) {
+                    *v += u16::from(c);
+                }
+            }
+            let [r, g, b, a] = sum.map(|v| (v / 4) as u8);
+            result[(x, y)] = Color32::from_rgba_premultiplied(r, g, b, a);
+        }
+    }
+    result
+}
+
+#[test]
+fn document_reduction_averages_premultiplied_components_before_rounding() {
+    let mut source = ColorImage::filled([4; 2], Color32::TRANSPARENT);
+    source[(1, 0)] = Color32::from_rgba_premultiplied(121, 33, 5, 129);
+    source[(0, 1)] = Color32::from_rgba_premultiplied(119, 25, 10, 122);
+    source[(3, 3)] = Color32::WHITE;
+    let reduced = half_size_document(&source);
+    assert_eq!(reduced.size, [2; 2]);
+    assert_eq!(reduced[(0, 0)].to_array(), [60, 14, 3, 62]);
+    assert_eq!(reduced[(1, 1)].to_array(), [63; 4]);
+    assert_eq!(reduced[(0, 1)], Color32::TRANSPARENT);
+}
+
+/// Request the system illustration by type only. Finder never needs a
+/// path or access to the actual item. None denotes the folder glyph.
+pub(super) fn file_symbol(file: Option<(&str, bool)>, scale: usize) -> Option<ColorImage> {
+    use objc2_app_kit::{NSImage, NSImageNameFolder, NSWorkspace};
     use objc2_core_foundation::{CGRect, CGSize};
+    use objc2_foundation::NSString;
+    use objc2_uniform_type_identifiers::UTType;
     objc2::MainThreadMarker::new()?;
-    let edge = (16 * scale) as f64;
-    let destination = CGRect::new(CGPoint::ZERO, CGSize::new(edge, edge));
-    let mut proposed = destination;
-    // SAFETY: AppKit owns the constant. The proposed rectangle is writable
-    // through the call and we supply neither a reference context nor hints.
-    let icon = unsafe {
-        NSImage::imageNamed(NSImageNameFolder)?.CGImageForProposedRect_context_hints(
-            &mut proposed,
-            None,
-            None,
-        )?
+    let artwork = if let Some((ext, executable)) = file {
+        let kind = if ext.is_empty() && executable {
+            UTType::typeWithIdentifier(&NSString::from_str("public.unix-executable"))
+        } else {
+            UTType::typeWithFilenameExtension(&NSString::from_str(ext))
+        }
+        .or_else(|| UTType::typeWithIdentifier(&NSString::from_str("public.data")))?;
+        NSWorkspace::sharedWorkspace().iconForContentType(&kind)
+    } else {
+        // SAFETY: AppKit owns the constant for the duration of the process.
+        NSImage::imageNamed(unsafe { NSImageNameFolder })?
     };
-    symbol_bitmap(16 * scale, |canvas| {
+    // Documents use the 2x version of the 32-point icon, executables
+    // the 1x version. A 16-point icon at 2x has the same pixel count
+    // as the latter but can have different text, margins and shadows.
+    let document = file.is_some_and(|(_, executable)| !executable) && scale <= 2;
+    let side = if document { 64 } else { 16 * scale.max(2) };
+    let points = if file.is_some() { 32. } else { 16. };
+    let mut proposed = CGRect::new(CGPoint::ZERO, CGSize::new(points, points));
+    let representations = artwork.representations();
+    let exact = (0..representations.count())
+        .map(|i| representations.objectAtIndex(i))
+        .find(|rep| {
+            rep.size() == proposed.size
+                && rep.pixelsWide() == side as isize
+                && rep.pixelsHigh() == side as isize
+        });
+    // SAFETY: Both calls receive a writable rectangle and neither
+    // a graphics context nor hints. AppKit can synthesize a missing size.
+    let icon = unsafe {
+        exact
+            .and_then(|rep| rep.CGImageForProposedRect_context_hints(&mut proposed, None, None))
+            .or_else(|| artwork.CGImageForProposedRect_context_hints(&mut proposed, None, None))?
+    };
+    let destination = CGRect::new(CGPoint::ZERO, CGSize::new(side as f64, side as f64));
+    let image = symbol_bitmap(side, |canvas| {
         CGContext::draw_image(Some(canvas), destination, Some(&icon));
-    })
+    })?;
+    let image = if document {
+        half_size_document(&image)
+    } else {
+        image
+    };
+    // The 1x file tree samples the upper-left pixel of each 2x2 cell.
+    if scale == 1 {
+        return Some(ColorImage::new(
+            [16; 2],
+            image
+                .pixels
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .step_by(2)
+                .flat_map(|row| row.iter().step_by(2).copied())
+                .collect(),
+        ));
+    }
+    Some(image)
 }
 
 fn symbol_bitmap(side: usize, draw: impl FnOnce(&CGContext)) -> Option<ColorImage> {

@@ -20,10 +20,14 @@ pub(in crate::ui) enum Symbol {
     Dots,
     Info,
     Chevron,
+    Expand,
+    Restore,
+    OpenSession,
     Up,
     Reload,
     Sync,
     Command,
+    ShellCommand,
     New,
     Disconnect,
     Connect,
@@ -250,11 +254,17 @@ impl Pen {
                 self.line(vec2(0.25, -1.5), vec2(0.25, 4.8), 1.95);
                 self.dot(vec2(0.25, -3.75), 0.95);
             }
-            Chevron => {
+            Chevron | Expand | Restore => {
+                let direction = if symbol == Expand { -1. } else { 1. };
                 for sign in [-1., 1.] {
-                    self.line(vec2(4. * sign, -1.75), vec2(-0.15 * sign, 2.25), 1.);
+                    self.line(
+                        vec2(4. * sign, -1.75 * direction),
+                        vec2(-0.15 * sign, 2.25 * direction),
+                        1.,
+                    );
                 }
             }
+            OpenSession => self.stroke(&[vec2(-4., -7.), vec2(3., 0.), vec2(-4., 7.)]),
             Up => {
                 self.line(vec2(0.25, -7.), vec2(0.25, 7.25), 1.);
                 for sign in [-1., 1.] {
@@ -285,7 +295,7 @@ impl Pen {
                     }
                 }
             }
-            Command => {
+            Command | ShellCommand => {
                 let mid = vec2(0.22, 0.14);
                 let arm = 2.96;
                 let radius = 1.645;
@@ -390,12 +400,25 @@ impl Pen {
 fn marker(symbol: Symbol, side: usize, ink: Color32) -> Option<egui::ColorImage> {
     const SMALL: &[u8; 10 * 12 * 12 * 32] = include_bytes!("../../../assets/icons/markers-12.a8");
     const RETINA: &[u8; 10 * 24 * 24 * 16] = include_bytes!("../../../assets/icons/markers-24.a8");
-    let (atlas, stride): (&[u8], usize) = match side {
-        24 => (SMALL, 32),
-        48 => (RETINA, 16),
-        _ => return None,
-    };
-    let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
+    // The automatic local-shell icon has a distinct 1x strike. Keep the
+    // chosen marker in the picker independent of that compact variant.
+    const SHELL: &[u8; 12 * 12 * 16] = include_bytes!("../../../assets/icons/shell-command.a8");
+    let (atlas, stride, index): (&[u8], usize, usize) =
+        if symbol == Symbol::ShellCommand && side == 24 {
+            (SHELL, 16, 0)
+        } else {
+            let symbol = if symbol == Symbol::ShellCommand {
+                Symbol::Command
+            } else {
+                symbol
+            };
+            let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
+            match side {
+                24 => (SMALL, 32, index),
+                48 => (RETINA, 16, index),
+                _ => return None,
+            }
+        };
     let width = side / 2;
     let mut result = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
     let glyph = atlas.chunks_exact(width * width * stride).nth(index)?;
@@ -418,7 +441,7 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     use Symbol::*;
     // Each glyph stores a pair of A8 planes interleaved per pixel. The
     // native themes have different pen weights and disabled opacities.
-    const TOOLS: [Symbol; 20] = [
+    const TOOLS: [Symbol; 29] = [
         Find,
         Tunnels,
         Focus,
@@ -439,9 +462,18 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
         CloseTab,
         Tray,
         ResetLabel,
+        Up,
+        Sync,
+        ClearPath,
+        FolderArrow,
+        Pin,
+        PinBase,
+        Expand,
+        Restore,
+        OpenSession,
     ];
-    // On the 1x grid the plus and connection rings project one extra
-    // row above the 16-point glyph box.
+    // On the 1x grid the plus, refresh arrows and connection rings
+    // project one extra row above the 16-point glyph box.
     const SMALL: &[u8; TOOLS.len() * 16 * 17 * 2] =
         include_bytes!("../../../assets/icons/tools-16.a8");
     const RETINA: &[u8; TOOLS.len() * 32 * 32 * 2] =
@@ -458,6 +490,23 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
         .chunks_exact(2 * width * (width + overshoot))
         .nth(index)?;
     let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    // The light quick-bar icon is rendered in color before reduction.
+    // A single alpha value cannot express all three rounded edge channels.
+    if symbol == Tray && !dark && ink == Color32::from_rgb(230, 33, 41) {
+        const SMALL_LEN: usize = 16 * 16 * 4;
+        const TRAY: &[u8; SMALL_LEN + 32 * 32 * 4] =
+            include_bytes!("../../../assets/icons/tray.rgba");
+        let pixels = if side == 24 {
+            &TRAY[..SMALL_LEN]
+        } else {
+            &TRAY[SMALL_LEN..]
+        };
+        for (i, &[r, g, b, a]) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            image[(side / 6 + i % width, side / 6 + i / width)] =
+                Color32::from_rgba_premultiplied(r, g, b, a);
+        }
+        return Some(image);
+    }
     for (i, mask) in glyph.as_chunks::<2>().0.iter().enumerate() {
         let x = side / 6 + i % width;
         let y = side / 6 - overshoot + i / width;
@@ -619,6 +668,33 @@ fn small_toolbar_strokes_retain_fractional_coverage() {
 }
 
 #[test]
+fn filer_controls_keep_their_native_stroke_bounds() {
+    for (symbol, size, bounds) in [
+        (Symbol::Up, 24, [7, 4, 17, 20]),
+        (Symbol::Sync, 24, [6, 3, 20, 20]),
+        (Symbol::ClearPath, 24, [5, 6, 19, 16]),
+        (Symbol::FolderArrow, 48, [8, 9, 40, 40]),
+        (Symbol::Pin, 48, [14, 9, 35, 40]),
+        (Symbol::PinBase, 48, [9, 9, 39, 40]),
+    ] {
+        for dark in [false, true] {
+            let icon = image(symbol, size, Color32::WHITE, dark);
+            let mut actual = [size, size, 0, 0];
+            for (i, pixel) in icon.pixels.iter().enumerate() {
+                if pixel.a() != 0 {
+                    let (x, y) = (i % size, i / size);
+                    actual[0] = actual[0].min(x);
+                    actual[1] = actual[1].min(y);
+                    actual[2] = actual[2].max(x + 1);
+                    actual[3] = actual[3].max(y + 1);
+                }
+            }
+            assert_eq!(actual, bounds, "dark={dark}, {size}px");
+        }
+    }
+}
+
+#[test]
 fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
     let panel = Color32::from_gray(236);
     for (symbol, x, value) in [
@@ -628,6 +704,22 @@ fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
     ] {
         let image = tool_mask(symbol, 24, Color32::BLACK, false).unwrap();
         assert_eq!(panel.blend(image[(x, 3)]).r(), value);
+    }
+}
+
+#[test]
+fn small_shell_marker_matches_the_turquoise_picker_ink() {
+    let ink = Color32::from_rgb(0, 206, 209);
+    let icon = marker(Symbol::ShellCommand, 24, ink).unwrap();
+    assert_eq!(icon[(13, 7)].to_array(), [0, 33, 34, 41]);
+    assert_eq!(icon[(11, 9)].to_array(), [0, 151, 153, 187]);
+}
+
+#[test]
+fn red_quick_icon_preserves_separate_channel_rounding() {
+    for (side, x, y, expected) in [(24, 5, 4, [41, 6, 8, 46]), (48, 11, 9, [183, 26, 32, 203])] {
+        let image = image(Symbol::Tray, side, Color32::from_rgb(230, 33, 41), false);
+        assert_eq!(image[(x, y)].to_array(), expected);
     }
 }
 
@@ -671,10 +763,14 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Dots,
         Info,
         Chevron,
+        Expand,
+        Restore,
+        OpenSession,
         Up,
         Reload,
         Sync,
         Command,
+        ShellCommand,
         New,
         Disconnect,
         DisconnectDim,

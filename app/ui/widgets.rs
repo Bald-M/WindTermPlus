@@ -5,6 +5,12 @@ use super::{
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
 use egui_phosphor::regular as ico;
 
+mod table;
+pub(super) use table::table_header;
+
+mod scroll;
+pub(super) use scroll::{DockScroll, ROW_HEIGHT, dock_scrollbars};
+
 pub fn hit(ui: &mut Ui, rect: Rect, label: &str) -> Response {
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
@@ -69,15 +75,42 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
     );
 }
 
-pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size: f32) -> Response {
+fn tool_area(ui: &mut Ui, p: Palette, center: Pos2, hint: &str, size: f32) -> (Response, bool) {
     let rect = Rect::from_center_size(center, vec2(if size > 14. { 24. } else { 19. }, 21.));
     let response = hit(ui, rect, &super::command::keys(hint));
     let hover = response.hovered() || response.has_focus();
     if hover {
         ui.painter().rect_filled(rect, 0., p.hover);
     }
+    (response.on_hover_text(hint), hover)
+}
+
+pub fn symbol_tool(
+    ui: &mut Ui,
+    p: Palette,
+    center: Pos2,
+    symbol: icons::Symbol,
+    hint: &str,
+    size: f32,
+) -> Response {
     use icons::Symbol::*;
-    let ink = if hover { p.text } else { p.muted };
+    let (response, hover) = tool_area(ui, p, center, hint, size);
+    let ink = match symbol {
+        _ if hover => p.text,
+        CloseTab => Color32::from_gray(if p.dark { 211 } else { 105 }),
+        _ => p.tool_ink(),
+    };
+    let delta = match symbol {
+        Layout | Find | Menu | Plus | Up => vec2(0., -0.5),
+        Dots => vec2(0., -1.),
+        _ => egui::Vec2::ZERO,
+    };
+    icons::draw(ui, center + delta, symbol, ink);
+    response
+}
+
+pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size: f32) -> Response {
+    use icons::Symbol::*;
     let symbol = match glyph {
         ico::GEAR_SIX => Some(Settings),
         ico::LIST => Some(Menu),
@@ -95,37 +128,32 @@ pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size
         ico::MAP_PIN => Some(Pin),
         ico::MAP_PIN_LINE => Some(PinBase),
         ico::BACKSPACE => Some(ClearPath),
+        ico::CARET_RIGHT => Some(OpenSession),
         ico::CARET_DOWN if size >= 12. => Some(Chevron),
         _ => None,
     };
     if let Some(symbol) = symbol {
-        let ink = match symbol {
-            _ if hover => p.text,
-            CloseTab => Color32::from_gray(if p.dark { 211 } else { 105 }),
-            _ => p.tool_ink(),
+        return symbol_tool(ui, p, center, symbol, hint, size);
+    }
+    let (response, hover) = tool_area(ui, p, center, hint, size);
+    if glyph == ico::CARET_DOWN {
+        let ink = if hover {
+            p.text
+        } else if p.dark {
+            hex(0x7f7f7f)
+        } else {
+            hex(0x787878)
         };
-        let delta = match symbol {
-            Layout | Find | Menu | Plus => vec2(0., -0.5),
-            Dots => vec2(0., -1.),
-            _ => egui::Vec2::ZERO,
-        };
-        icons::draw(ui, center + delta, symbol, ink);
-    } else if glyph == ico::CARET_DOWN {
-        icons::triangle(
-            ui,
-            center,
-            true,
-            if hover || !p.dark { ink } else { hex(0x7f7f7f) },
-        );
+        icons::recent_arrow(ui, center, ink);
     } else {
-        let ink = if glyph.len() == 1 && glyph.is_ascii() {
+        let ink = if hover || (glyph.len() == 1 && glyph.is_ascii()) {
             p.text
         } else {
-            ink
+            p.muted
         };
         text(ui, center, Align2::CENTER_CENTER, glyph, size, ink);
     }
-    response.on_hover_text(hint)
+    response
 }
 
 pub fn sub_ui(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash) -> Ui {
@@ -247,10 +275,10 @@ pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
         "dash" => hex(0xbc8f8f),
         "ksh" => hex(0xff7f50),
         "tcsh" => hex(0xb22222),
-        "zsh" => hex(0x00c9d4),
+        "zsh" => hex(0x00ced1),
         _ => hex(0xff1493),
     };
-    icons::draw(ui, center, icons::Symbol::Command, color);
+    icons::draw(ui, center, icons::Symbol::ShellCommand, color);
 }
 
 pub fn folder_icon(ui: &Ui, center: Pos2) {
@@ -287,7 +315,8 @@ pub fn double_click(response: &Response, item: impl std::hash::Hash) -> bool {
 }
 
 pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     if response.hovered() || selected {
         ui.painter().rect_filled(
