@@ -5,6 +5,59 @@ use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, pos2};
 
 pub(super) use crate::ui::widgets::mnemonic as label;
 
+fn disabled_text(p: Palette) -> Color32 {
+    Color32::from_gray(if p.dark { 85 } else { 128 })
+}
+
+// egui supplies the cursor position, clipping and blink phase. Only change
+// the vertical stroke emitted by this edit, leaving the IME and selection alone.
+fn align_caret(ui: &Ui, field: Rect, first: usize, paper: Color32) {
+    let layer = ui.layer_id();
+    let caret = ui.visuals().text_cursor.stroke;
+    let ink = Color32::from_gray(255 - paper.r());
+    ui.ctx().graphics_mut(|g| {
+        let shapes = g.entry(layer);
+        for i in first..shapes.next_idx().0 {
+            shapes.mutate_shape(egui::layers::ShapeIdx(i), |item| {
+                if let egui::Shape::LineSegment {
+                    points: [top, bottom],
+                    stroke,
+                } = &item.shape
+                    && *stroke == caret
+                    && top.x == bottom.x
+                {
+                    let at = pos2(top.x.floor(), field.center().y - 8.);
+                    item.shape =
+                        egui::Shape::rect_filled(Rect::from_min_size(at, vec2(1., 16.)), 0., ink);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_edit_caret_is_a_single_point_wide_and_contrasts_with_its_paper() {
+    for dark in [false, true] {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.visuals.text_cursor.blink = false);
+        let mut value = String::new();
+        let mut draw = || {
+            ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut sheet = Sheet::new(ui, Palette::new(dark), 60.);
+                    sheet.edit(sheet.row(0., 10., 140.), &mut value, "", true);
+                });
+            })
+        };
+        let _ = draw();
+        let frame = draw();
+        let ink = Color32::from_gray(if dark { 227 } else { 0 });
+        assert!(frame.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.rect.size() == vec2(1., 16.) && r.fill == ink)
+        }));
+    }
+}
+
 pub(super) fn outline(ui: &Ui, rect: Rect, color: Color32) {
     ui.painter()
         .rect_stroke(rect, 0., Stroke::new(1_f32, color), StrokeKind::Inside);
@@ -48,29 +101,27 @@ fn styled_button(
         ui.skip_ahead_auto_ids(1);
         ui.interact(r, id, Sense::hover())
     };
-    let hot = enabled && (response.hovered() || response.has_focus());
-    let style = if hot && style == bevel::Style::Normal {
+    let down = enabled && response.is_pointer_button_down_on();
+    if down && !response.has_focus() {
+        response.request_focus();
+    }
+    let style = if down && response.contains_pointer() {
+        bevel::Style::Pressed
+    } else if enabled && style == bevel::Style::Normal && response.has_focus() {
+        bevel::Style::Preference
+    } else if enabled && style == bevel::Style::Normal && response.hovered() {
         bevel::Style::Hover
     } else {
         style
     };
     bevel::draw(ui, r, style, p.dark);
-    if response.is_pointer_button_down_on() {
-        ui.painter().rect_filled(r.shrink(2.), 1., p.hover);
-    }
-    let color = if enabled {
-        p.text
-    } else if p.dark {
-        Color32::from_gray(85)
-    } else {
-        Color32::from_gray(128)
-    };
+    let color = if enabled { p.text } else { disabled_text(p) };
     #[cfg(target_os = "macos")]
-    if !response.is_pointer_button_down_on() && bevel::label(ui, r, name, color, style, p.dark) {
+    if bevel::label(ui, r, name, color, style, p.dark) {
         return response;
     }
     if plain.is_ascii() {
-        let x = r.center().x - (plain.len() as f32 * theme::UI_ADVANCE) / 2.;
+        let x = r.center().x - theme::ui_width(&plain) / 2.;
         let start = pos2(x, r.center().y);
         let scale = ui.ctx().pixels_per_point();
         if cfg!(target_os = "macos")
@@ -83,7 +134,8 @@ fn styled_button(
             // Only split the run when Core Text will position its glyphs.
             let aligned = pos2((x * scale).floor() / scale, start.y);
             label(ui, aligned, &name[..2], color);
-            label(ui, start + vec2(theme::UI_ADVANCE, 0.), &name[2..], color);
+            let advance = theme::glyph_advance(char::from(name.as_bytes()[1]), 12.);
+            label(ui, start + vec2(advance, 0.), &name[2..], color);
         } else {
             label(ui, start, name, color);
         }
@@ -154,7 +206,7 @@ impl<'a> Sheet<'a> {
                 name.replace('&', ""),
             )
         });
-        self.paint_check(r, name, *value, response.hovered() || response.has_focus());
+        self.paint_check(r, name, *value, response.has_focus());
         response
     }
     pub fn fixed_check(&mut self, y: f32, name: &str, value: bool, hint: &str) {
@@ -183,14 +235,14 @@ impl<'a> Sheet<'a> {
         let ink = if enabled {
             self.p.text
         } else {
-            self.p.text.lerp_to_gamma(self.p.canvas, 0.55)
+            disabled_text(self.p)
         };
         let stroke = if !enabled {
-            self.p.line
+            None
         } else if response.hovered() || response.has_focus() {
-            self.p.accent
+            Some(self.p.accent)
         } else {
-            self.p.tool_ink()
+            Some(self.p.tool_ink())
         };
         crate::ui::icons::radio(self.ui, r, checked, stroke, !self.p.dark);
         label(self.ui, r.left_center() + vec2(30., 0.), name, ink);
@@ -206,11 +258,7 @@ impl<'a> Sheet<'a> {
     }
     pub fn edit(&mut self, r: Rect, val: &mut String, hint: &str, focus: bool) -> Response {
         self.field_background(r);
-        let hint = RichText::new(hint).color(if self.p.dark {
-            self.p.line
-        } else {
-            self.p.muted
-        });
+        let hint = RichText::new(hint).color(self.p.line);
         let field = field(val, "")
             .hint_text(hint)
             .margin(Margin::ZERO)
@@ -219,9 +267,17 @@ impl<'a> Sheet<'a> {
             .vertical_align(Align::Center)
             .min_size(vec2(0., r.height()))
             .desired_width(r.width() - 10.);
+        let layer = self.ui.layer_id();
+        let first = self
+            .ui
+            .ctx()
+            .graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
         let edit = self.ui.put(r.shrink2(vec2(5., 0.)), field);
         if focus {
             edit.request_focus();
+        }
+        if edit.has_focus() {
+            align_caret(self.ui, r, first, self.p.canvas);
         }
         outline(
             self.ui,
@@ -234,20 +290,31 @@ impl<'a> Sheet<'a> {
         );
         edit
     }
-    pub fn path(&mut self, r: Rect, val: &mut String, folder: bool) {
-        self.path_with_hint(r, val, folder, "");
-    }
-    pub fn path_with_hint(&mut self, r: Rect, val: &mut String, folder: bool, hint: &str) {
+    pub fn path_with_hint(
+        &mut self,
+        r: Rect,
+        val: &mut String,
+        folder: bool,
+        hint: &str,
+    ) -> Response {
         self.field_background(r);
         let divider = r.right() - 32.;
         let field = r.with_max_x(divider);
-        self.edit(field, val, hint, false);
+        let edit = self.edit(field, val, hint, false);
         self.ui.painter().rect_filled(
             field.with_min_x(divider - 1.).shrink2(vec2(0., 1.)),
             0.,
             self.p.canvas,
         );
-        outline(self.ui, r, self.p.line);
+        outline(
+            self.ui,
+            r,
+            if edit.has_focus() {
+                self.p.accent
+            } else {
+                self.p.line
+            },
+        );
         self.divider(r, divider);
         let browse = r.with_min_x(divider + 2.);
         let response = hit(self.ui, browse, self.lang.pick("Browse...", "浏览…"));
@@ -277,6 +344,7 @@ impl<'a> Sheet<'a> {
                 *val = path.to_string_lossy().into_owned();
             }
         }
+        edit
     }
     pub fn divider(&self, r: Rect, divider: f32) {
         let colors = if self.p.dark {
@@ -314,25 +382,38 @@ impl<'a> Sheet<'a> {
         clipped(self.ui, r.shrink2(vec2(5., 0.)), contents, 12., self.p.text);
         self.explain(r, tip);
     }
-    pub fn display_path(&mut self, r: Rect, value: &str, inactive: bool, tip: &str) {
-        self.field_background(r);
-        let divider = r.right() - 32.;
-        let field = r.with_max_x(divider).shrink2(vec2(5., 0.));
-        if inactive {
+    fn disabled_background(&self, r: Rect) {
+        if self.p.dark {
             self.ui.painter().rect_filled(r, 0., self.p.inactive_tab);
         } else {
+            self.ui.painter().rect_filled(r, 0., self.p.tab());
             outline(self.ui, r, self.p.line);
         }
-        clipped(
-            self.ui,
-            field,
-            value,
-            12.,
-            if inactive { self.p.text } else { self.p.line },
-        );
+    }
+    pub fn disabled_hint(&mut self, r: Rect, hint: &str, tip: &str) {
+        self.disabled_background(r);
+        clipped(self.ui, r.shrink2(vec2(5., 0.)), hint, 12., self.p.line);
+        self.explain(r, tip);
+    }
+    pub fn display_path(&mut self, r: Rect, value: &str, inactive: bool, tip: &str) {
+        let divider = r.right() - 32.;
+        let field = r.with_max_x(divider).shrink2(vec2(5., 0.));
+        let ink = if inactive {
+            self.disabled_background(r);
+            if self.p.dark {
+                self.p.text
+            } else {
+                disabled_text(self.p)
+            }
+        } else {
+            self.field_background(r);
+            outline(self.ui, r, self.p.line);
+            self.p.line
+        };
+        clipped(self.ui, field, value, 12., ink);
         self.divider(r, divider);
         let color = if inactive {
-            self.p.muted.lerp_to_gamma(self.p.canvas, 0.45)
+            disabled_text(self.p)
         } else {
             self.p.text
         };
@@ -545,7 +626,7 @@ impl Sheet<'_> {
     }
 
     pub fn locked_radio(&mut self, r: Rect, name: &str, checked: bool, hint: &str) {
-        crate::ui::icons::radio(self.ui, r, checked, self.p.tool_ink(), !self.p.dark);
+        crate::ui::icons::radio(self.ui, r, checked, Some(self.p.tool_ink()), !self.p.dark);
         label(self.ui, r.left_center() + vec2(30., 0.), name, self.p.text);
         self.explain(r, hint);
     }

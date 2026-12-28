@@ -58,6 +58,7 @@ enum Dialog {
     Preferences {
         draft: Settings,
         page: dialogs::Page,
+        window: dialogs::PanelSize,
         error: String,
         assistant: Box<dialogs::AssistantForm>,
     },

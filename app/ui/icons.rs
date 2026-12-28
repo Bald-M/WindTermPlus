@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 mod arrows;
 mod choice;
 mod engines;
-pub(super) use arrows::{disclosure, recent_arrow, spin_arrow, triangle};
+pub(super) use arrows::{disclosure, order_arrow, recent_arrow, spin_arrow, triangle};
 pub(super) use choice::{radio, switch};
 mod presets;
 pub(super) use presets::fitted_shell;
@@ -23,49 +23,53 @@ pub(super) enum WindowControl {
 }
 
 impl WindowControl {
-    fn image(self, side: usize, dark: bool) -> egui::ColorImage {
-        // Three 12-point glyphs per strike, in premultiplied sRGBA.
-        // The disabled control and the translucent outline pick up the
-        // title bar tint, so Retina has a separate strike for each theme.
-        const SMALL: usize = 3 * 12 * 12 * 4;
-        const LARGE: usize = 3 * 24 * 24 * 4;
-        const DATA: &[u8; SMALL + 2 * LARGE] = include_bytes!("../../assets/icons/window.rgba");
-        let base = if side == 12 {
-            0
-        } else {
-            SMALL + usize::from(!dark) * LARGE
+    fn image(self, side: usize, hover: bool) -> egui::ColorImage {
+        // The inactive minimize button is shared. Close and zoom have
+        // separate antialiased symbols for pointer entry into the group.
+        const SMALL: usize = 5 * 12 * 12 * 4;
+        const LARGE: usize = 5 * 24 * 24 * 4;
+        const DATA: &[u8; SMALL + LARGE] = include_bytes!("../../assets/icons/window.rgba");
+        let base = if side == 12 { 0 } else { SMALL };
+        let index = match (self, hover) {
+            (Self::Close, true) => 3,
+            (Self::Zoom, true) => 4,
+            _ => self as usize,
         };
         let len = side * side * 4;
-        let offset = base + self as usize * len;
+        let offset = base + index * len;
         egui::ColorImage::from_rgba_premultiplied([side; 2], &DATA[offset..offset + len])
     }
 
-    pub(super) fn paint(self, ui: &Ui, center: Pos2) {
+    pub(super) fn paint(self, ui: &Ui, center: Pos2, hover: bool) {
         let scale = ui.ctx().pixels_per_point();
-        let dark = ui.visuals().dark_mode;
         let side = if scale <= 1. { 12 } else { 24 };
-        let id = egui::Id::new(("window-control", self, side, dark));
+        let id = egui::Id::new(("window-control", self, side, hover));
         let rect = Rect::from_center_size(center, vec2(12., 12.));
-        bitmap(ui, rect, id, || self.image(side, dark));
+        bitmap(ui, rect, id, || self.image(side, hover));
     }
 }
 
 #[test]
 fn window_symbols_have_transparent_corners_and_a_fine_outline() {
     for side in [12, 24] {
-        for dark in [true, false] {
-            for button in [
-                WindowControl::Close,
-                WindowControl::Minimize,
-                WindowControl::Zoom,
-            ] {
-                let icon = button.image(side, dark);
-                assert_eq!(icon[(0, 0)], Color32::TRANSPARENT);
-                let middle = icon[(side / 2, side / 2)];
-                assert_eq!(middle.a(), 255);
-                assert!(icon[(side / 2, 0)].g() < middle.g());
-                assert!(icon.pixels.iter().any(|p| (1..255).contains(&p.a())));
-            }
+        for button in [
+            WindowControl::Close,
+            WindowControl::Minimize,
+            WindowControl::Zoom,
+        ] {
+            let icon = button.image(side, false);
+            assert_eq!(icon[(0, 0)], Color32::TRANSPARENT);
+            let center = (side / 2, side / 2);
+            let middle = icon[center];
+            assert_eq!(middle.a(), 255);
+            assert!(icon[(side / 2, 0)].g() < middle.g());
+            assert!(icon.pixels.iter().any(|p| (1..255).contains(&p.a())));
+            let hot = button.image(side, true);
+            assert_eq!(hot[(side / 2, 0)], icon[(side / 2, 0)]);
+            assert_eq!(
+                hot[center] == middle,
+                matches!(button, WindowControl::Minimize)
+            );
         }
     }
 }
@@ -218,11 +222,17 @@ fn tint(mut mask: egui::ColorImage, ink: Color32) -> egui::ColorImage {
 }
 
 fn bitmap(ui: &Ui, rect: Rect, id: egui::Id, image: impl FnOnce() -> egui::ColorImage) {
+    // A native strike is already antialiased. At other scales, interpolate
+    // its coverage instead of repeating or dropping individual pixels.
+    let filter = if matches!(ui.ctx().pixels_per_point(), 1. | 2.) {
+        egui::TextureOptions::NEAREST
+    } else {
+        egui::TextureOptions::LINEAR
+    };
+    let id = id.with(filter);
     let cached = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let texture = cached.unwrap_or_else(|| {
-        let texture = ui
-            .ctx()
-            .load_texture("symbol", image(), egui::TextureOptions::NEAREST);
+        let texture = ui.ctx().load_texture("symbol", image(), filter);
         ui.data_mut(|d| d.insert_temp(id, texture.clone()));
         texture
     });

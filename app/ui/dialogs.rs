@@ -12,6 +12,7 @@ use egui::{
 };
 use egui_phosphor::regular as ico;
 pub(super) use forms::{AssistantForm, ConnectionForm, Page};
+pub(super) use panel::PanelSize;
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
     let lang = crate::Language::current(ui.ctx());
@@ -79,46 +80,28 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     panel::title_bar(ui, r.expand2(vec2(9., 0.)));
     title_text(ui, r.center(), label);
     let close = r.left_center() + vec2(5., 0.);
+    let middle = close + vec2(20., 0.);
+    let hover = ui.rect_contains_pointer(egui::Rect::from_center_size(middle, vec2(56., 16.)));
     let button = hit(
         ui,
         egui::Rect::from_center_size(close, vec2(16., 16.)),
         lang.pick("Close", "关闭"),
     );
-    WindowControl::Close.paint(ui, close);
-    if button.hovered() {
-        text(
-            ui,
-            close,
-            Align2::CENTER_CENTER,
-            "×",
-            12.,
-            theme::hex(0x611208),
-        );
-    }
+    WindowControl::Close.paint(ui, close, hover);
     if button
         .on_hover_text(lang.pick("Cancel    Esc", "取消    Esc"))
         .clicked()
     {
         ui.close();
     }
-    WindowControl::Minimize.paint(ui, close + vec2(20., 0.));
+    WindowControl::Minimize.paint(ui, middle, false);
     let zoom = close + vec2(40., 0.);
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
         lang.pick("Zoom", "缩放"),
     );
-    WindowControl::Zoom.paint(ui, zoom);
-    if button.hovered() {
-        text(
-            ui,
-            zoom,
-            Align2::CENTER_CENTER,
-            if *expanded { "−" } else { "+" },
-            12.,
-            theme::hex(0x0b5314),
-        );
-    }
+    WindowControl::Zoom.paint(ui, zoom, hover);
     if button
         .on_hover_text(if *expanded {
             lang.pick("Restore", "还原")
@@ -321,19 +304,29 @@ impl TerminalApp {
                 .stroke(egui::Stroke::NONE)
                 .fill(egui::Color32::TRANSPARENT);
         }
+        let [wash, veil] = panel::backdrop(ctx.pixels_per_point());
         if preferences || editing {
             // This titleless panel is centered on the full macOS window, including its title bar.
             let height = if editing { 608. } else { 570. };
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
-            modal = modal.backdrop_color(panel::backdrop(p.dark, ctx.pixels_per_point()));
+            modal = modal.backdrop_color(wash);
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
+            if (preferences || editing) && veil != egui::Color32::TRANSPARENT {
+                let screen = ctx.content_rect();
+                ui.painter()
+                    .with_clip_rect(screen)
+                    .rect_filled(screen, 0., veil);
+            }
             let background = custom.then(|| ui.painter().add(egui::Shape::Noop));
             let width: f32 = match &dialog {
-                Dialog::Server { form, .. } => form.window_size(ctx.content_rect().size()).x - 18.,
-                Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
-                Dialog::Preferences { .. } => 558.,
+                Dialog::Server { form, .. } => {
+                    form.window.visible(ctx.content_rect().size()).x - 18.
+                }
+                Dialog::Preferences { window, .. } => {
+                    window.visible(ctx.content_rect().size()).x - 18.
+                }
                 // Spelled-out modifiers need more room than the macOS symbols.
                 Dialog::Help if !cfg!(target_os = "macos") => 570.,
                 _ => 432.,
@@ -366,7 +359,7 @@ impl TerminalApp {
             if let Dialog::Server { form, .. } = &mut dialog {
                 ui.spacing_mut().item_spacing.y = 0.;
                 if !editing {
-                    session_heading(ui, title, &mut form.expanded);
+                    session_heading(ui, title, &mut form.window.expanded);
                 }
             } else if preferences {
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -382,13 +375,14 @@ impl TerminalApp {
                 if panel == panel::Style::Outlined {
                     panel::rim(ui, bounds);
                 }
-                if let Dialog::Server {
-                    form,
-                    mode: SessionEdit::New,
-                    ..
-                } = &mut dialog
-                {
-                    panel::resize(ui, bounds, form);
+                match &mut dialog {
+                    Dialog::Server {
+                        form,
+                        mode: SessionEdit::New,
+                        ..
+                    } => form.window.resize(ui, bounds),
+                    Dialog::Preferences { window, .. } => window.resize(ui, bounds),
+                    _ => {}
                 }
             }
         });
@@ -587,6 +581,7 @@ impl TerminalApp {
                 error,
                 page,
                 assistant,
+                window,
             } => {
                 let failed = (!error.is_empty()).then(|| {
                     (
@@ -596,7 +591,15 @@ impl TerminalApp {
                         draft.ai.clone(),
                     )
                 });
-                forms::preferences(ui, p, draft, page, error, assistant);
+                forms::preferences(
+                    ui,
+                    p,
+                    draft,
+                    page,
+                    error,
+                    assistant,
+                    window.visible(ctx.content_rect().size()),
+                );
                 let changed = *draft != self.cfg || assistant.has_key();
                 if failed.is_some_and(|(dir, alias, cols, ai)| {
                     !changed

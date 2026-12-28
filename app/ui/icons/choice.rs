@@ -3,7 +3,9 @@
 use super::{Color32, Rect, Ui, bitmap, egui, vec2};
 use egui::ColorImage;
 
-fn radio_image(side: usize, checked: bool, ink: Color32, light: bool) -> ColorImage {
+const DISABLED: Color32 = Color32::from_gray(85);
+
+fn radio_image(side: usize, checked: bool, ink: Option<Color32>, light: bool) -> ColorImage {
     // Four channels per pixel: dark and light outlines, white disk, dot.
     // On a light background the fill goes under the anti-aliased outline.
     const SMALL: usize = 16 * 16 * 4;
@@ -14,20 +16,31 @@ fn radio_image(side: usize, checked: bool, ink: Color32, light: bool) -> ColorIm
         &GLYPHS[SMALL..]
     };
     let mut image = ColorImage::filled([side; 2], Color32::TRANSPARENT);
-    for (pixel, &[dark, pale, fill, dot]) in image.pixels.iter_mut().zip(data.as_chunks::<4>().0) {
-        *pixel = if light {
-            Color32::from_white_alpha(fill).blend(ink.gamma_multiply_u8(pale))
-        } else {
-            ink.gamma_multiply_u8(dark)
+    // A disabled ring has no white disk. Retain its premultiplied gray and
+    // alpha independently, so it can be composited over either background.
+    const RING: &[u8; SMALL * 5 / 2] = include_bytes!("../../../assets/icons/radio-disabled.ga8");
+    let ring = &RING[if side == 16 { 0 } else { SMALL / 2 }..];
+    for (i, &[dark, pale, fill, dot]) in data.as_chunks::<4>().0.iter().enumerate() {
+        let pixel = &mut image.pixels[i];
+        *pixel = match ink {
+            None => {
+                let gray = ring[2 * i];
+                Color32::from_rgba_premultiplied(gray, gray, gray, ring[2 * i + 1])
+            }
+            Some(ink) if light => {
+                Color32::from_white_alpha(fill).blend(ink.gamma_multiply_u8(pale))
+            }
+            Some(ink) => ink.gamma_multiply_u8(dark),
         };
         if checked {
-            *pixel = pixel.blend(ink.gamma_multiply_u8(dot));
+            *pixel = pixel.blend(ink.unwrap_or(DISABLED).gamma_multiply_u8(dot));
         }
     }
     image
 }
 
-pub(in crate::ui) fn radio(ui: &Ui, row: Rect, checked: bool, ink: Color32, light: bool) {
+/// Disabled controls pass no foreground, even when the label has a distinct tint.
+pub(in crate::ui) fn radio(ui: &Ui, row: Rect, checked: bool, ink: Option<Color32>, light: bool) {
     let scale = ui.ctx().pixels_per_point();
     if matches!(scale, 1. | 2.) {
         let side = 16 * scale as usize;
@@ -36,9 +49,10 @@ pub(in crate::ui) fn radio(ui: &Ui, row: Rect, checked: bool, ink: Color32, ligh
         bitmap(ui, rect, key, || radio_image(side, checked, ink, light));
     } else {
         let at = row.left_center() + vec2(14.5, 0.);
-        if light {
+        if light && ink.is_some() {
             ui.painter().circle_filled(at, 6.75, Color32::WHITE);
         }
+        let ink = ink.unwrap_or(DISABLED);
         ui.painter()
             .circle_stroke(at, 6.75, egui::Stroke::new(0.75_f32, ink));
         if checked {
@@ -96,6 +110,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_radios_leave_the_paper_visible_inside_the_ring() {
+        for (side, dark, pale) in [(16, 62, 144), (32, 58, 159)] {
+            for (light, paper, edge) in [(false, 28, dark), (true, 236, pale)] {
+                let image = radio_image(side, false, None, light);
+                assert_eq!(image[(side / 2, side / 2)], Color32::TRANSPARENT);
+                let sample = Color32::from_gray(paper).blend(image[(0, side / 2)]);
+                assert_eq!(sample, Color32::from_gray(edge));
+            }
+        }
+    }
+
+    #[test]
     fn radio_preserves_the_ring_when_its_center_changes() {
         for side in [16, 32] {
             for light in [false, true] {
@@ -104,8 +130,8 @@ mod tests {
                 } else {
                     Color32::from_gray(161)
                 };
-                let plain = radio_image(side, false, ink, light);
-                let active = radio_image(side, true, ink, light);
+                let plain = radio_image(side, false, Some(ink), light);
+                let active = radio_image(side, true, Some(ink), light);
                 let center = (side / 2, side / 2);
                 assert_eq!(
                     plain[center],

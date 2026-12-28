@@ -13,12 +13,20 @@ pub(super) enum Style {
     Outlined,
 }
 
-pub(super) fn backdrop(dark: bool, scale: f32) -> Color32 {
-    if dark {
-        let alpha = if scale == 1. { 152 } else { 153 };
-        Color32::from_rgba_unmultiplied(171, 171, 171, alpha)
+/// Both themes keep 40% of the workbench color. On a Retina display
+/// the intermediate half-white layer is rounded to eight bits before
+/// the black veil is applied. A single gray pass misses the odd levels.
+pub(super) fn backdrop(scale: f32) -> [Color32; 2] {
+    if scale == 2. {
+        [
+            Color32::from_white_alpha(128),
+            Color32::from_black_alpha(51),
+        ]
     } else {
-        Color32::from_rgba_unmultiplied(180, 180, 180, 172)
+        [
+            Color32::from_rgba_premultiplied(102, 102, 102, 153),
+            Color32::TRANSPARENT,
+        ]
     }
 }
 
@@ -37,8 +45,8 @@ impl Style {
             Self::Outlined => Edge::Outlined,
             Self::Preferences | Self::Sheet => {
                 let dark = ui.visuals().dark_mode;
-                let dim = backdrop(dark, ui.ctx().pixels_per_point());
-                Edge::Dimmed(Palette::new(dark).raised.blend(dim).r())
+                let [wash, veil] = backdrop(ui.ctx().pixels_per_point());
+                Edge::Dimmed(Palette::new(dark).canvas.blend(wash).blend(veil).r())
             }
         }
     }
@@ -125,13 +133,11 @@ fn title_gloss(fill: Color32, side: usize, x: usize, y: usize) -> Color32 {
     fill.blend(Color32::from_white_alpha(GLOSS[y * side + x]))
 }
 
-fn title_fill(small: bool, dark: bool) -> Color32 {
+fn title_fill(small: bool) -> Color32 {
     if small {
         Color32::from_rgb(240, 241, 239)
-    } else if dark {
-        Color32::from_rgb(240, 240, 238)
     } else {
-        Color32::from_rgb(239, 239, 238)
+        Color32::from_rgb(240, 240, 238)
     }
 }
 
@@ -143,7 +149,7 @@ const TITLE_TINT: Color32 = Color32::from_rgb(239, 241, 239);
 pub(super) fn title_image(label: &str, scale: usize, dark: bool) -> Option<ColorImage> {
     use half::f16;
     let mut image = crate::ui::core_text::window_title(label, scale)?;
-    let fill = title_fill(scale == 1, dark);
+    let fill = title_fill(scale == 1);
     let width = image.width();
     for (row, line) in image.pixels.chunks_mut(width).enumerate() {
         let bg = if scale == 1 && row < 12 {
@@ -175,7 +181,7 @@ pub(super) fn title_image(label: &str, scale: usize, dark: bool) -> Option<Color
 // Keep the top highlight clipped to the same curve as the sheet.
 pub(super) fn title_bar(ui: &Ui, rect: Rect) {
     let small = ui.ctx().pixels_per_point() <= 1.;
-    let fill = title_fill(small, ui.visuals().dark_mode);
+    let fill = title_fill(small);
     let split = rect.top() + RADIUS;
     let painter = ui.painter();
     painter.add(strip(
@@ -290,11 +296,12 @@ pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Sh
     } else {
         Edge::Open
     };
-    let lower_right = if style == Style::Window && !ui.visuals().dark_mode {
-        Edge::Grip
-    } else {
-        edge
-    };
+    let lower_right =
+        if matches!(style, Style::Window | Style::Preferences) && !ui.visuals().dark_mode {
+            Edge::Grip
+        } else {
+            edge
+        };
     Shape::Vec(vec![
         strip(
             ui,
@@ -314,38 +321,86 @@ pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Sh
     ])
 }
 
-pub(super) fn resize(ui: &mut Ui, bounds: Rect, form: &mut super::ConnectionForm) {
-    let handle = Rect::from_min_max(bounds.max - egui::Vec2::splat(10.), bounds.max);
-    let response = ui
-        .interact(handle, ui.id().with("resize"), egui::Sense::drag())
-        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
-    let Some(delta) = response.total_drag_delta() else {
-        form.resize_start = None;
-        return;
-    };
-    // Work from the requested size at press time. The layout bounds can
-    // fluctuate with a validation message. Both sides of the modal move.
-    let viewport = ui.ctx().content_rect().size();
-    let limit = super::ConnectionForm::size_limit(viewport);
-    let minimum = super::ConnectionForm::MIN_SIZE;
-    let start = *form.resize_start.get_or_insert(if form.expanded {
-        limit.max(minimum)
-    } else {
-        form.size
-    });
-    let visible = start.min(limit);
-    let next = (visible + 2. * delta).max(minimum).min(limit);
-    if next != form.window_size(viewport) {
-        // A horizontal drag in a short window must not persist its clipped
-        // height. Keep the requested size on each unchanged axis.
-        form.size = start;
-        for axis in 0..2 {
-            if next[axis] != visible[axis] {
-                form.size[axis] = next[axis];
-            }
+/// Size belongs to this dialog, never to the saved settings. Keep the
+/// requested size even when a small host temporarily clips the window.
+pub(in crate::ui) struct PanelSize {
+    pub requested: egui::Vec2,
+    pub expanded: bool,
+    minimum: egui::Vec2,
+    margins: egui::Vec2,
+    drag_start: Option<egui::Vec2>,
+}
+
+impl PanelSize {
+    pub(super) fn session() -> Self {
+        let size = egui::vec2(640., 636.);
+        Self {
+            requested: size,
+            minimum: size,
+            margins: egui::vec2(6., 23.),
+            expanded: false,
+            drag_start: None,
         }
-        form.expanded = false;
-        ui.ctx().request_repaint();
+    }
+
+    pub(in crate::ui) fn preferences(lang: crate::Language) -> Self {
+        Self {
+            requested: egui::vec2(
+                if lang == crate::Language::English {
+                    604.
+                } else {
+                    576.
+                },
+                570.,
+            ),
+            minimum: egui::vec2(576., 570.),
+            margins: egui::vec2(14., 38.),
+            expanded: false,
+            drag_start: None,
+        }
+    }
+
+    pub fn visible(&self, viewport: egui::Vec2) -> egui::Vec2 {
+        let limit = viewport - self.margins;
+        if self.expanded {
+            limit
+        } else {
+            self.requested.min(limit)
+        }
+    }
+
+    pub(super) fn resize(&mut self, ui: &mut Ui, bounds: Rect) {
+        let handle = Rect::from_min_max(bounds.max - egui::Vec2::splat(9.), bounds.max);
+        let response = ui
+            .interact(handle, ui.id().with("resize"), egui::Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        let Some(delta) = response.total_drag_delta() else {
+            self.drag_start = None;
+            return;
+        };
+        // Work from the requested size at press time. The layout bounds can
+        // fluctuate with a validation message. Both sides of the modal move.
+        let viewport = ui.ctx().content_rect().size();
+        let limit = viewport - self.margins;
+        let start = *self.drag_start.get_or_insert(if self.expanded {
+            limit.max(self.minimum)
+        } else {
+            self.requested
+        });
+        let visible = start.min(limit);
+        let next = (visible + 2. * delta).max(self.minimum).min(limit);
+        if next != self.visible(viewport) {
+            // A horizontal drag in a short window must not persist its clipped
+            // height. Keep the requested size on each unchanged axis.
+            self.requested = start;
+            for axis in 0..2 {
+                if next[axis] != visible[axis] {
+                    self.requested[axis] = next[axis];
+                }
+            }
+            self.expanded = false;
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -439,6 +494,20 @@ mod tests {
         assert_eq!(retina[(7, 4)].a(), 132);
         assert_eq!(retina[(17, 0)].a(), 156);
         assert_eq!(retina[(0, 17)].a(), 148);
+    }
+
+    #[test]
+    fn backdrop_preserves_the_native_tones_at_each_scale() {
+        for (scale, samples) in [
+            (1., [(28, 113), (68, 129), (236, 196), (255, 204)]),
+            (2., [(28, 114), (51, 122), (236, 197), (255, 204)]),
+        ] {
+            for (base, expected) in samples {
+                let [wash, veil] = backdrop(scale);
+                let color = Color32::from_gray(base).blend(wash).blend(veil);
+                assert_eq!(color.r(), expected, "{base} at {scale}x");
+            }
+        }
     }
 
     #[test]

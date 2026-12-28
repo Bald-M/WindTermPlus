@@ -413,6 +413,7 @@ impl TerminalApp {
             Settings => {
                 self.dialog = Some(Dialog::Preferences {
                     page: Default::default(),
+                    window: dialogs::PanelSize::preferences(self.cfg.language),
                     draft: self.cfg.clone(),
                     error: String::new(),
                     assistant: Box::new(dialogs::AssistantForm::new(self.assistant.vault.clone())),

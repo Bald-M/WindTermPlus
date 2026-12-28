@@ -43,6 +43,33 @@ pub(in crate::ui) fn triangle(ui: &Ui, at: Pos2, down: bool, ink: Color32) {
     });
 }
 
+fn order_wedge(h: usize, down: bool) -> egui::ColorImage {
+    let mut image = wedge(h, true, Color32::from_gray(127));
+    if !down {
+        image.pixels.reverse();
+    } else if h == 4 {
+        // The trailing edge falls outside the short, half-point-offset
+        // down arrow on the 1x grid.
+        for y in 0..h {
+            image[(2 * h - 1 - y, y)] = Color32::TRANSPARENT;
+        }
+    }
+    image
+}
+
+pub(in crate::ui) fn order_arrow(ui: &Ui, at: Pos2, down: bool) {
+    let scale = ui.ctx().pixels_per_point();
+    let h = (4. * scale).round().clamp(2., 20.) as usize;
+    let center = (at * scale).round() / scale;
+    let key = egui::Id::new(("order-arrow", h, down));
+    bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(8., 4.)),
+        key,
+        || order_wedge(h, down),
+    );
+}
+
 pub(in crate::ui) fn recent_arrow(ui: &Ui, at: Pos2, ink: Color32) {
     if ui.ctx().pixels_per_point() != 1. {
         return triangle(ui, at, true, ink);
@@ -71,7 +98,7 @@ fn spin(height: usize, down: bool) -> egui::ColorImage {
         &[
             (52, 20),
             (57, 22),
-            (69, 26),
+            (68, 25),
             (81, 31),
             (94, 35),
             (108, 41),
@@ -85,7 +112,7 @@ fn spin(height: usize, down: bool) -> egui::ColorImage {
         &[
             (230, 87),
             (235, 88),
-            (242, 91),
+            (241, 90),
             (246, 93),
             (250, 94),
             (253, 95),
@@ -127,6 +154,30 @@ pub(in crate::ui) fn spin_arrow(ui: &Ui, at: Pos2, down: bool) {
     bitmap(ui, Rect::from_center_size(at, vec2(8., 4.)), key, || {
         spin(h, down)
     });
+}
+
+#[test]
+fn spin_edges_keep_their_coverage_on_inactive_fields() {
+    let arrow = spin(8, true);
+    for (base, inner, outer) in [(28, 92, 46), (51, 93, 62), (255, 104, 212)] {
+        let paper = Color32::from_gray(base);
+        assert_eq!(paper.blend(arrow[(12, 2)]).r(), inner);
+        assert_eq!(paper.blend(arrow[(13, 2)]).r(), outer);
+    }
+}
+
+#[test]
+fn order_wedges_face_each_other_on_the_half_point_grid() {
+    let up = order_wedge(4, false);
+    let down = order_wedge(4, true);
+    assert_eq!(up[(3, 0)].r(), 127);
+    assert_eq!(up[(4, 0)].a(), 128);
+    assert_eq!(down[(0, 0)].a(), 128);
+    assert_eq!(down[(6, 0)].r(), 127);
+    assert_eq!(down[(7, 0)].a(), 0);
+    let mut up = order_wedge(8, false);
+    up.pixels.reverse();
+    assert_eq!(up, order_wedge(8, true));
 }
 
 #[test]

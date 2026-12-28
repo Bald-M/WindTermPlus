@@ -109,7 +109,7 @@ impl Metrics {
         // Match the glyph atlas advance for terminal columns. Keep the
         // timestamp and number margins on integral device pixels.
         let advance = if cfg!(target_os = "macos") && matches!(scale, 1. | 2.) {
-            (font.size * 1229. / 2048. * 64.).floor() / 64.
+            super::theme::glyph_advance('M', font.size)
         } else {
             margin_cell
         };

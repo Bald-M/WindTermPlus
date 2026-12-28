@@ -8,8 +8,15 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
     sheet.frame(y + h, bottom - y - h);
     let shelf = Rect::from_min_size(sheet.at(0., y), vec2(175., h));
     if p.dark {
+        // Only an active outside tab continues the panel's upright edge.
+        let left = if *platform == Platform::Mac { 1. } else { 0. };
+        let right = if *platform == Platform::Windows {
+            174.
+        } else {
+            175.
+        };
         sheet.ui.painter().rect_filled(
-            Rect::from_min_size(sheet.at(1., y + h), vec2(174., 1.)),
+            Rect::from_min_max(sheet.at(left, y + h), sheet.at(right, y + h + 1.)),
             0.,
             p.raised,
         );
@@ -31,34 +38,59 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
             *platform = choice;
         }
         let selected = *platform == choice;
+        let first = choice == Platform::Mac;
+        let last = choice == Platform::Windows;
+        let brush = sheet.ui.painter();
         if p.dark {
-            sheet.ui.painter().rect_filled(r, 0., p.inactive_tab);
-        } else if !selected {
-            sheet
-                .ui
-                .painter()
-                .rect_filled(r.with_max_y(r.bottom() - 1.), 0., theme::hex(0xdcdcdc));
+            // The selected tab owns the separator immediately before it.
+            let tab = if selected && !first {
+                r.with_min_x(r.left() - 1.)
+            } else {
+                r
+            };
+            brush.rect_filled(tab, 0., p.inactive_tab);
+            if selected {
+                let left = tab.left() + if first { 1. } else { 0. };
+                let right = tab.right() - if last { 1. } else { 0. };
+                brush.rect_filled(
+                    tab.with_min_x(left)
+                        .with_max_x(right)
+                        .with_min_y(tab.top() + 1.),
+                    0.,
+                    p.tab(),
+                );
+            }
+        } else {
+            let tab = if first {
+                r.with_min_x(r.left() + 1.)
+            } else {
+                r
+            };
+            if !selected {
+                brush.rect_filled(tab.with_max_y(tab.bottom() - 1.), 0., theme::hex(0xdcdcdc));
+            } else if last {
+                let tab = tab.with_max_x(shelf.right());
+                brush.rect_filled(tab, 0., p.raised);
+                brush.rect_filled(tab.with_max_y(tab.bottom() - 1.), 0., p.tab());
+            } else {
+                brush.rect_filled(tab.translate(vec2(0., 1.)), 0., p.tab());
+            }
         }
-        if selected {
-            sheet.ui.painter().rect_filled(
-                Rect::from_min_max(r.min + vec2(1., 1.), r.max + vec2(0., 1.)),
-                0.,
-                p.tab(),
-            );
-        }
+        // The trailing light tab expands to the right instead of dropping a point.
+        let inset = match choice {
+            Platform::Mac => 9.,
+            Platform::Linux => 8.,
+            Platform::Windows if selected && !p.dark => 8.84375,
+            Platform::Windows => 8.34375,
+        };
+        let offset = if selected && (p.dark || !last) {
+            1.
+        } else {
+            0.
+        };
         controls::label(
             sheet.ui,
-            r.left_center()
-                + vec2(
-                    if choice == Platform::Mac {
-                        9.
-                    } else if choice == Platform::Windows {
-                        8.34375
-                    } else {
-                        8.
-                    },
-                    if selected { 1. } else { 0. } - if p.dark { 0. } else { 0.5 },
-                ),
+            r.left_center() + vec2(inset, offset - if p.dark { 0. } else { 0.5 }),
             name,
             if selected && p.dark {
                 egui::Color32::WHITE
@@ -128,17 +160,24 @@ pub(super) fn authentication(
     );
     let extra = if p.dark { 0. } else { 3. };
     let after = if p.dark { 0. } else { -2. };
+    let before = form.platform;
     platforms(sheet, &mut form.platform, 204., 309. + after);
     sheet.caption(
         10.,
         246. + extra,
         lang.pick("&Identity file for authentication:", "用于认证的身份文件:"),
     );
-    sheet.path(
-        sheet.row(10., 260. + extra, sheet.width() - 20.),
-        draft.identity_for(form.platform),
-        false,
-    );
+    let identity = sheet.row(10., 260. + extra, sheet.width() - 20.);
+    let path = draft.identity_for(form.platform);
+    let editor = if form.platform == Platform::HOST {
+        sheet.path_with_hint(identity, path, false, "")
+    } else {
+        // A local file picker cannot resolve paths on another platform.
+        sheet.edit(identity, path, "", false)
+    };
+    if before != form.platform && editor.lost_focus() {
+        editor.request_focus();
+    }
     sheet.caption(
         0.,
         323. + after,

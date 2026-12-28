@@ -12,13 +12,21 @@ use objc2_core_graphics::{
 use objc2_core_text::CTFont;
 use std::ptr::{NonNull, null};
 
-// 96 glyphs at two phases. This grid keeps both axes under the 2048-pixel
-// limit, even at 32 pt on a Retina display or with all seven dialog inks.
-const COLS: usize = 24;
-const ROWS: usize = 8;
-// The neutral tints cover normal text on both themes and secondary labels.
-const TINTS: [u8; 7] = [255, 187, 51, 68, 85, 128, 192];
-fn tints(px: usize) -> &'static [u8] {
+// 97 glyphs at two phases. This grid keeps both axes under the 2048-pixel
+// limit, even at 32 pt on a Retina display or with all eight dialog inks.
+const COLS: usize = 28;
+const ROWS: usize = 7;
+const TINTS: [Color32; 8] = [
+    Color32::WHITE,
+    Color32::from_gray(187),
+    Color32::from_gray(51),
+    Color32::from_gray(68),
+    Color32::from_gray(85),
+    Color32::from_gray(128),
+    Color32::from_gray(192),
+    super::theme::ONE_KEY_INK,
+];
+fn tints(px: usize) -> &'static [Color32] {
     // Large terminal sizes do not need the extra dialog variants.
     match px {
         12 | 24 => &TINTS,
@@ -28,18 +36,18 @@ fn tints(px: usize) -> &'static [u8] {
 }
 const FONT: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf");
 
-// The last pair of cells holds the ellipsis used by elided table cells and
-// tab titles. Keep the rest of the run on the same font when it is clipped.
+// Clipped labels and the log size field should retain the same typeface.
 fn glyph_index(ch: char) -> Option<usize> {
     match ch {
         ' '..='~' => Some(ch as usize - 32),
         '…' => Some(95),
+        '∞' => Some(96),
         _ => None,
     }
 }
 
 // Two samples per glyph. Padding leaves room for descenders and overhangs.
-fn rasterize(px: usize) -> Option<ColorImage> {
+fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
     let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(FONT)))?;
     let face = CGFont::with_data_provider(&provider)?;
     // SAFETY: The face is retained and no transform is passed.
@@ -47,7 +55,7 @@ fn rasterize(px: usize) -> Option<ColorImage> {
     let cell_height = px * 3 / 2;
     let (width, height) = (px * COLS, cell_height * ROWS);
     let bgra = glyph_bitmap(width, height, |bitmap| {
-        for ch in (' '..='~').chain(['…']) {
+        for ch in (' '..='~').chain(['…', '∞']) {
             let mut letter = ch as u16;
             let mut glyph = 0;
             // SAFETY: Both non-null pointers refer to one initialized element.
@@ -84,22 +92,37 @@ fn rasterize(px: usize) -> Option<ColorImage> {
     let mut pixels = Vec::with_capacity(width * height * tints(px).len());
     let paper = super::theme::Palette::new(false);
     for &tint in tints(px) {
+        // The light list selection uses the same foreground as hints on
+        // dark fields. Only the former needs rounding on gray paper.
+        let background = if tint == Color32::from_gray(68) && !dark {
+            Some(paper.selected)
+        } else if tint == paper.text
+            || tint == paper.line
+            || tint == Color32::from_gray(128)
+            || tint == super::theme::ONE_KEY_INK
+        {
+            Some(paper.raised)
+        } else {
+            None
+        };
         for pixel in bgra.as_chunks::<4>().0 {
-            let mut a = 255 - pixel[0];
-            let mut v = ((u16::from(a) * u16::from(tint) + 127) / 255) as u8;
-            if tint == paper.text.r() || tint == paper.line.r() {
-                // Compensate for the panel's background rounding. Moving
-                // alpha and premultiplied ink equally preserves the result
-                // when this glyph is drawn over a white input or tree.
-                let base = paper.raised.r();
-                let gpu = ((u16::from(255 - a) * u16::from(base) + 127) / 255) as u8;
-                let delta = gpu
-                    .saturating_sub(super::theme::attenuate(base, 255 - a))
-                    .min(v);
-                a -= delta;
-                v -= delta;
+            let a = 255 - pixel[0];
+            let mut ink = tint.gamma_multiply_u8(a);
+            if let Some(bg) = background {
+                let gpu = bg.gamma_multiply_u8(255 - a).r();
+                let delta = gpu.saturating_sub(super::theme::attenuate(bg.r(), 255 - a));
+                if tint == super::theme::ONE_KEY_INK {
+                    // The blue channel is zero. Adjust coverage instead of
+                    // subtracting from ink, keeping the dark panel unchanged.
+                    ink = Color32::from_rgba_premultiplied(ink.r(), ink.g(), 0, a + delta);
+                } else {
+                    // Moving neutral ink and alpha together preserves its
+                    // result over the plain white editor and tree backgrounds.
+                    let v = ink.r() - delta;
+                    ink = Color32::from_rgba_premultiplied(v, v, v, a - delta);
+                }
             }
-            pixels.push(Color32::from_rgba_premultiplied(v, v, v, a));
+            pixels.push(ink);
         }
     }
     Some(ColorImage::new([width, height * tints(px).len()], pixels))
@@ -196,8 +219,8 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
     let label = label.strip_prefix('&').unwrap_or(label);
     let px = height / 2;
     let cell_height = px * 3 / 2;
-    let advance = super::theme::UI_ADVANCE * px as f32 / 12.;
-    let start = (width as f32 - label.len() as f32 * advance) / 2.;
+    let scale = px as f32 / 12.;
+    let start = (width as f32 - super::theme::ui_width(label) * scale) / 2.;
     if !label.is_ascii()
         || label.is_empty()
         || label.contains('&')
@@ -208,8 +231,10 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
     }
     let mut result = vec![0; width * height];
     let top = (px as f32 * 0.375).round() as usize;
+    let mut x = start;
     for (i, ch) in label.chars().enumerate() {
-        let mut phase = ((start + i as f32 * advance) * 2.).floor() as usize;
+        let mut phase = (x * 2.).floor() as usize;
+        x += super::theme::glyph_advance(ch, 12.) * scale;
         if shortcut && i == 0 {
             phase &= !1;
             let scale = height / 24;
@@ -242,6 +267,7 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
 #[derive(Default)]
 pub(super) struct NativeText {
     scale: f32,
+    dark: bool,
     pub(super) terminal_size: f32,
     atlases: Vec<(usize, Option<TextureHandle>)>,
     label_alpha: Vec<u8>,
@@ -285,10 +311,7 @@ impl NativeText {
                 format.color
             });
         let tints = tints(px);
-        let tone = tints
-            .iter()
-            .position(|&v| color == Color32::from_gray(v))
-            .unwrap_or(0);
+        let tone = tints.iter().position(|&v| color == v).unwrap_or(0);
         let rows = (ROWS * tints.len()) as f32;
         let color = if tone != 0 { Color32::WHITE } else { color };
         let mut mesh = Mesh::with_texture(atlas.id());
@@ -298,16 +321,16 @@ impl NativeText {
         let left = origin.floor();
         let baseline =
             ((t.pos.y + row.pos.y + row.size.y * 0.5 + size * 0.375) * self.scale).round();
-        // Roboto Mono has a 1229-unit advance in a 2048-unit em. Quantize the
-        // logical advance once to 26.6 fixed-point, then position each glyph
-        // independently so rounding never accumulates along a line.
-        let advance = (size * 1229. / 2048. * 64.).floor() / 64. * self.scale;
+        // Round the drawing position, never the pen itself. Terminal cells
+        // have independent origins supplied by the fixed column grid.
+        let mut pen = origin - left;
         let cell = vec2(px as f32, (px * 3 / 2) as f32) / self.scale;
-        for (i, glyph) in row.glyphs.iter().enumerate() {
+        for glyph in &row.glyphs {
+            let phase = (pen * 2.).floor() as usize;
+            pen += super::theme::glyph_advance(glyph.chr, size) * self.scale;
             if glyph.chr == ' ' {
                 continue;
             }
-            let phase = ((origin - left + i as f32 * advance) * 2.).floor() as usize;
             let slot = glyph_index(glyph.chr)? * 2 + phase % 2;
             let uv = Rect::from_min_size(
                 pos2(
@@ -332,8 +355,10 @@ impl egui::Plugin for NativeText {
     }
 
     fn on_end_pass(&mut self, ctx: &egui::Context) {
-        if self.scale != ctx.pixels_per_point() {
+        let dark = ctx.style().visuals.dark_mode;
+        if self.scale != ctx.pixels_per_point() || self.dark != dark {
             self.scale = ctx.pixels_per_point();
+            self.dark = dark;
             self.atlases.clear();
             self.label_alpha.clear();
         }
@@ -347,7 +372,7 @@ impl egui::Plugin for NativeText {
         self.atlases.retain(|(n, _)| sizes.contains(n));
         for px in sizes {
             if (10..=64).contains(&px) && !self.atlases.iter().any(|(n, _)| *n == px) {
-                let texture = rasterize(px).map(|pixels| {
+                let texture = rasterize(px, dark).map(|pixels| {
                     if px == sizes[0] {
                         self.label_alpha = label_alpha(&pixels, px);
                     }
@@ -373,8 +398,65 @@ impl egui::Plugin for NativeText {
 }
 
 #[test]
+fn colored_labels_preblend_over_either_sheet_without_changing_the_glyph() {
+    let orange = Color32::from_rgb(255, 140, 0);
+    for px in [12, 24] {
+        let image = rasterize(px, false).unwrap();
+        let plane = image.width() * ROWS * (px * 3 / 2);
+        assert!(image.width() <= 2048 && image.height() <= 2048);
+        assert!(image.height() >= ROWS * (px * 3 / 2) * 8);
+        for i in 0..plane {
+            let alpha = image.pixels[i].a();
+            let ink = image.pixels[7 * plane + i];
+            for bg in [28, 236] {
+                let expected = orange.gamma_multiply_u8(alpha);
+                let bias = super::theme::attenuate(bg, 255 - alpha);
+                let actual = Color32::from_gray(bg).blend(ink);
+                assert_eq!(
+                    actual,
+                    Color32::from_rgb(expected.r() + bias, expected.g() + bias, bias),
+                    "alpha {alpha} over {bg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_log_size_and_elided_labels_have_their_own_glyphs() {
+    let pixels = rasterize(24, false).unwrap();
+    for ch in ['…', '∞'] {
+        let i = glyph_index(ch).unwrap();
+        assert!(i > glyph_index('~').unwrap());
+        for slot in [i * 2, i * 2 + 1] {
+            assert!(slot < ROWS * COLS);
+            let (x, y) = (slot % COLS * 24, slot / COLS * 36);
+            assert!((y..y + 36).any(|j| (x..x + 24).any(|k| pixels[(k, j)].a() != 0)));
+        }
+    }
+    assert_ne!(glyph_index('…'), glyph_index('∞'));
+}
+
+#[test]
+fn selected_list_ink_tracks_the_background_without_darkening_hints() {
+    let plane = COLS * ROWS * 24 * 36;
+    for (dark, bg) in [(false, 223), (true, 28), (true, 51)] {
+        let image = rasterize(24, dark).unwrap();
+        for (mask, pixel) in image.pixels[..plane].iter().zip(&image.pixels[3 * plane..]) {
+            let a = mask.a();
+            let expected = super::theme::attenuate(68, a) + super::theme::attenuate(bg, 255 - a);
+            assert_eq!(
+                Color32::from_gray(bg).blend(*pixel).r(),
+                expected,
+                "{bg}, {a}"
+            );
+        }
+    }
+}
+
+#[test]
 fn light_ink_rounds_correctly_on_the_panel_and_on_white_paper() {
-    let image = rasterize(24).unwrap();
+    let image = rasterize(24, false).unwrap();
     let plane = COLS * ROWS * 24 * 36;
     let i = image.pixels[..plane]
         .iter()
@@ -383,11 +465,17 @@ fn light_ink_rounds_correctly_on_the_panel_and_on_white_paper() {
     let ink = image.pixels[2 * plane + i];
     assert_eq!(Color32::from_gray(236).blend(ink).r(), 201);
     assert_eq!(Color32::WHITE.blend(ink).r(), 217);
+    let disabled = image.pixels[5 * plane + i];
+    for bg in [236, 245] {
+        let paper = Color32::from_gray(bg);
+        let expected = super::theme::attenuate(128, 47) + super::theme::attenuate(bg, 208);
+        assert_eq!(paper.blend(disabled).r(), expected);
+    }
 }
 
 #[test]
 fn centered_label_uses_the_native_half_pixel_phase() {
-    let atlas = rasterize(24).unwrap();
+    let atlas = rasterize(24, true).unwrap();
     let alpha = label_alpha(&atlas, 24);
     let mask = centered_mask(&alpha, "Save", 48, 80).unwrap();
     assert!(mask[..15 * 80].iter().all(|&a| a == 0));

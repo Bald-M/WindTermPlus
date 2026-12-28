@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Ui, pos2};
 pub(super) enum Style {
     Normal,
     Hover,
+    Pressed,
     Disabled,
     Default,
     Preference,
@@ -14,8 +15,8 @@ pub(super) enum Style {
 impl Style {
     fn edge(self, dark: bool) -> Color32 {
         match self {
-            Self::Default | Self::Preference => Color32::from_rgb(90, 158, 230),
-            Self::Disabled => Color32::from_gray(23),
+            Self::Default | Self::Preference | Self::Pressed => Color32::from_rgb(90, 158, 230),
+            Self::Disabled => Color32::from_gray(if dark { 23 } else { 201 }),
             _ => Color32::from_gray(if dark { 20 } else { 169 }),
         }
     }
@@ -23,6 +24,13 @@ impl Style {
     // Interpolate the face under the highlight too. Rounding an independent
     // gradient for the rim produces visible bands, especially in light mode.
     fn face(self, row: f32, dark: bool) -> Color32 {
+        if self == Self::Pressed {
+            return if dark {
+                Color32::from_rgb(41, 45, 51)
+            } else {
+                Color32::from_rgb(207, 212, 217)
+            };
+        }
         let t = (row - 3.5) / 40.;
         let ramp = |start: f32, end: f32| (start + (end - start) * t).round() as u8;
         let primary = matches!(self, Self::Default | Self::Preference);
@@ -37,6 +45,7 @@ impl Style {
                 ramp(252.106, 229.076).max(229),
                 ramp(252.776, 234.845),
             ),
+            (false, false) if self == Self::Hover => Color32::from_gray(ramp(253.6667, 243.)),
             (false, false) => Color32::from_gray(ramp(252.602, 233.932)),
         }
     }
@@ -98,11 +107,7 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
     debug_assert!(matches!(height, 24 | 48));
     let width = height / 2;
     let mut pixels = Vec::with_capacity(width * height);
-    let edge = if height == 24 && !dark && style == Style::Disabled {
-        Color32::from_gray(201)
-    } else {
-        style.edge(dark)
-    };
+    let edge = style.edge(dark);
     // Only the high-resolution saved sheet uses the Display P3 accent.
     let accent = dark && style == Style::Default && height == 48;
     // The native 1x control samples the even texels of the 2x bevel.
@@ -121,7 +126,7 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
             let coverage = match (x.min(y), x.max(y)) {
                 (1, 2) => 29,
                 (0..=1, _) => 0,
-                (2, 2) => 236,
+                (2, 2) => 237,
                 _ => 255,
             };
             let highlight = if x >= 2 && y >= 2 {
@@ -197,7 +202,7 @@ pub(super) fn label(
 ) -> bool {
     use crate::ui::{core_text::NativeText, theme::attenuate};
     let scale = ui.ctx().pixels_per_point();
-    let advance = label.trim_start_matches('&').len() as f32 * crate::ui::theme::UI_ADVANCE;
+    let advance = crate::ui::theme::ui_width(label.trim_start_matches('&'));
     if (dark && (style != Style::Default || scale != 2.))
         || !matches!(scale, 1. | 2.)
         || advance + 6. > rect.width()
@@ -281,7 +286,49 @@ mod tests {
     }
 
     #[test]
+    fn hovering_lifts_the_face_and_pressing_flattens_it_inside_the_highlight() {
+        for height in [24, 48] {
+            let x = height / 4;
+            let y = height * 20 / 48;
+            for (dark, hover, pressed) in [
+                (true, 40, Color32::from_rgb(41, 45, 51)),
+                (false, 249, Color32::from_rgb(207, 212, 217)),
+            ] {
+                let hot = surface(Style::Hover, height, dark);
+                assert_eq!(hot[(x, y)], Color32::from_gray(hover));
+                let down = surface(Style::Pressed, height, dark);
+                assert_eq!(down[(x, 0)], Color32::from_rgb(90, 158, 230));
+                assert!(down[(x, height / 24)].r() > pressed.r());
+                for y in height / 12..height - height / 12 {
+                    assert_eq!(down[(x, y)], pressed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn disabling_a_button_preserves_the_theme_at_both_resolutions() {
+        for height in [24, 48] {
+            for (dark, level) in [(true, 23), (false, 201)] {
+                let image = surface(Style::Disabled, height, dark);
+                assert_eq!(image[(height / 4, 0)], Color32::from_gray(level));
+                assert_eq!(image[(0, height / 2)], Color32::from_gray(level));
+            }
+        }
+    }
+
+    #[test]
     fn bevel_strokes_have_distinct_antialiased_edges() {
+        let paper = Color32::from_gray(236);
+        for (style, intensity) in [(Style::Normal, 172), (Style::Hover, 173)] {
+            let surface = surface(style, 48, false);
+            for col in [2, 21] {
+                assert_eq!(
+                    paper.blend(surface[(col, 45)]),
+                    Color32::from_gray(intensity)
+                );
+            }
+        }
         let normal = surface(Style::Normal, 48, true);
         assert_eq!(normal[(0, 0)], Color32::TRANSPARENT);
         assert_eq!(normal[(5, 0)], Color32::from_gray(20));

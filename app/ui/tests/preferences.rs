@@ -52,6 +52,58 @@ fn switching_language_translates_the_existing_launch_error_without_retrying() {
 }
 
 #[test]
+fn preference_grip_resizes_about_the_center_and_keeps_the_language_draft() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    app.path = Some(temp.path().join("settings.json"));
+    app.run(&ctx, Command::Settings);
+    for label in ["Appearance", "English", "简体中文"] {
+        click_label(&ctx, &mut app, label);
+    }
+    let apply = |app: &mut TerminalApp| {
+        for _ in 0..3 {
+            window_frame(&ctx, app, vec![]);
+        }
+        label_rect(&window_frame(&ctx, app, vec![]), "Apply")
+            .unwrap()
+            .center()
+    };
+    let initial = apply(&mut app);
+    let event = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut from = initial;
+    for (delta, shift) in [
+        (vec2(48., 24.), vec2(48., 24.)),
+        (vec2(-150., -90.), vec2(-14., 0.)),
+    ] {
+        let grip = from + vec2(43., 15.);
+        let to = grip + delta;
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerMoved(grip), event(grip, true)],
+        );
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(to)]);
+        window_frame(&ctx, &mut app, vec![event(to, false)]);
+        from = apply(&mut app);
+        assert_eq!(from - initial, shift);
+        assert_eq!(app.cfg.language, crate::Language::English);
+    }
+    click_label(&ctx, &mut app, "Apply");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.cfg.language, crate::Language::SimplifiedChinese);
+}
+
+#[test]
 fn english_ui_switches_language_on_apply_without_restarting_the_shell() {
     let temp = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk_in(

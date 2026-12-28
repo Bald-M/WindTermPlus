@@ -7,9 +7,24 @@ use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
 };
 
-/// Roboto Mono at 12 pt, quantized to Qt's 1/64 pt text layout grid.
-/// Round only after positioning the run, including its mnemonic underline.
-pub(super) const UI_ADVANCE: f32 = 7.1875;
+/// The bundled Roboto Mono face has two slightly wider ASCII glyphs.
+/// Quantize each advance to the 26.6 layout grid before positioning a run.
+pub(super) const fn glyph_advance(ch: char, size: f32) -> f32 {
+    let units = if matches!(ch, '-' | 'f') {
+        1230.
+    } else {
+        1229.
+    };
+    (size * units * 64. / 2048.) as u32 as f32 / 64.
+}
+
+pub(super) const UI_ADVANCE: f32 = glyph_advance('M', 12.);
+
+pub(super) fn ui_width(label: &str) -> f32 {
+    label.chars().map(|ch| glyph_advance(ch, 12.)).sum()
+}
+
+pub(super) const ONE_KEY_INK: Color32 = hex(0xff8c00);
 
 pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
@@ -349,6 +364,42 @@ mod tests {
             assert_eq!(p.ansi(258), hex(0xffa500));
             assert_ne!(p.canvas, p.text);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn small_differences_in_advance_can_move_the_next_glyph_across_a_pixel() {
+    use egui::{Align2, RawInput, Shape, pos2};
+    for scale in [1., 2.] {
+        let ctx = egui::Context::default();
+        setup(&ctx, Theme::Dark);
+        let mut raw = RawInput::default();
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let output = ctx.run(raw, |ctx| {
+            for label in ["f-f-xA", "xxxxxA"] {
+                ctx.debug_painter().text(
+                    pos2(33., 46.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(12.),
+                    hex(0xbbbbbb),
+                );
+            }
+        });
+        let starts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.vertices.len() == 24 => Some(m.vertices[20].pos.x),
+                _ => None,
+            })
+            .collect();
+        // The cell begins two points before the glyph's origin.
+        assert_eq!(starts, [33. + 36. - 2., 33. + 36. - 2. - 1. / scale]);
     }
 }
 

@@ -7,8 +7,8 @@ fn field_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool) -> Rect {
 
 fn aligned_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool, start: f32) -> Rect {
     let label = name.replace('&', "");
-    let ink = if name == "OneKey:" && s.p.dark {
-        theme::hex(0xff8c00)
+    let ink = if name == "OneKey:" {
+        theme::ONE_KEY_INK
     } else {
         s.p.text
     };
@@ -117,12 +117,12 @@ fn groups(
     s.field_background(r);
     let input = r
         .with_max_x(r.right() - 18.)
-        .shrink2(vec2(7., 0.))
+        .shrink2(vec2(if s.p.dark { 7. } else { 5. }, 0.))
         .translate(vec2(0., 0.5));
     let response = s.ui.put(
         input,
         field(group, "")
-            .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
+            .hint_text(RichText::new(hint).color(s.p.line))
             .margin(Margin::ZERO)
             .frame(false)
             .vertical_align(Align::Center)
@@ -192,22 +192,18 @@ fn shell(s: &mut Sheet<'_>, form: &mut ConnectionForm) {
 }
 
 fn reset_mark(s: &Sheet<'_>, reset: egui::Pos2) {
-    let box_rect = Rect::from_center_size(reset, vec2(8., 8.));
-    controls::outline(s.ui, box_rect, s.p.muted);
-    s.ui.painter().line_segment(
-        [box_rect.left_bottom(), box_rect.right_top()],
-        Stroke::new(1_f32, s.p.muted),
-    );
+    icons::draw(s.ui, reset, icons::Symbol::ResetLabel, s.p.tool_ink());
 }
 
 fn group_hint(s: &Sheet<'_>, r: Rect, hint: &str) {
     s.readout(r, "", true);
     clipped(
         s.ui,
-        r.shrink2(vec2(7., 0.)).translate(vec2(0., 0.5)),
+        r.shrink2(vec2(if s.p.dark { 7. } else { 5. }, 0.))
+            .translate(vec2(0., 0.5)),
         hint,
         12.,
-        if s.p.dark { s.p.line } else { s.p.muted },
+        s.p.line,
     );
 }
 
@@ -216,7 +212,7 @@ fn one_key(s: &mut Sheet<'_>, y: f32) {
     s.fixed(key, s.lang.pick("None", "无"), true);
     icons::draw(
         s.ui,
-        key.right_center() - vec2(31., 0.),
+        key.right_center() + vec2(if s.p.dark { -31. } else { -27. }, 0.5),
         icons::Symbol::Settings,
         s.p.tool_ink(),
     );
@@ -506,10 +502,10 @@ pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
             s.divider(label, label.right() - offset);
         }
         reset_mark(s, label.right_center() - vec2(49., 0.));
-        s.ui.painter().rect_filled(
-            Rect::from_center_size(label.right_center() - vec2(15., 0.), vec2(8., 8.)),
-            0.,
-            theme::hex(0x00ced1),
+        icons::session::paint(
+            s.ui,
+            label.right_center() - vec2(15., 0.),
+            crate::SessionIcon::DEFAULT,
         );
         let group = field_row(s, y + 59., l.pick("&Group:", "分组:(G)"), true);
         group_hint(s, group, l.pick("[nesting groups] a>b>c", "会话分组"));

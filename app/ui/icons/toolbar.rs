@@ -8,6 +8,7 @@ use std::f32::consts::{PI, TAU};
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::ui) enum Symbol {
     Settings,
+    ResetLabel,
     Close,
     CloseTab,
     Menu,
@@ -199,6 +200,10 @@ impl Pen {
                     let d = Vec2::angled(n as f32 * PI / 4.);
                     self.line(mid + 3.4 * d, mid + 4.96 * d, 1.);
                 }
+            }
+            ResetLabel => {
+                self.frame(origin, 3.875, 3.875, 1.);
+                self.line(vec2(-3.75, 3.75), vec2(3.75, -3.75), 1.);
             }
             Close => self.cross(mid, 2.95, 1.),
             CloseTab => self.cross(origin, 3.65, 1.15),
@@ -413,7 +418,7 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     use Symbol::*;
     // Each glyph stores a pair of A8 planes interleaved per pixel. The
     // native themes have different pen weights and disabled opacities.
-    const TOOLS: [Symbol; 19] = [
+    const TOOLS: [Symbol; 20] = [
         Find,
         Tunnels,
         Focus,
@@ -433,6 +438,7 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
         Connect,
         CloseTab,
         Tray,
+        ResetLabel,
     ];
     // On the 1x grid the plus and connection rings project one extra
     // row above the 16-point glyph box.
@@ -510,6 +516,18 @@ pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
 }
 
 #[test]
+fn session_field_icons_keep_their_diagonal_and_fine_strokes() {
+    let small = image(Symbol::ResetLabel, 24, Color32::BLACK, false);
+    assert_eq!(small[(7, 7)].a(), 33);
+    assert_eq!(small[(12, 12)].a(), 62);
+    let large = image(Symbol::ResetLabel, 48, Color32::WHITE, true);
+    assert_eq!(large[(24, 24)].a(), 255);
+    let gear = image(Symbol::Settings, 48, Color32::BLACK, false);
+    assert_eq!(gear[(24, 24)].a(), 0);
+    assert!(gear.pixels.iter().any(|p| (1..255).contains(&p.a())));
+}
+
+#[test]
 fn small_toolbar_strokes_retain_fractional_coverage() {
     let find = image(Symbol::Find, 48, Color32::WHITE, true);
     assert_eq!(find[(27, 21)].a(), 65);
@@ -560,6 +578,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Wifi,
         Heart,
         Settings,
+        ResetLabel,
         Close,
         CloseTab,
         Menu,

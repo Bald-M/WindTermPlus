@@ -64,7 +64,7 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
             panic!("resizing dismissed the dialog");
         };
         assert_eq!(draft.host, "resize.example.test");
-        assert_eq!(form.size, expected);
+        assert_eq!(form.window.requested, expected);
         let out = window_frame(&ctx, &mut app, vec![]);
         let name = "Attempt keyboard-interactive authentication";
         assert!(
@@ -83,13 +83,13 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
             let Some(Dialog::Server { form, .. }) = &app.dialog else {
                 panic!("zoom dismissed the dialog");
             };
-            assert_eq!(form.expanded, expanded);
+            assert_eq!(form.window.expanded, expanded);
             let target = if expanded {
                 vec2(1154., 717.)
             } else {
                 expected
             };
-            assert_eq!(form.window_size(ctx.content_rect().size()), target);
+            assert_eq!(form.window.visible(ctx.content_rect().size()), target);
         }
         click_label(&ctx, &mut app, "Cancel");
         assert!(app.dialog.is_none());
@@ -134,7 +134,7 @@ fn dragging_in_a_short_viewport_preserves_the_requested_height_after_restore() {
         panic!("resizing dismissed the dialog");
     };
     assert_eq!(
-        form.window_size(ctx.content_rect().size()),
+        form.window.visible(ctx.content_rect().size()),
         vec2(680., 636.)
     );
 }
@@ -176,7 +176,7 @@ fn horizontal_resizing_with_a_validation_error_keeps_the_height() {
         let Some(Dialog::Server { form, .. }) = &app.dialog else {
             panic!("resizing dismissed the dialog");
         };
-        assert_eq!(form.size, vec2(640. + offset * 2., 636.));
+        assert_eq!(form.window.requested, vec2(640. + offset * 2., 636.));
     }
 }
 
@@ -681,6 +681,62 @@ fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() 
         panic!("missing draft")
     };
     assert_eq!(draft.host, "node.test");
+}
+
+#[test]
+fn authentication_fields_dim_the_tree_and_browse_only_on_the_host() {
+    use crate::connection::Platform;
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Authentication");
+    let selection = |app: &mut TerminalApp| {
+        let frame = window_frame(&ctx, app, vec![Event::PointerGone]);
+        let at = label_rect(&frame, "Authentication").unwrap().center();
+        frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect.height() == 24. && r.rect.contains(at) => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let active = selection(&mut app);
+    click_label(&ctx, &mut app, "Attempt password authentication");
+    assert_ne!(selection(&mut app), active);
+    for (tab, platform) in [
+        ("macOS", Platform::Mac),
+        ("Linux", Platform::Linux),
+        ("Windows", Platform::Windows),
+    ] {
+        click_label(&ctx, &mut app, tab);
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        if platform != Platform::Mac {
+            assert!(TerminalApp::editing(&ctx), "lost path focus on {tab}");
+        }
+        assert_eq!(
+            label_rect(&frame, "...").is_some(),
+            platform == Platform::HOST
+        );
+        let caption = label_rect(&frame, "Identity file for authentication:").unwrap();
+        window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+        window_frame(&ctx, &mut app, vec![Event::Text(format!("example-{tab}"))]);
+    }
+    click_label(&ctx, &mut app, "Authentication");
+    assert_eq!(selection(&mut app), active);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert_eq!(draft.identity_for(Platform::Mac), "example-macOS");
+    assert_eq!(draft.identity_for(Platform::Linux), "example-Linux");
+    assert_eq!(draft.identity_for(Platform::Windows), "example-Windows");
 }
 
 #[test]

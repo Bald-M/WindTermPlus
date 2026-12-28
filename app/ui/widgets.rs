@@ -19,7 +19,7 @@ pub fn text(ui: &Ui, at: Pos2, align: Align2, label: &str, size: f32, color: Col
     // Qt centers the unrounded fixed-point text run. Aligning the rounded
     // egui galley instead can move glyphs by half a device pixel.
     let (at, align) = if size == 12. && label.is_ascii() && align.y() == egui::Align::Center {
-        let width = label.len() as f32 * theme::UI_ADVANCE;
+        let width = theme::ui_width(label);
         (
             at - vec2(width * align.x().to_factor(), 0.),
             Align2::LEFT_CENTER,
@@ -38,14 +38,15 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
     };
     let full = format!("{head}{tail}");
     text(ui, left, Align2::LEFT_CENTER, &full, 12., ink);
-    let x = (left.x + head.len() as f32 * theme::UI_ADVANCE).floor();
-    let end = (left.x + (head.len() + 1) as f32 * theme::UI_ADVANCE).floor();
+    let start = left.x + theme::ui_width(head);
+    let x = start.floor();
+    let end = (start + theme::glyph_advance(tail.chars().next().unwrap_or(' '), 12.)).floor();
     let y = left.y + 7.;
     // The 1x mnemonic is a single row with fractional pen coverage.
-    let (height, ink) = if ui.ctx().pixels_per_point() == 1. {
-        (1., ink.gamma_multiply_u8(147))
+    let (y, height, ink) = if ui.ctx().pixels_per_point() == 1. {
+        (y.floor(), 1., ink.gamma_multiply_u8(147))
     } else {
-        (0.5, ink)
+        (y, 0.5, ink)
     };
     ui.painter().rect_filled(
         Rect::from_min_max(pos2(x, y), pos2(end, y + height)),

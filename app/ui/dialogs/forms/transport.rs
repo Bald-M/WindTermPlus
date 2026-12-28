@@ -83,7 +83,7 @@ pub(super) fn proxy(s: &mut Sheet<'_>, jump_host: &mut Option<String>, global: b
         if global {
             l.pick("Proxy Type", "代理类型")
         } else {
-            l.pick("Proxy &Type:", "代理类型:")
+            l.pick("Proxy Type:", "代理类型:")
         },
     );
     if let Some(choice) = s.combo(
@@ -136,8 +136,8 @@ pub(super) fn agent(s: &mut Sheet<'_>, form: &mut ConnectionForm, o: &mut Sessio
     authentication::platforms(s, &mut form.platform, 92., 524.);
     s.caption(10., 134., l.pick("Identity agent:", "身份代理:"));
     for (i, name) in [
-        "$SSH_AUTH_SOCK",
-        l.pick("&Environment variable", "环境变量"),
+        "$SSH_AUTH_SOC&K",
+        l.pick("Environment &variable", "环境变量"),
         l.pick("&Unix domain socket", "Unix 域套接字"),
     ]
     .into_iter()
@@ -147,9 +147,7 @@ pub(super) fn agent(s: &mut Sheet<'_>, form: &mut ConnectionForm, o: &mut Sessio
     }
     for (y, hint) in [(178., "$"), (208., "/tmp/ssh-XXXX/agent.YYYY")] {
         let r = s.row(191., y, s.width() - 201.);
-        s.ui.painter().rect_filled(r, 0., s.p.inactive_tab);
-        clipped(s.ui, r.shrink2(vec2(5., 0.)), hint, 12., s.p.line);
-        s.explain(r, tip);
+        s.disabled_hint(r, hint, tip);
     }
 }
 
@@ -192,16 +190,16 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             ],
         ),
         Page::Hashes => (
-            l.pick("MAC hashes order:", "MAC 哈希顺序:"),
+            l.pick("&MAC hashes order:", "MAC 哈希顺序:"),
             &[
-                "hmac-sha2-512-etm@openssh.com",
                 "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512-etm@openssh.com",
                 "hmac-sha1-etm@openssh.com",
                 "hmac-sha1-96-etm@openssh.com",
                 "hmac-md5-etm@openssh.com",
                 "hmac-md5-96-etm@openssh.com",
-                "hmac-sha2-512",
                 "hmac-sha2-256",
+                "hmac-sha2-512",
                 "hmac-sha1",
                 "hmac-sha1-96",
                 "hmac-md5",
@@ -211,7 +209,7 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             ],
         ),
         _ => (
-            l.pick("Public keys order:", "公钥顺序:"),
+            l.pick("&Public keys order:", "公钥顺序:"),
             &[
                 "ssh-ed25519-cert-v01@openssh.com",
                 "ecdsa-sha2-nistp521-cert-v01@openssh.com",
@@ -239,6 +237,7 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
     );
     let end = (height - 9. - if page == Page::Exchange { 82. } else { 0. }).max(130.);
     let list = Rect::from_min_max(s.at(0., 31.), s.at(s.width(), end));
+    s.field_background(list);
     controls::outline(s.ui, list, s.p.line);
     let body = list.with_max_y(list.bottom() - 20.).shrink(1.);
     let tree = &mut sub_ui(s.ui, body, "order-list");
@@ -250,30 +249,27 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             if response.clicked() {
                 *selected = i;
             }
-            if *selected == i || response.hovered() {
+            let highlighted = *selected == i || response.hovered();
+            if highlighted {
                 ui.painter().rect_filled(row, 0., s.p.selected);
             }
-            clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., s.p.text);
+            let ink = if highlighted && !s.p.dark {
+                egui::Color32::from_gray(68)
+            } else {
+                s.p.text
+            };
+            clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., ink);
             response.on_hover_text(hint);
         }
     });
     let footer = list.with_min_y(list.bottom() - 21.);
     controls::outline(s.ui, footer, s.p.line);
-    for (n, dir) in [-1., 1.].into_iter().enumerate() {
-        let at = footer.left_center() + vec2(10. + n as f32 * 19., 0.);
-        s.ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                at + vec2(-4., -dir * 2.),
-                at + vec2(4., -dir * 2.),
-                at + vec2(0., dir * 2.),
-            ],
-            s.p.muted,
-            Stroke::NONE,
-        ));
+    for (offset, down) in [(10.5, false), (29.5, true)] {
+        icons::order_arrow(s.ui, footer.left_center() + vec2(offset, 0.), down);
     }
     s.explain(footer, hint);
     if page == Page::Exchange {
-        s.caption(0., end + 14., l.pick("&Key re-exchange:", "重新交换密钥:"));
+        s.caption(0., end + 14., l.pick("Key re-exchange:", "重新交换密钥:"));
         for (i, (name, val)) in [
             (
                 l.pick(
@@ -329,7 +325,7 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
     s.fixed_check(
         69.,
         l.pick(
-            "Preserve original folder modification &time",
+            "Preserve original &folder modification time",
             "保留文件夹原始修改时间",
         ),
         false,
@@ -344,7 +340,7 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
         (
             129.,
             l.pick(
-                "Default f&older creation permissions:",
+                "Default &folder creation permissions:",
                 "默认文件夹创建权限:",
             ),
             "755",
@@ -393,15 +389,7 @@ pub(super) fn x11(s: &mut Sheet<'_>) {
         hint,
     );
     let field = s.row(167., 91., s.width() - 167.);
-    s.ui.painter().rect_filled(field, 0., s.p.inactive_tab);
-    clipped(
-        s.ui,
-        field.shrink2(vec2(5., 0.)),
-        "localhost:0.0",
-        12.,
-        s.p.line,
-    );
-    s.explain(field, hint);
+    s.disabled_hint(field, "localhost:0.0", hint);
     s.caption(
         0.,
         129.,
@@ -427,7 +415,7 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
         0.,
         17.,
         l.pick(
-            "Specify the protocol when &dragging and dropping files:",
+            "Specify the protocol when dragging and dropping files:",
             "拖放文件时指定协议:",
         ),
     );
@@ -454,11 +442,18 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
         s.note(),
     );
     s.frame(219., 305.);
+    if s.p.dark {
+        s.ui.painter().rect_filled(
+            Rect::from_min_size(s.at(1., 219.), vec2(204., 1.)),
+            0.,
+            s.p.raised,
+        );
+    }
     for (i, name) in ["X Modem", "Y Modem", "Z Modem"].into_iter().enumerate() {
         let r = s.row(
             if i == 0 { 0. } else { 1. + i as f32 * 68. },
             195.,
-            if i == 0 { 68. } else { 67. },
+            if i == 1 { 67. } else { 68. },
         );
         if hit(s.ui, r, name).clicked() {
             *tab = i;
@@ -493,11 +488,11 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
         false,
     );
     if *tab == 0 {
-        s.caption(10., 293., l.pick("Packet &size:", "数据包大小:"));
+        s.caption(10., 293., l.pick("Packet size:", "数据包大小:"));
         s.locked_radio(s.row(103., 281., 130.), "128 (&XModem)", true, s.note());
         s.locked_radio(
             s.row(246., 281., s.width() - 246.),
-            "1024 (XModem-1&K)",
+            "1024 (&XModem-1K)",
             false,
             s.note(),
         );

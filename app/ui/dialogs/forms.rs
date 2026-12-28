@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Rect, Sense, Stroke};
+use egui::{Rect, Sense};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Page {
@@ -58,6 +58,7 @@ enum ProtocolTab {
 
 pub(in crate::ui) struct ConnectionForm {
     page: Page,
+    fields_active: bool,
     tab: ProtocolTab,
     cursor: crate::Cursor,
     scrollback: usize,
@@ -68,31 +69,12 @@ pub(in crate::ui) struct ConnectionForm {
     pub shell: Shell,
     pub directory: String,
     pub title: String,
-    pub expanded: bool,
-    pub size: egui::Vec2,
-    pub resize_start: Option<egui::Vec2>,
+    pub window: PanelSize,
     pub focus_group: bool,
     platform: crate::connection::Platform,
 }
 
 impl ConnectionForm {
-    // The initial size is also the native minimum, except when the
-    // containing viewport is smaller and the two columns must scroll.
-    pub const MIN_SIZE: egui::Vec2 = egui::Vec2::new(640., 636.);
-
-    pub fn window_size(&self, viewport: egui::Vec2) -> egui::Vec2 {
-        let limit = Self::size_limit(viewport);
-        if self.expanded {
-            limit
-        } else {
-            self.size.min(limit)
-        }
-    }
-
-    pub fn size_limit(viewport: egui::Vec2) -> egui::Vec2 {
-        viewport - vec2(6., 23.)
-    }
-
     pub fn local(&self) -> bool {
         self.tab == ProtocolTab::Shell
     }
@@ -113,6 +95,7 @@ impl ConnectionForm {
             groups,
             local_options: cfg.session_defaults.local.clone(),
             page: Page::General,
+            fields_active: false,
             tab: ProtocolTab::Ssh,
             cursor: cfg.cursor,
             scrollback: cfg.scrollback,
@@ -121,9 +104,7 @@ impl ConnectionForm {
             shell: cfg.shell,
             directory: cfg.start_dir.clone(),
             title: String::new(),
-            expanded: false,
-            size: Self::MIN_SIZE,
-            resize_start: None,
+            window: PanelSize::session(),
             focus_group: false,
             platform: crate::connection::Platform::HOST,
         }
@@ -135,14 +116,40 @@ fn columns(
     p: Palette,
     tree_size: egui::Vec2,
     page: &mut Page,
+    fields_active: Option<&mut bool>,
     links: &[(Page, &str)],
     contents: impl FnOnce(&mut Ui, Page),
 ) {
     let lang = crate::Language::current(ui.ctx());
-    let preferences = links.iter().any(|(id, _)| *id == Page::Appearance);
     let size = vec2(ui.available_width(), tree_size.y);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let left = area.with_max_x(area.left() + tree_size.x);
+    let right = area.with_min_x(left.right() + 9.);
+    // Mouse clicks on checkboxes and tabs don't take egui's text focus.
+    // Remember the last active column only for the lifetime of this form.
+    let in_fields = fields_active.is_some_and(|active| {
+        let target = ui
+            .ctx()
+            .interaction_snapshot(|s| s.clicked)
+            .or_else(|| ui.memory(|m| m.focused()));
+        if let Some(response) = target.and_then(|id| ui.ctx().read_response(id))
+            && response.layer_id == ui.layer_id()
+        {
+            let center = response.rect.center();
+            if left.contains(center) || right.contains(center) {
+                *active = right.contains(center);
+            }
+        }
+        *active
+    });
+    let mut tree_colors = p;
+    tree_colors.selected = match (p.dark, in_fields) {
+        (true, false) => p.inactive_tab,
+        // The inactive selection also shades the tree's thin right edge.
+        (true, true) => egui::Color32::from_rgba_unmultiplied(51, 51, 51, 128),
+        (false, false) => theme::hex(0xc0c0c0),
+        (false, true) => p.selected,
+    };
     let border = if p.dark {
         theme::hex(0x161616)
     } else {
@@ -199,14 +206,6 @@ fn columns(
                 if !root && collapsed {
                     continue;
                 }
-                let mut tree_colors = p;
-                if preferences || id != Page::General || !TerminalApp::editing(ui.ctx()) {
-                    tree_colors.selected = if p.dark {
-                        p.inactive_tab
-                    } else {
-                        theme::hex(0xc0c0c0)
-                    };
-                }
                 let selected = id == *page || (id == Page::General && *page == Page::LocalDefaults);
                 let item = list_row(ui, tree_colors, label, selected);
                 if root {
@@ -243,7 +242,6 @@ fn columns(
                 }
             }
         });
-    let right = area.with_min_x(left.right() + 9.);
     let body = &mut sub_ui(ui, right, ("fields", *page as usize));
     body.spacing_mut().item_spacing.y = 6.;
     ScrollArea::vertical()
