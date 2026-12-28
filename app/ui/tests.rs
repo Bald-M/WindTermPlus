@@ -16,15 +16,10 @@ fn desk(program: &str, args: &[&str], cwd: PathBuf) -> (Context, TerminalApp) {
     desk_in(program, args, cwd, crate::Language::SimplifiedChinese)
 }
 
-fn desk_in(
-    program: &str,
-    args: &[&str],
-    cwd: PathBuf,
-    language: crate::Language,
-) -> (Context, TerminalApp) {
+/// Exercise desktop controls without a PTY or a platform-specific shell.
+fn desk_without_shell(language: crate::Language) -> (Context, TerminalApp) {
     let ctx = Context::default();
-    // No login profile or user configuration is involved.
-    let mut app = TerminalApp::start(
+    let app = TerminalApp::start(
         &ctx,
         Settings {
             language,
@@ -33,6 +28,16 @@ fn desk_in(
         },
         None,
     );
+    (ctx, app)
+}
+
+fn desk_in(
+    program: &str,
+    args: &[&str],
+    cwd: PathBuf,
+    language: crate::Language,
+) -> (Context, TerminalApp) {
+    let (ctx, mut app) = desk_without_shell(language);
     let launch = Launch {
         env: Vec::new(),
         profile: Default::default(),

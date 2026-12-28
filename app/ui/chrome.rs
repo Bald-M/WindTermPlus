@@ -96,23 +96,22 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, "quick");
         rule(ui, p, Rect::from_min_size(rect.min, vec2(rect.width(), 1.)));
-        let pivot = rect.left_center() + vec2(26., 0.);
-        let button = hit(
-            ui,
-            Rect::from_center_size(pivot, vec2(36., 24.)),
-            lang.pick("Quick", "快速"),
-        );
-        if button.hovered() {
-            ui.painter().rect_filled(button.rect, 0., p.hover);
+        let pivot = rect.left_center() + vec2(25., 0.);
+        let quick = rect
+            .with_min_y(rect.top() + 1.)
+            .with_max_x(rect.left() + 51.);
+        let button = hit(ui, quick, lang.pick("Quick", "快速"));
+        if button.hovered() && !p.dark {
+            ui.painter().rect_filled(button.rect, 0., p.canvas);
         }
         let ink = if p.dark {
             p.muted
         } else {
-            theme::hex(0xff0016)
+            theme::hex(0xe62129)
         };
-        icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Tray, ink);
+        icons::draw(ui, pivot, icons::Symbol::Tray, ink);
         egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
-        let command = Rect::from_min_max(rect.min + vec2(48., 0.), rect.max - vec2(46., 0.));
+        let command = Rect::from_min_max(rect.min + vec2(51., 0.), rect.max - vec2(46., 0.));
         self.command_bar(ui, p, command);
         let config = tool(
             ui,

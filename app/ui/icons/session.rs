@@ -8,7 +8,7 @@ use crate::{
         widgets::{hit, shell_icon},
     },
 };
-use eframe::egui::{self, Frame, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, Frame, Pos2, Rect, Sense, Ui, vec2};
 
 const COLORS: [(u32, &str, &str); 10] = [
     (0xb22222, "Red", "红色"),
@@ -22,7 +22,7 @@ const COLORS: [(u32, &str, &str); 10] = [
     (0xff7f50, "Coral", "珊瑚色"),
     (0xff1493, "Pink", "粉色"),
 ];
-const SHAPES: [(Symbol, &str, &str); 10] = [
+pub(super) const SHAPES: [(Symbol, &str, &str); 10] = [
     (Symbol::Square, "square", "方形"),
     (Symbol::Circle, "circle", "圆形"),
     (Symbol::Pinwheel, "pinwheel", "风车"),
@@ -36,6 +36,16 @@ const SHAPES: [(Symbol, &str, &str); 10] = [
 ];
 
 const PRESET_START: usize = COLORS.len() * SHAPES.len();
+
+// The popover uses a logical-pixel window mask. The transparent first
+// row leaves a gap above the two-point tip at both native scales.
+fn pointer_rows(anchor: Pos2) -> impl Iterator<Item = Rect> {
+    (1..=8).map(move |n| {
+        let half = n as f32;
+        let corner = anchor + vec2(-half, half - 9.);
+        Rect::from_min_size(corner, vec2(2. * half, 1.))
+    })
+}
 
 fn label(lang: Language, icon: SessionIcon) -> String {
     let n = icon.index();
@@ -102,25 +112,19 @@ pub(in crate::ui) fn picker(
             let border = body
                 .with_max_x(body.right() - 0.5)
                 .with_max_y(body.bottom() - 0.5);
-            let edge = if p.dark { hex(0x272727) } else { p.line };
+            let edge = if p.dark { hex(0x272727) } else { hex(0xc5c5c5) };
             let bottom = border.bottom() - 1.;
             for side in [
-                border.with_max_x(body.left() + 0.5),
+                border.with_max_x(body.left() + 1. / ui.ctx().pixels_per_point()),
                 border.with_min_x(border.right() - 1.),
                 border.with_min_y(bottom),
             ] {
                 ui.painter().rect_filled(side, 0., edge);
             }
             let arrow = egui::pos2(at.x.clamp(body.left() + 9., body.right() - 9.), body.top());
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    arrow - vec2(9., 0.),
-                    arrow - vec2(0., 9.),
-                    arrow + vec2(9., 0.),
-                ],
-                p.field,
-                Stroke::NONE,
-            ));
+            for row in pointer_rows(arrow) {
+                ui.painter().rect_filled(row, 0., p.field);
+            }
             for index in 0..SessionIcon::COUNT {
                 let marker = SessionIcon::try_from(index).unwrap();
                 let center = rect.min
@@ -141,6 +145,20 @@ pub(in crate::ui) fn picker(
                 }
             }
         });
+}
+
+#[test]
+fn palette_pointer_offsets_with_its_anchor_without_a_fringe() {
+    for anchor in [egui::pos2(159., 9.), egui::pos2(234., 9.)] {
+        let mut top = 1.;
+        for r in pointer_rows(anchor) {
+            assert_eq!(r.top(), top);
+            assert_eq!(r.center().x, anchor.x);
+            assert_eq!(r.width(), top * 2.);
+            top = r.bottom();
+        }
+        assert_eq!(top, anchor.y);
+    }
 }
 
 #[test]

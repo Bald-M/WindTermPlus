@@ -1,12 +1,14 @@
-//! Workbench symbols use a common 24-point canvas. Vector geometry keeps
-//! single-point strokes crisp at both Retina and non-Retina scales.
+//! Symbols use one 24-point canvas. Small native strikes retain thin strokes
+//! at 1x and 2x. Other scales are rasterized directly from the outlines.
 use super::*;
+use crate::ui::theme::{Palette, attenuate};
 use egui::Vec2;
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::ui) enum Symbol {
     Settings,
+    ResetLabel,
     Close,
     CloseTab,
     Menu,
@@ -18,17 +20,24 @@ pub(in crate::ui) enum Symbol {
     Dots,
     Info,
     Chevron,
+    Expand,
+    Restore,
+    OpenSession,
     Up,
     Reload,
     Sync,
     Command,
+    ShellCommand,
     New,
     Disconnect,
     Connect,
+    DisconnectDim,
+    ConnectDim,
     Tray,
     FolderArrow,
     Pin,
     PinBase,
+    Overflow,
     ClearPath,
     Square,
     Circle,
@@ -197,6 +206,10 @@ impl Pen {
                     self.line(mid + 3.4 * d, mid + 4.96 * d, 1.);
                 }
             }
+            ResetLabel => {
+                self.frame(origin, 3.875, 3.875, 1.);
+                self.line(vec2(-3.75, 3.75), vec2(3.75, -3.75), 1.);
+            }
             Close => self.cross(mid, 2.95, 1.),
             CloseTab => self.cross(origin, 3.65, 1.15),
             Menu => {
@@ -242,9 +255,20 @@ impl Pen {
                 self.line(vec2(0.25, -1.5), vec2(0.25, 4.8), 1.95);
                 self.dot(vec2(0.25, -3.75), 0.95);
             }
-            Chevron => {
+            Chevron | Expand | Restore => {
+                let direction = if symbol == Expand { -1. } else { 1. };
                 for sign in [-1., 1.] {
-                    self.line(vec2(4. * sign, -1.75), vec2(-0.15 * sign, 2.25), 1.);
+                    self.line(
+                        vec2(4. * sign, -1.75 * direction),
+                        vec2(-0.15 * sign, 2.25 * direction),
+                        1.,
+                    );
+                }
+            }
+            OpenSession => self.stroke(&[vec2(-4., -7.), vec2(3., 0.), vec2(-4., 7.)]),
+            Overflow => {
+                for x in [-4.5, 0.] {
+                    self.stroke(&[vec2(x, -2.75), vec2(x + 2.5, 0.), vec2(x, 2.75)]);
                 }
             }
             Up => {
@@ -277,7 +301,7 @@ impl Pen {
                     }
                 }
             }
-            Command => {
+            Command | ShellCommand => {
                 let mid = vec2(0.22, 0.14);
                 let arm = 2.96;
                 let radius = 1.645;
@@ -294,7 +318,7 @@ impl Pen {
                     self.arc(center, radius, start + PI * 1.5..=start + PI * 3., width);
                 }
             }
-            New | Disconnect | Connect => {
+            New | Disconnect | DisconnectDim | Connect | ConnectDim => {
                 let left = -5.75;
                 let right = 4.25;
                 let top = -5.5;
@@ -306,7 +330,7 @@ impl Pen {
                 let at = vec2(right, top);
                 match symbol {
                     New => self.plus(at, 3., 1.),
-                    Disconnect => self.cross(at, 2., 1.),
+                    Disconnect | DisconnectDim => self.cross(at, 2., 1.),
                     _ => self.ring(at, 2.5, 1.),
                 }
             }
@@ -376,23 +400,350 @@ impl Pen {
     }
 }
 
-fn image(symbol: Symbol, side: usize) -> egui::ColorImage {
+// The two strikes store ten glyphs in SHAPES order, then row-major
+// pixels. Each sample is a pair of A8 coverages (fill, stroke). The
+// smaller strike needs more samples per pixel to retain fine edges.
+fn marker(symbol: Symbol, side: usize, ink: Color32) -> Option<egui::ColorImage> {
+    const SMALL: &[u8; 10 * 12 * 12 * 32] = include_bytes!("../../../assets/icons/markers-12.a8");
+    const RETINA: &[u8; 10 * 24 * 24 * 16] = include_bytes!("../../../assets/icons/markers-24.a8");
+    // The automatic local-shell icon has a distinct 1x strike. Keep the
+    // chosen marker in the picker independent of that compact variant.
+    const SHELL: &[u8; 12 * 12 * 16] = include_bytes!("../../../assets/icons/shell-command.a8");
+    let (atlas, stride, index): (&[u8], usize, usize) =
+        if symbol == Symbol::ShellCommand && side == 24 {
+            (SHELL, 16, 0)
+        } else {
+            let symbol = if symbol == Symbol::ShellCommand {
+                Symbol::Command
+            } else {
+                symbol
+            };
+            let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
+            match side {
+                24 => (SMALL, 32, index),
+                48 => (RETINA, 16, index),
+                _ => return None,
+            }
+        };
+    let width = side / 2;
+    let mut result = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    let glyph = atlas.chunks_exact(width * width * stride).nth(index)?;
+    for (i, samples) in glyph.chunks_exact(stride).enumerate() {
+        let mut sum = [0_u16; 4];
+        for &[fill, edge] in samples.as_chunks::<2>().0 {
+            for (v, c) in sum.iter_mut().zip(ink.to_array()) {
+                let under = attenuate(attenuate(c, fill), 255 - edge);
+                *v += u16::from(attenuate(c, edge)) + u16::from(under);
+            }
+        }
+        let [r, g, b, a] = sum.map(|v| (v / (stride / 2) as u16) as u8);
+        let pos = (side / 4 + i % width, side / 4 + i / width);
+        result[pos] = Color32::from_rgba_premultiplied(r, g, b, a);
+    }
+    Some(result)
+}
+
+fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<egui::ColorImage> {
+    use Symbol::*;
+    // Each glyph stores a pair of A8 planes interleaved per pixel. The
+    // native themes have different pen weights and disabled opacities.
+    const TOOLS: [Symbol; 30] = [
+        Find,
+        Tunnels,
+        Focus,
+        Layout,
+        Settings,
+        Close,
+        Plus,
+        Menu,
+        New,
+        DisconnectDim,
+        ConnectDim,
+        Info,
+        Reload,
+        Chevron,
+        Dots,
+        Disconnect,
+        Connect,
+        CloseTab,
+        Tray,
+        ResetLabel,
+        Up,
+        Sync,
+        ClearPath,
+        FolderArrow,
+        Pin,
+        PinBase,
+        Expand,
+        Restore,
+        OpenSession,
+        Overflow,
+    ];
+    // On the 1x grid the plus, refresh arrows and connection rings
+    // project one extra row above the 16-point glyph box.
+    const SMALL: &[u8; TOOLS.len() * 16 * 17 * 2] =
+        include_bytes!("../../../assets/icons/tools-16.a8");
+    const RETINA: &[u8; TOOLS.len() * 32 * 32 * 2] =
+        include_bytes!("../../../assets/icons/tools-32.a8");
+    let atlas: &[u8] = match side {
+        24 => SMALL,
+        48 => RETINA,
+        _ => return None,
+    };
+    let index = TOOLS.iter().position(|&s| s == symbol)?;
+    let width = side * 2 / 3;
+    let overshoot = usize::from(side == 24);
+    let glyph = atlas
+        .chunks_exact(2 * width * (width + overshoot))
+        .nth(index)?;
+    let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    // The light quick-bar icon is rendered in color before reduction.
+    // A single alpha value cannot express all three rounded edge channels.
+    if symbol == Tray && !dark && ink == Color32::from_rgb(230, 33, 41) {
+        const SMALL_LEN: usize = 16 * 16 * 4;
+        const TRAY: &[u8; SMALL_LEN + 32 * 32 * 4] =
+            include_bytes!("../../../assets/icons/tray.rgba");
+        let pixels = if side == 24 {
+            &TRAY[..SMALL_LEN]
+        } else {
+            &TRAY[SMALL_LEN..]
+        };
+        for (i, &[r, g, b, a]) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            image[(side / 6 + i % width, side / 6 + i / width)] =
+                Color32::from_rgba_premultiplied(r, g, b, a);
+        }
+        return Some(image);
+    }
+    for (i, mask) in glyph.as_chunks::<2>().0.iter().enumerate() {
+        let x = side / 6 + i % width;
+        let y = side / 6 - overshoot + i / width;
+        image[(x, y)] = ink.gamma_multiply_u8(mask[usize::from(!dark)]);
+    }
+    Some(image)
+}
+
+pub(in crate::ui) fn grip(ui: &Ui, top_left: Pos2) {
+    let dark = ui.visuals().dark_mode;
+    let rect = Rect::from_min_size(top_left, vec2(5., 17.));
+    super::bitmap(ui, rect, egui::Id::new(("toolbar-grip", dark)), || {
+        let (shade, light) = if dark { (83, 108) } else { (186, 243) };
+        let mut image = egui::ColorImage::filled([5, 17], Color32::TRANSPARENT);
+        for y in 0..17 {
+            for x in 0..5 {
+                let tone = match (x % 3, y % 3) {
+                    (2, _) | (_, 2) => continue,
+                    (0, 0) => shade,
+                    _ => light,
+                };
+                image[(x, y)] = Color32::from_gray(tone);
+            }
+        }
+        image
+    });
+}
+
+fn image(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> egui::ColorImage {
+    if let Some(image) = tool_mask(symbol, side, ink, dark) {
+        return image;
+    }
+    if let Some(image) = marker(symbol, side, ink) {
+        return image;
+    }
     let mut pen = Pen {
         scale: side as f32 / 24.,
         raster: Rasterizer::new(side, side),
     };
     pen.draw(symbol);
-    super::mask(pen.raster, side)
+    super::tint(super::mask(pen.raster, side), ink)
+}
+
+fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::ColorImage {
+    let disabled = !add && !populated;
+    let ink = if disabled {
+        Color32::from_gray(if dark { 152 } else { 93 })
+    } else {
+        Palette::new(dark).tool_ink()
+    };
+    // The light search list has a heavier 1x sign spanning the full box.
+    if side == 24 && !dark && populated {
+        let mut sign = egui::ColorImage::filled([side; 2], Color32::TRANSPARENT);
+        for i in 0..16 {
+            let alpha = match i {
+                0 => 126,
+                15 => 146,
+                7 | 8 if add => 254,
+                _ => 252,
+            };
+            for k in [10, 11] {
+                sign[(4 + i, k)] = ink.gamma_multiply_u8(alpha);
+                if add {
+                    sign[(k + 1, 18 - i)] = ink.gamma_multiply_u8(alpha);
+                }
+            }
+        }
+        return sign;
+    }
+    // The disabled variant uses the untinted mask in either theme.
+    let mut sign = image(Symbol::Plus, side, ink, dark && !disabled);
+    if !add {
+        // Continue the horizontal stroke through the intersection.
+        let mid = side / 2;
+        for y in 0..side {
+            for x in [mid - 1, mid] {
+                sign[(x, y)] = sign[(mid - 2, y)];
+            }
+        }
+        if dark && disabled {
+            // The disabled dark icon truncates its premultiplied channel.
+            for pixel in &mut sign.pixels {
+                let a = pixel.a();
+                let v = (u16::from(ink.r()) * u16::from(a) / 255) as u8;
+                *pixel = Color32::from_rgba_premultiplied(v, v, v, a);
+            }
+        }
+    }
+    sign
+}
+
+pub(in crate::ui) fn table_sign(ui: &Ui, at: Pos2, add: bool, populated: bool) {
+    let scale = ui.ctx().pixels_per_point();
+    let side = if scale <= 1. { 24 } else { 48 };
+    let dark = ui.visuals().dark_mode;
+    let id = egui::Id::new(("table-sign", add, side, populated, dark));
+    let center = (at * scale).round() / scale;
+    super::bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(24., 24.)),
+        id,
+        || sign_image(side, dark, add, populated),
+    );
 }
 
 pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
     let scale = ui.ctx().pixels_per_point();
     let center = (at * scale).round() / scale;
     let side = (24. * scale).round().clamp(12., 120.) as usize;
-    let key = egui::Id::new(("symbol", symbol, side));
-    super::show(ui, center - vec2(12., 12.), key, ink, || {
-        image(symbol, side)
-    });
+    let dark = ui.visuals().dark_mode;
+    let key = egui::Id::new(("symbol", symbol, side, ink, dark));
+    super::bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(24., 24.)),
+        key,
+        || image(symbol, side, ink, dark),
+    );
+}
+
+#[test]
+fn disabled_table_minus_keeps_a_single_horizontal_stroke_at_both_scales() {
+    for (side, dark, start, end, edge, center) in [
+        (24, true, 8, 15, 76, 89),
+        (24, false, 8, 15, 192, 175),
+        (48, true, 17, 31, 150, 150),
+        (48, false, 17, 31, 96, 96),
+    ] {
+        let minus = sign_image(side, dark, false, false);
+        let bg = Color32::from_gray(if dark { 28 } else { 255 });
+        let row = side / 2 - 2;
+        let tone = |x| bg.blend(minus[(x, row)]).r();
+        assert_eq!(tone(side / 2), center, "side {side}, dark {dark}");
+        assert_eq!(tone(end), edge);
+        assert_ne!(tone(start), bg.r());
+        assert_eq!(minus[(side / 2, row - 1)], Color32::TRANSPARENT);
+    }
+}
+
+#[test]
+fn session_field_icons_keep_their_diagonal_and_fine_strokes() {
+    let small = image(Symbol::ResetLabel, 24, Color32::BLACK, false);
+    assert_eq!(small[(7, 7)].a(), 33);
+    assert_eq!(small[(12, 12)].a(), 62);
+    let large = image(Symbol::ResetLabel, 48, Color32::WHITE, true);
+    assert_eq!(large[(24, 24)].a(), 255);
+    let gear = image(Symbol::Settings, 48, Color32::BLACK, false);
+    assert_eq!(gear[(24, 24)].a(), 0);
+    assert!(gear.pixels.iter().any(|p| (1..255).contains(&p.a())));
+}
+
+#[test]
+fn small_toolbar_strokes_retain_fractional_coverage() {
+    let find = image(Symbol::Find, 48, Color32::WHITE, true);
+    assert_eq!(find[(27, 21)].a(), 65);
+    let gear = image(Symbol::Settings, 48, Color32::WHITE, true);
+    assert_eq!(gear[(30, 19)].a(), 81);
+    let compact = image(Symbol::Settings, 24, Color32::WHITE, true);
+    assert_eq!(compact[(12, 8)].a(), 165);
+}
+
+#[test]
+fn filer_controls_keep_their_native_stroke_bounds() {
+    for (symbol, size, bounds) in [
+        (Symbol::Up, 24, [7, 4, 17, 20]),
+        (Symbol::Sync, 24, [6, 3, 20, 20]),
+        (Symbol::ClearPath, 24, [5, 6, 19, 16]),
+        (Symbol::FolderArrow, 48, [8, 9, 40, 40]),
+        (Symbol::Pin, 48, [14, 9, 35, 40]),
+        (Symbol::PinBase, 48, [9, 9, 39, 40]),
+        (Symbol::Overflow, 24, [7, 9, 16, 15]),
+        (Symbol::Overflow, 48, [15, 18, 32, 30]),
+    ] {
+        for dark in [false, true] {
+            let icon = image(symbol, size, Color32::WHITE, dark);
+            let mut actual = [size, size, 0, 0];
+            for (i, pixel) in icon.pixels.iter().enumerate() {
+                if pixel.a() != 0 {
+                    let (x, y) = (i % size, i / size);
+                    actual[0] = actual[0].min(x);
+                    actual[1] = actual[1].min(y);
+                    actual[2] = actual[2].max(x + 1);
+                    actual[3] = actual[3].max(y + 1);
+                }
+            }
+            assert_eq!(actual, bounds, "dark={dark}, {size}px");
+        }
+    }
+}
+
+#[test]
+fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
+    let panel = Color32::from_gray(236);
+    for (symbol, x, value) in [
+        (Symbol::New, 15, 155),
+        (Symbol::ConnectDim, 16, 162),
+        (Symbol::Connect, 16, 115),
+    ] {
+        let image = tool_mask(symbol, 24, Color32::BLACK, false).unwrap();
+        assert_eq!(panel.blend(image[(x, 3)]).r(), value);
+    }
+}
+
+#[test]
+fn small_shell_marker_matches_the_turquoise_picker_ink() {
+    let ink = Color32::from_rgb(0, 206, 209);
+    let icon = marker(Symbol::ShellCommand, 24, ink).unwrap();
+    assert_eq!(icon[(13, 7)].to_array(), [0, 33, 34, 41]);
+    assert_eq!(icon[(11, 9)].to_array(), [0, 151, 153, 187]);
+}
+
+#[test]
+fn red_quick_icon_preserves_separate_channel_rounding() {
+    for (side, x, y, expected) in [(24, 5, 4, [41, 6, 8, 46]), (48, 11, 9, [183, 26, 32, 203])] {
+        let image = image(Symbol::Tray, side, Color32::from_rgb(230, 33, 41), false);
+        assert_eq!(image[(x, y)].to_array(), expected);
+    }
+}
+
+#[test]
+fn marker_edges_are_fitted_to_each_native_scale() {
+    let square = image(Symbol::Square, 24, Color32::WHITE, true);
+    assert_eq!(square[(7, 10)].a(), 4);
+    assert_eq!(square[(8, 10)].a(), 255);
+    let circle = image(Symbol::Circle, 48, Color32::WHITE, true);
+    assert_eq!(circle[(22, 15)].a(), 86);
+    assert_eq!(circle[(24, 15)].a(), 171);
+    assert_eq!(circle[(24, 24)].a(), 255);
+    assert_eq!(circle[(15, 15)].a(), 0);
+    let rose = image(Symbol::Circle, 48, Color32::from_rgb(188, 143, 143), true);
+    assert_eq!(rose[(27, 16)].to_array(), [187, 143, 143, 255]);
 }
 
 #[test]
@@ -409,6 +760,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Wifi,
         Heart,
         Settings,
+        ResetLabel,
         Close,
         CloseTab,
         Menu,
@@ -420,21 +772,28 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Dots,
         Info,
         Chevron,
+        Expand,
+        Restore,
+        OpenSession,
         Up,
         Reload,
         Sync,
         Command,
+        ShellCommand,
         New,
         Disconnect,
+        DisconnectDim,
         Connect,
+        ConnectDim,
         Tray,
         FolderArrow,
         Pin,
         PinBase,
+        Overflow,
         ClearPath,
     ] {
-        for size in [24, 48] {
-            let pixels = image(icon, size);
+        for size in [24, 36, 48, 72] {
+            let pixels = image(icon, size, Color32::WHITE, true);
             assert!(pixels.pixels.iter().any(|v| v.a() > 130));
             assert!(pixels.pixels[..size].iter().all(|v| v.a() == 0));
             assert!(

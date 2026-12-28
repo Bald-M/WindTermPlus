@@ -50,6 +50,59 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
+            ("buttons" | "buttons-light", 0) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("buttons" | "buttons-light", 1) => {
+                click(events, 371., 416.);
+                None
+            }
+            ("buttons" | "buttons-light", step @ 9..=13) => {
+                let light = self.scenario == "buttons-light";
+                let (x, y, dark_name, light_name) = match step {
+                    9 => (502., 156., "auth-option", "white-auth-option"),
+                    10 => (562., 331., "auth-tab", "white-auth-tab"),
+                    11 => (571., 385., "auth-field", "white-auth-field"),
+                    12 => (625., 331., "auth-windows", "white-auth-windows"),
+                    _ => (514., 331., "auth-mac", "white-auth-mac"),
+                };
+                click(events, x, y + if light { 3. } else { 0. });
+                Some(if light { light_name } else { dark_name })
+            }
+            ("buttons" | "buttons-light", 14) => {
+                click(events, 371., 126.);
+                None
+            }
+            ("buttons" | "buttons-light", 15) => {
+                let light = self.scenario == "buttons-light";
+                click(events, 876., if light { 226. } else { 223. });
+                Some(if light { "white-picker" } else { "new-picker" })
+            }
+            ("buttons" | "buttons-light", step) => {
+                let light = self.scenario == "buttons-light";
+                let (x, y, dark_name, light_name) = match step {
+                    2 => (274., 66., "title-hover", "white-title-hover"),
+                    3 => (765., 667., "cancel-hover", "white-cancel-hover"),
+                    4 => (765., 667., "cancel-pressed", "white-cancel-pressed"),
+                    5 => (580., 370., "cancel-focus", "white-cancel-focus"),
+                    6 => (330., 667., "defaults-hover", "white-defaults-hover"),
+                    7 => (330., 667., "defaults-pressed", "white-defaults-pressed"),
+                    _ => (580., 370., "defaults-focus", "white-defaults-focus"),
+                };
+                let pos = egui::pos2(x, y);
+                events.push(Event::PointerMoved(pos));
+                // Release outside the button to inspect focus without closing the form.
+                if matches!(step, 4 | 5 | 7 | 8) {
+                    events.push(Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: matches!(step, 4 | 7),
+                        modifiers: plain,
+                    });
+                }
+                Some(if light { light_name } else { dark_name })
+            }
             ("white" | "mixed", 0) => Some(if self.scenario == "white" {
                 "white-startup"
             } else {
@@ -67,15 +120,53 @@ impl Smoke {
                     "mixed-appearance"
                 })
             }
-            ("white", 3) => {
+            ("white", step @ (3..=5 | 14..=16)) => {
+                let (first, from, to, capture) = if step <= 5 {
+                    (3, [876., 635.], [910., 659.], "white-preferences-resized")
+                } else {
+                    (14, [894., 682.], [929., 695.], "white-resized")
+                };
+                let pos = egui::Pos2::from(if step == first { from } else { to });
+                events.push(Event::PointerMoved(pos));
+                if step != first + 1 {
+                    events.push(Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: step == first,
+                        modifiers: plain,
+                    });
+                }
+                (step == first + 2).then_some(capture)
+            }
+            ("white", 6) => {
                 events.push(esc);
                 None
             }
-            ("white", 4) => {
+            ("white", 7) => {
                 events.push(key(Key::N, cmd));
                 Some("white-general")
             }
-            ("white", 5) => {
+            ("white", 8) => {
+                click(events, 371., 174.);
+                Some("white-bell")
+            }
+            ("white", 9) => {
+                click(events, 371., 342.);
+                Some("white-ssh")
+            }
+            ("white", 10) => {
+                click(events, 371., 273.);
+                Some("white-logging")
+            }
+            ("white", 11) => {
+                click(events, 371., 465.);
+                Some("white-ciphers")
+            }
+            ("white", 12) => {
+                click(events, 371., 585.);
+                Some("white-x11")
+            }
+            ("white", 13) => {
                 click(events, 371., 416.);
                 Some("white-auth")
             }
@@ -169,15 +260,15 @@ impl Smoke {
                 click(events, x, y);
                 Some(name)
             }
-            ("protocols" | "compact", 0) => {
+            ("protocols" | "protocols-light" | "compact", 0) => {
                 events.push(key(Key::N, cmd));
-                Some(if self.scenario == "compact" {
-                    "compact-session"
-                } else {
-                    "general"
-                })
+                match self.scenario.as_str() {
+                    "compact" => Some("compact-session"),
+                    "protocols-light" => None,
+                    _ => Some("general"),
+                }
             }
-            ("protocols", n) => {
+            ("protocols" | "protocols-light", n) => {
                 // Protocol tabs, followed by their transport-specific pages.
                 let (x, y, name) = [
                     (324., 92., "v-shellmain"),
@@ -195,7 +286,11 @@ impl Smoke {
                     (368., 366., "v-serial-protocol"),
                 ][n - 1];
                 click(events, x, y);
-                Some(name)
+                Some(match (self.scenario.as_str(), name) {
+                    ("protocols-light", "v-shellmain") => "white-shell",
+                    ("protocols-light", "v-process") => "white-process",
+                    _ => name,
+                })
             }
             ("compact", 1) => {
                 click(events, 122., 371.);
@@ -244,6 +339,43 @@ impl Smoke {
             ("localized", 9) => {
                 click(events, 382., 414.);
                 Some("auth-zh")
+            }
+            ("engines" | "engines-light", 0) => {
+                // Leave the lower dock empty behind the transparent corners.
+                events.push(key(Key::W, cmd));
+                None
+            }
+            ("engines" | "engines-light", 1) => {
+                events.push(key(Key::Comma, cmd));
+                None
+            }
+            ("engines" | "engines-light", step) => {
+                let capture = step - 2;
+                if capture == 0 {
+                    click(events, 368., 165.);
+                } else {
+                    let index = capture % 6;
+                    let at = egui::pos2(598., 141. + 20. * index as f32);
+                    click(events, at.x, at.y);
+                    events.push(Event::PointerMoved(at));
+                }
+                let names = if self.scenario == "engines" {
+                    [
+                        "engines", "engine-1", "engine-2", "engine-3", "engine-4", "engine-5",
+                        "engine-0",
+                    ]
+                } else {
+                    [
+                        "white-engines",
+                        "white-engine-1",
+                        "white-engine-2",
+                        "white-engine-3",
+                        "white-engine-4",
+                        "white-engine-5",
+                        "white-engine-0",
+                    ]
+                };
+                Some(names[capture])
             }
             ("settings", 0) => {
                 events.push(key(Key::Comma, cmd));
@@ -306,7 +438,7 @@ impl Smoke {
                 click(events, 371., 126. + n as f32 * 24.);
                 Some(name)
             }
-            ("edit", 0) => {
+            ("edit", 0 | 7) => {
                 click(events, 1035., 100.);
                 events.pop();
                 for event in events {
@@ -314,11 +446,11 @@ impl Smoke {
                         *button = egui::PointerButton::Secondary;
                     }
                 }
-                Some("saved-menu")
+                (self.step == 0).then_some("saved-menu")
             }
-            ("edit", 1) => {
+            ("edit", 1 | 8) => {
                 click(events, 972., 285.);
-                Some("edit-general")
+                (self.step == 1).then_some("edit-general")
             }
             ("edit", 2) => {
                 click(events, 875., 195.);
@@ -328,9 +460,22 @@ impl Smoke {
                 click(events, 829., 323.);
                 Some("icon-selected")
             }
-            ("edit", 4) => {
+            ("edit", 4 | 9) => {
                 click(events, 370., 386.);
-                Some("edit-auth")
+                Some(if self.step == 4 {
+                    "edit-auth"
+                } else {
+                    "edit-auth-active"
+                })
+            }
+            ("edit", 5) => {
+                events.push(esc);
+                None
+            }
+            ("edit", 6) => {
+                // The tab strip changes the background under the translucent corners.
+                events.push(key(Key::T, cmd));
+                None
             }
             ("auth", 0) => {
                 events.push(key(Key::N, cmd));
@@ -771,15 +916,18 @@ impl eframe::App for Smoke {
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
                 "ai" | "ai-light" => 16,
+                "buttons" | "buttons-light" => 16,
                 "protocols" => 14,
+                "protocols-light" => 3,
                 "localized" => 10,
                 "compact" => 5,
                 "defaults" => 9,
-                "white" => 6,
+                "white" => 17,
                 "mixed" => 3,
                 "settings" => 20,
+                "engines" | "engines-light" => 9,
                 "advanced" => 21,
-                "edit" => 5,
+                "edit" => 10,
                 "auth" => 5,
                 "reference" => 23,
                 "commands" => 18,
@@ -933,11 +1081,16 @@ fn main() -> eframe::Result {
     if matches!(
         scenario.as_str(),
         "settings"
+            | "engines"
+            | "engines-light"
+            | "buttons"
+            | "buttons-light"
             | "advanced"
             | "reference"
             | "auth"
             | "edit"
             | "protocols"
+            | "protocols-light"
             | "localized"
             | "defaults"
             | "white"
@@ -945,7 +1098,13 @@ fn main() -> eframe::Result {
             | "compact"
     ) {
         cfg.shell = Shell::Zsh;
-        if scenario == "white" {
+        if matches!(scenario.as_str(), "engines" | "engines-light") {
+            cfg.interface.confirm_tab = false;
+        }
+        if matches!(
+            scenario.as_str(),
+            "white" | "buttons-light" | "engines-light" | "protocols-light"
+        ) {
             cfg.theme = Theme::Light;
         } else if scenario == "mixed" {
             cfg.theme = Theme::BlackAndWhite;
@@ -985,12 +1144,17 @@ fn main() -> eframe::Result {
     } else if matches!(
         scenario.as_str(),
         "settings"
+            | "engines"
+            | "engines-light"
+            | "buttons"
+            | "buttons-light"
             | "advanced"
             | "reference"
             | "auth"
             | "light"
             | "edit"
             | "protocols"
+            | "protocols-light"
             | "localized"
             | "defaults"
             | "white"
@@ -1007,7 +1171,11 @@ fn main() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         dithering: false,
-        viewport: egui::ViewportBuilder::default().with_inner_size(size),
+        // Keep pixel comparisons on the primary display when another monitor
+        // with a different backing scale has keyboard focus.
+        viewport: egui::ViewportBuilder::default()
+            .with_position([90., 90.])
+            .with_inner_size(size),
         ..Default::default()
     };
     // Exercise the on-disk apply path without consulting a user's profile.

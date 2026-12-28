@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Rect, Sense, Stroke};
+use egui::{Rect, Sense};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Page {
@@ -58,6 +58,7 @@ enum ProtocolTab {
 
 pub(in crate::ui) struct ConnectionForm {
     page: Page,
+    fields_active: bool,
     tab: ProtocolTab,
     cursor: crate::Cursor,
     scrollback: usize,
@@ -68,9 +69,10 @@ pub(in crate::ui) struct ConnectionForm {
     pub shell: Shell,
     pub directory: String,
     pub title: String,
-    pub expanded: bool,
+    pub window: PanelSize,
     pub focus_group: bool,
     platform: crate::connection::Platform,
+    identity_visited: [bool; 3],
 }
 
 impl ConnectionForm {
@@ -94,6 +96,7 @@ impl ConnectionForm {
             groups,
             local_options: cfg.session_defaults.local.clone(),
             page: Page::General,
+            fields_active: false,
             tab: ProtocolTab::Ssh,
             cursor: cfg.cursor,
             scrollback: cfg.scrollback,
@@ -102,9 +105,10 @@ impl ConnectionForm {
             shell: cfg.shell,
             directory: cfg.start_dir.clone(),
             title: String::new(),
-            expanded: false,
+            window: PanelSize::session(),
             focus_group: false,
             platform: crate::connection::Platform::HOST,
+            identity_visited: [false; 3],
         }
     }
 }
@@ -114,14 +118,47 @@ fn columns(
     p: Palette,
     tree_size: egui::Vec2,
     page: &mut Page,
+    fields_active: Option<&mut bool>,
     links: &[(Page, &str)],
     contents: impl FnOnce(&mut Ui, Page),
 ) {
     let lang = crate::Language::current(ui.ctx());
-    let preferences = links.iter().any(|(id, _)| *id == Page::Appearance);
     let size = vec2(ui.available_width(), tree_size.y);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let left = area.with_max_x(area.left() + tree_size.x);
+    let right = area.with_min_x(left.right() + 9.);
+    // Mouse clicks on checkboxes and tabs don't take egui's text focus.
+    // Remember the last active column only for the lifetime of this form.
+    let active_column = || {
+        let target = ui
+            .ctx()
+            .interaction_snapshot(|s| s.clicked)
+            .or_else(|| ui.memory(|m| m.focused()));
+        if let Some(response) = target.and_then(|id| ui.ctx().read_response(id))
+            && response.layer_id == ui.layer_id()
+        {
+            let center = response.rect.center();
+            if left.contains(center) || right.contains(center) {
+                return Some(right.contains(center));
+            }
+        }
+        None
+    };
+    let in_fields = if let Some(active) = fields_active {
+        if let Some(right) = active_column() {
+            *active = right;
+        }
+        *active
+    } else {
+        *page == Page::SearchEngines && active_column() == Some(true)
+    };
+    let mut tree_colors = p;
+    tree_colors.selected = match (p.dark, in_fields) {
+        (_, false) => p.focused_selection(),
+        // The inactive selection also shades the tree's thin right edge.
+        (true, true) => egui::Color32::from_rgba_unmultiplied(51, 51, 51, 128),
+        (false, true) => p.selected,
+    };
     let border = if p.dark {
         theme::hex(0x161616)
     } else {
@@ -132,7 +169,19 @@ fn columns(
         .with_max_y(left.bottom() - 0.5);
     ui.painter().rect_filled(edge, 0., border);
     if !p.dark {
-        ui.painter().rect_filled(edge.shrink(0.5), 0., p.raised);
+        let inset = edge.shrink(0.5);
+        // The recessed border has diagonal joins on the light theme.
+        if ui.ctx().pixels_per_point() == 2. {
+            let half = egui::Vec2::splat(0.5);
+            for r in [
+                Rect::from_min_max(inset.min, inset.max - half),
+                Rect::from_min_max(inset.min + half, inset.max),
+            ] {
+                ui.painter().rect_filled(r, 0., p.raised);
+            }
+        } else {
+            ui.painter().rect_filled(inset, 0., p.raised);
+        }
     }
     let inner = if p.dark {
         egui::Rect::from_min_max(edge.min + vec2(0.5, 0.5), edge.max - vec2(1., 1.))
@@ -166,14 +215,6 @@ fn columns(
                 if !root && collapsed {
                     continue;
                 }
-                let mut tree_colors = p;
-                if preferences || id != Page::General || !TerminalApp::editing(ui.ctx()) {
-                    tree_colors.selected = if p.dark {
-                        p.inactive_tab
-                    } else {
-                        theme::hex(0xc0c0c0)
-                    };
-                }
                 let selected = id == *page || (id == Page::General && *page == Page::LocalDefaults);
                 let item = list_row(ui, tree_colors, label, selected);
                 if root {
@@ -190,27 +231,24 @@ fn columns(
                         collapsed = !collapsed;
                         ui.data_mut(|d| d.insert_temp(key, collapsed));
                     }
-                    controls::triangle(
+                    crate::ui::icons::disclosure(
                         ui,
                         item.rect.left_center() + vec2(10., 0.),
                         !collapsed,
-                        theme::hex(0x7f7f7f),
+                        selected,
                     );
                 }
-                text(
-                    ui,
-                    item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.),
-                    Align2::LEFT_CENTER,
-                    label,
-                    12.,
-                    if p.dark { p.text } else { theme::hex(0x444444) },
-                );
+                let at = item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.);
+                if !p.dark && selected && !in_fields {
+                    highlighted_label(ui, item.rect.with_min_x(at.x), label, p.tree_ink());
+                } else {
+                    text(ui, at, Align2::LEFT_CENTER, label, 12., p.tree_ink());
+                }
                 if item.clicked() {
                     *page = id;
                 }
             }
         });
-    let right = area.with_min_x(left.right() + 9.);
     let body = &mut sub_ui(ui, right, ("fields", *page as usize));
     body.spacing_mut().item_spacing.y = 6.;
     ScrollArea::vertical()

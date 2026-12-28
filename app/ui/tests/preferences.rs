@@ -52,6 +52,53 @@ fn switching_language_translates_the_existing_launch_error_without_retrying() {
 }
 
 #[test]
+fn preference_grip_resizes_about_the_center_and_keeps_the_language_draft() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(temp.path().join("settings.json"));
+    app.run(&ctx, Command::Settings);
+    for label in ["Appearance", "English", "简体中文"] {
+        click_label(&ctx, &mut app, label);
+    }
+    let apply = |app: &mut TerminalApp| {
+        for _ in 0..3 {
+            window_frame(&ctx, app, vec![]);
+        }
+        label_rect(&window_frame(&ctx, app, vec![]), "Apply")
+            .unwrap()
+            .center()
+    };
+    let initial = apply(&mut app);
+    let event = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut from = initial;
+    for (delta, shift) in [
+        (vec2(48., 24.), vec2(48., 24.)),
+        (vec2(-150., -90.), vec2(-14., 0.)),
+    ] {
+        let grip = from + vec2(43., 15.);
+        let to = grip + delta;
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerMoved(grip), event(grip, true)],
+        );
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(to)]);
+        window_frame(&ctx, &mut app, vec![event(to, false)]);
+        from = apply(&mut app);
+        assert_eq!(from - initial, shift);
+        assert_eq!(app.cfg.language, crate::Language::English);
+    }
+    click_label(&ctx, &mut app, "Apply");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.cfg.language, crate::Language::SimplifiedChinese);
+}
+
+#[test]
 fn english_ui_switches_language_on_apply_without_restarting_the_shell() {
     let temp = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk_in(
@@ -281,6 +328,51 @@ fn session_preferences_submenu_opens_both_settings_sheets() {
         }
         app.dialog = None;
     }
+}
+
+#[test]
+fn search_selection_changes_only_the_previous_and_current_provider_icons() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Settings);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(368., 165.));
+    let icons = |app: &mut TerminalApp| {
+        let frame = window_frame(&ctx, app, vec![Event::PointerGone]);
+        [
+            "Google",
+            "Bing",
+            "Github",
+            "Stackoverflow",
+            "Wikipedia",
+            "DuckDuckGo",
+        ]
+        .map(|name| {
+            let point = label_rect(&frame, name).unwrap().left_center() - vec2(14., 0.);
+            frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Mesh(mesh)
+                        if mesh.calc_bounds().size() == vec2(16., 16.)
+                            && mesh.calc_bounds().contains(point) =>
+                    {
+                        Some(mesh.texture_id)
+                    }
+                    _ => None,
+                })
+                .expect(name)
+        })
+    };
+    let initial = icons(&mut app);
+    click_label(&ctx, &mut app, "Bing");
+    let selected = icons(&mut app);
+    assert_ne!(initial[0], selected[0]);
+    assert_ne!(initial[1], selected[1]);
+    assert_eq!(initial[2..], selected[2..]);
+    click_label(&ctx, &mut app, "Google");
+    assert_eq!(initial, icons(&mut app));
 }
 
 #[test]

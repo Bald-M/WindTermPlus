@@ -78,7 +78,11 @@ impl<'a> Menu<'a> {
         );
         if !shortcut.is_empty() {
             let shortcut = crate::ui::command::keys(shortcut);
-            let advance = if plain.is_ascii() { 7.1875 } else { 12. };
+            let advance = if plain.is_ascii() {
+                theme::UI_ADVANCE
+            } else {
+                12.
+            };
             let start = self
                 .shortcut
                 .max(self.inset + advance * plain.chars().count() as f32 + 2.);

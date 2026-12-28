@@ -5,6 +5,7 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, r, "status");
         let y = r.center().y + 0.5;
+        let single_scale = ui.ctx().pixels_per_point() == 1.;
         let main = self
             .desk
             .current(Group::Main)
@@ -49,7 +50,10 @@ impl TerminalApp {
         );
         icons::color_symbol(
             ui,
-            pos2(x - if english { 99. } else { 42. }, y + 0.5),
+            pos2(
+                x - if english { 99. } else { 42. },
+                if single_scale { y.floor() } else { y + 0.5 },
+            ),
             icons::ColorSymbol::Emoji('🔒'),
             ico::LOCK_KEY,
             p.amber,
@@ -93,7 +97,7 @@ impl TerminalApp {
             }
             icons::color_symbol(
                 ui,
-                link.left_center() + vec2(15., 0.),
+                link.left_center() + vec2(15., if single_scale { -0.5 } else { 0. }),
                 icons::ColorSymbol::Emoji('🐛'),
                 ico::BUG,
                 p.amber,

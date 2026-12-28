@@ -2,6 +2,7 @@ use super::*;
 use crate::{Language, TabAction, TabNumbers};
 use controls::Sheet;
 
+mod group;
 mod pages;
 
 impl Sheet<'_> {
@@ -9,32 +10,13 @@ impl Sheet<'_> {
         // A centered caption in the integral-width rectangle provided by the group box.
         let phase = if name.is_ascii() {
             let n = name.len() as f32;
-            ((n * 7.2).floor() - n * 7.1875) * 0.5
+            ((n * 7.2).floor() - theme::ui_width(name)) * 0.5
         } else {
             0.
         };
         self.caption(4. + phase, y + 10., name);
         let r = Rect::from_min_max(self.at(1., y + 20.), self.at(self.width(), end));
-        let ink = if self.p.dark {
-            theme::hex(0x2e2e2e)
-        } else {
-            theme::hex(0xd5d5d5)
-        };
-        if !self.p.dark {
-            self.ui.painter().rect_filled(r, 2., theme::hex(0xe9e9e9));
-        }
-        self.ui
-            .painter()
-            .rect_stroke(r, 2., Stroke::new(1_f32, ink), egui::StrokeKind::Inside);
-        self.ui.painter().rect_stroke(
-            r.shrink(1.),
-            1.,
-            Stroke::new(
-                1_f32,
-                theme::hex(if self.p.dark { 0x1b1b1b } else { 0xe6e6e6 }),
-            ),
-            egui::StrokeKind::Inside,
-        );
+        group::paint(self.ui, r, self.p.dark);
     }
     pub(super) fn pref(&self, x: f32, y: f32) -> Rect {
         self.row(x, y, self.width() - x - 12.)
@@ -59,7 +41,7 @@ fn appearance(s: &mut Sheet<'_>, cfg: &mut Settings) {
         (l.pick("&Window opacity:", "窗口不透明度:(W)"), 98.),
     ] {
         if name.is_ascii() {
-            let width = (name.len() - 1) as f32 * 7.1875;
+            let width = (name.len() - 1) as f32 * theme::UI_ADVANCE;
             controls::label(
                 s.ui,
                 s.at(
@@ -237,6 +219,7 @@ fn local_defaults(s: &mut Sheet<'_>, cfg: &mut Settings) {
         &mut cfg.start_dir,
         true,
         l.pick("Home  ~", "主目录  ~"),
+        None,
     );
 }
 
@@ -316,6 +299,7 @@ pub(in crate::ui::dialogs) fn preferences(
     page: &mut Page,
     error: &str,
     form: &mut AssistantForm,
+    size: egui::Vec2,
 ) {
     let l = Language::current(ui.ctx());
     use Page::*;
@@ -341,11 +325,12 @@ pub(in crate::ui::dialogs) fn preferences(
         (QuickBar, l.pick("Quick Bar", "快捷栏")),
         (Assistant, l.pick("AI Assistant", "AI 助手")),
     ];
-    let height = (ui.ctx().content_rect().height() - 80.).clamp(160., 528.)
-        - if error.is_empty() { 0. } else { 44. };
-    let width: f32 = if l == Language::English { 198. } else { 189. };
+    // Outer margins and footer take 42 pt. The navigation tree receives
+    // one third of each additional point as the centered panel grows.
+    let height = (size.y - 42.).max(160.) - if error.is_empty() { 0. } else { 44. };
+    let width = ((size.x - 9.) / 3.).round();
     let tree = vec2(width.min((ui.available_width() * 0.36).round()), height);
-    columns(ui, p, tree, page, &pages, |ui, page| {
+    columns(ui, p, tree, page, None, &pages, |ui, page| {
         let s = &mut Sheet::new(
             ui,
             p,

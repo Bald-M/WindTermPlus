@@ -1,5 +1,43 @@
 use super::*;
 
+// macOS keeps the main window's two-row shadow when it moves to a 1x
+// screen. Zooming inside the app leaves the backing scale unchanged.
+fn downsampled_menu_shadow(ctx: &egui::Context) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let native = ctx.native_pixels_per_point();
+    let key = egui::Id::new(("menu-shadow", ctx.viewport_id()));
+    let retina = ctx.data_mut(|data| {
+        let seen = data.get_temp_mut_or_default::<bool>(key);
+        *seen |= native == Some(2.);
+        *seen
+    });
+    retina && native == Some(1.) && ctx.pixels_per_point() == 1.
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn menu_shadow_distinguishes_a_cold_start_from_a_display_change() {
+    let ctx = egui::Context::default();
+    for (scale, expected) in [
+        (1., false),
+        (2., false),
+        (1., true),
+        (1., true),
+        (2., false),
+    ] {
+        let mut raw = egui::RawInput::default();
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let _ = ctx.run(raw, |ctx| {
+            assert_eq!(downsampled_menu_shadow(ctx), expected);
+        });
+    }
+}
+
 impl TerminalApp {
     pub(super) fn menubar(&self, ui: &mut Ui, p: Palette, r: Rect, pending: &mut Option<Command>) {
         let lang = self.cfg.language;
@@ -10,14 +48,12 @@ impl TerminalApp {
             p,
             Rect::from_min_size(r.left_bottom() - vec2(0., 1.), vec2(r.width(), 1.)),
         );
-        if p.dark {
-            for (dy, gray) in [(0., 0), (0.5, 15)] {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(r.min + vec2(0., dy), vec2(r.width(), 0.5)),
-                    0.,
-                    egui::Color32::from_gray(gray),
-                );
-            }
+        if downsampled_menu_shadow(ui.ctx()) {
+            let shade = egui::Color32::from_gray(p.panel.r().saturating_sub(26));
+            ui.painter()
+                .rect_filled(r.with_max_y(r.top() + 1.), 0., shade);
+        } else {
+            title_shadow(ui, r, p.panel.r());
         }
         let menus: [(&str, &[(&str, Command)]); 10] = [
             (lang.pick("Session", "会话"), &[]),
@@ -139,7 +175,7 @@ impl TerminalApp {
         let mut x = r.left() + 4.;
         for (n, (label, actions)) in menus.iter().enumerate() {
             let width = if english {
-                (label.len() as f32 * 7.1875).ceil() + 14.
+                (label.len() as f32 * theme::UI_ADVANCE).ceil() + 14.
             } else {
                 37.
             };
@@ -240,7 +276,7 @@ impl TerminalApp {
             if self.focus_mode.active() {
                 ink
             } else {
-                p.muted
+                p.tool_ink()
             },
         );
         if compact {
@@ -274,7 +310,7 @@ impl TerminalApp {
                 145.
             }) - vec2(0., 0.5),
             icons::Symbol::Tunnels,
-            p.muted,
+            p.tool_ink(),
         );
         if compact {
             tunnels.clone().on_hover_text(lang.pick("Tunnels", "隧道"));

@@ -24,6 +24,148 @@ fn address_bar_opens_a_reviewable_connection_without_writing_to_the_pty() {
 }
 
 #[test]
+fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    let start = egui::pos2(894., 682.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for (delta, expected) in [
+        (vec2(35., 13.), vec2(710., 662.)),
+        (vec2(-250., -200.), vec2(640., 636.)),
+        (vec2(262., 56.), vec2(1154., 717.)),
+    ] {
+        app.run(&ctx, Command::Connect);
+        let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+            panic!("expected a new session");
+        };
+        draft.host = "resize.example.test".into();
+        click_label(&ctx, &mut app, "Authentication");
+        for _ in 0..3 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        let end = start + delta;
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerMoved(start), button(start, true)],
+        );
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(end)]);
+        window_frame(&ctx, &mut app, vec![button(end, false)]);
+        let Some(Dialog::Server { draft, form, .. }) = &app.dialog else {
+            panic!("resizing dismissed the dialog");
+        };
+        assert_eq!(draft.host, "resize.example.test");
+        assert_eq!(form.window.requested, expected);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        let name = "Attempt keyboard-interactive authentication";
+        assert!(
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == name && s.clip_rect.contains_rect(t.visual_bounding_rect()))
+            }),
+            "clipped {name} at {expected:?}"
+        );
+        for (from, expanded) in [(expected, true), (vec2(1154., 717.), false)] {
+            let green = egui::pos2(580., 370.) - from * 0.5 + vec2(54., 14.);
+            window_click(&ctx, &mut app, green);
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, vec![]);
+            }
+            let Some(Dialog::Server { form, .. }) = &app.dialog else {
+                panic!("zoom dismissed the dialog");
+            };
+            assert_eq!(form.window.expanded, expanded);
+            let target = if expanded {
+                vec2(1154., 717.)
+            } else {
+                expected
+            };
+            assert_eq!(form.window.visible(ctx.content_rect().size()), target);
+        }
+        click_label(&ctx, &mut app, "Cancel");
+        assert!(app.dialog.is_none());
+        assert!(app.cfg.servers.is_empty());
+    }
+}
+
+#[test]
+fn dragging_in_a_short_viewport_preserves_the_requested_height_after_restore() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    let extent = vec2(950., 440.);
+    for _ in 0..3 {
+        sized_frame(&ctx, &mut app, extent, vec![]);
+    }
+    let out = sized_frame(&ctx, &mut app, extent, vec![]);
+    let grip = label_rect(&out, "Connect").unwrap().center() + vec2(43., 15.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let end = grip + vec2(20., 0.);
+    sized_frame(
+        &ctx,
+        &mut app,
+        extent,
+        vec![Event::PointerMoved(grip), button(grip, true)],
+    );
+    sized_frame(&ctx, &mut app, extent, vec![Event::PointerMoved(end)]);
+    sized_frame(&ctx, &mut app, extent, vec![button(end, false)]);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let Some(Dialog::Server { form, .. }) = &app.dialog else {
+        panic!("resizing dismissed the dialog");
+    };
+    assert_eq!(
+        form.window.visible(ctx.content_rect().size()),
+        vec2(680., 636.)
+    );
+}
+
+#[test]
+fn horizontal_resizing_with_a_validation_error_keeps_the_height() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { error, .. }) = &mut app.dialog else {
+        panic!("expected a new session");
+    };
+    *error = "Invalid port".into();
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let grip = label_rect(&out, "Connect").unwrap().center() + vec2(43., 15.);
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(grip),
+            Event::PointerButton {
+                pos: grip,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    for offset in [10., 18., 26.] {
+        let pos = grip + vec2(offset, 0.);
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+        let Some(Dialog::Server { form, .. }) = &app.dialog else {
+            panic!("resizing dismissed the dialog");
+        };
+        assert_eq!(form.window.requested, vec2(640. + offset * 2., 636.));
+    }
+}
+
+#[test]
 fn connection_form_matches_the_reference_tree_and_requires_a_destination() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::Connect);
@@ -524,6 +666,157 @@ fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() 
         panic!("missing draft")
     };
     assert_eq!(draft.host, "node.test");
+}
+
+#[test]
+fn undo_cannot_copy_an_identity_path_from_a_different_platform() {
+    use crate::connection::Platform;
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    *draft.identity_for(Platform::Mac) = "mac-example".into();
+    *draft.identity_for(Platform::Linux) = "linux-example".into();
+    click_label(&ctx, &mut app, "Authentication");
+    click_label(&ctx, &mut app, "macOS");
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let caption = label_rect(&frame, "Identity file for authentication:").unwrap();
+    window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::End, Modifiers::NONE),
+            Event::Text("-changed".into()),
+        ],
+    );
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert_eq!(draft.identity_for(Platform::Mac), "mac-example-changed");
+    assert_eq!(draft.identity_for(Platform::Linux), "linux-example");
+    // Leave the edit stable for over one second of simulated frame time.
+    for _ in 0..65 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    for tab in ["Linux", "macOS"] {
+        click_label(&ctx, &mut app, tab);
+        assert!(TerminalApp::editing(&ctx));
+        window_frame(&ctx, &mut app, vec![key(Key::Z, Modifiers::COMMAND)]);
+        let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+            panic!("missing editor")
+        };
+        assert_eq!(draft.identity_for(Platform::Linux), "linux-example");
+        let expected = if tab == "Linux" {
+            "mac-example-changed"
+        } else {
+            "mac-example"
+        };
+        assert_eq!(draft.identity_for(Platform::Mac), expected);
+    }
+    click_label(&ctx, &mut app, "Cancel");
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Authentication");
+    click_label(&ctx, &mut app, "macOS");
+    window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+    assert!(TerminalApp::editing(&ctx));
+    window_frame(&ctx, &mut app, vec![key(Key::Z, Modifiers::COMMAND)]);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert!(draft.identity_for(Platform::Mac).is_empty());
+}
+
+#[test]
+fn light_order_list_distinguishes_hover_from_selection() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    theme::setup(&ctx, crate::Theme::Light);
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Ciphers");
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let item = "aes256-ctr";
+    let at = label_rect(&frame, item).unwrap().center();
+    let hovered = window_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+    let ink = |name: &str| {
+        hovered.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == name => {
+                let color = t.galley.job.sections[0].format.color;
+                Some(if color == egui::Color32::PLACEHOLDER {
+                    t.fallback_color
+                } else {
+                    color
+                })
+            }
+            _ => None,
+        })
+    };
+    let p = Palette::new(false);
+    assert_eq!(ink("aes256-gcm@openssh.com"), Some(p.tree_ink()));
+    assert_eq!(ink(item), Some(p.text));
+    window_click(&ctx, &mut app, at);
+    let active = window_frame(&ctx, &mut app, vec![Event::PointerGone]);
+    assert!(active.shapes.iter().any(|shape| matches!(
+        &shape.shape, egui::Shape::Rect(r) if r.rect.contains(at) && r.fill == p.focused_selection()
+    )));
+}
+
+#[test]
+fn authentication_fields_dim_the_tree_and_browse_only_on_the_host() {
+    use crate::connection::Platform;
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Authentication");
+    let selection = |app: &mut TerminalApp| {
+        let frame = window_frame(&ctx, app, vec![Event::PointerGone]);
+        let at = label_rect(&frame, "Authentication").unwrap().center();
+        frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect.height() == 24. && r.rect.contains(at) => {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let active = selection(&mut app);
+    click_label(&ctx, &mut app, "Attempt password authentication");
+    assert_ne!(selection(&mut app), active);
+    for (tab, platform) in [
+        ("macOS", Platform::Mac),
+        ("Linux", Platform::Linux),
+        ("Windows", Platform::Windows),
+    ] {
+        click_label(&ctx, &mut app, tab);
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        if platform != Platform::Mac {
+            assert!(TerminalApp::editing(&ctx), "lost path focus on {tab}");
+        }
+        assert_eq!(
+            label_rect(&frame, "...").is_some(),
+            platform == Platform::HOST
+        );
+        let caption = label_rect(&frame, "Identity file for authentication:").unwrap();
+        window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+        window_frame(&ctx, &mut app, vec![Event::Text(format!("example-{tab}"))]);
+    }
+    click_label(&ctx, &mut app, "Authentication");
+    assert_eq!(selection(&mut app), active);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert_eq!(draft.identity_for(Platform::Mac), "example-macOS");
+    assert_eq!(draft.identity_for(Platform::Linux), "example-Linux");
+    assert_eq!(draft.identity_for(Platform::Windows), "example-Windows");
 }
 
 #[test]

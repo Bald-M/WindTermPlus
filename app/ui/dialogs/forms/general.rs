@@ -7,8 +7,8 @@ fn field_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool) -> Rect {
 
 fn aligned_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool, start: f32) -> Rect {
     let label = name.replace('&', "");
-    let ink = if name == "OneKey:" && s.p.dark {
-        theme::hex(0xff8c00)
+    let ink = if name == "OneKey:" {
+        theme::ONE_KEY_INK
     } else {
         s.p.text
     };
@@ -16,7 +16,7 @@ fn aligned_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool, start: f32) -> Re
         controls::label(
             s.ui,
             s.at(
-                start - 6. - (label.len() as f32 * 7.1875).ceil(),
+                start - 6. - (label.len() as f32 * theme::UI_ADVANCE).ceil(),
                 y + if name == "OneKey:" {
                     11.
                 } else if combo {
@@ -117,12 +117,12 @@ fn groups(
     s.field_background(r);
     let input = r
         .with_max_x(r.right() - 18.)
-        .shrink2(vec2(7., 0.))
+        .shrink2(vec2(if s.p.dark { 7. } else { 5. }, 0.))
         .translate(vec2(0., 0.5));
     let response = s.ui.put(
         input,
         field(group, "")
-            .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
+            .hint_text(RichText::new(hint).color(s.p.line))
             .margin(Margin::ZERO)
             .frame(false)
             .vertical_align(Align::Center)
@@ -192,22 +192,18 @@ fn shell(s: &mut Sheet<'_>, form: &mut ConnectionForm) {
 }
 
 fn reset_mark(s: &Sheet<'_>, reset: egui::Pos2) {
-    let box_rect = Rect::from_center_size(reset, vec2(8., 8.));
-    controls::outline(s.ui, box_rect, s.p.muted);
-    s.ui.painter().line_segment(
-        [box_rect.left_bottom(), box_rect.right_top()],
-        Stroke::new(1_f32, s.p.muted),
-    );
+    icons::draw(s.ui, reset, icons::Symbol::ResetLabel, s.p.tool_ink());
 }
 
 fn group_hint(s: &Sheet<'_>, r: Rect, hint: &str) {
     s.readout(r, "", true);
     clipped(
         s.ui,
-        r.shrink2(vec2(7., 0.)).translate(vec2(0., 0.5)),
+        r.shrink2(vec2(if s.p.dark { 7. } else { 5. }, 0.))
+            .translate(vec2(0., 0.5)),
         hint,
         12.,
-        if s.p.dark { s.p.line } else { s.p.muted },
+        s.p.line,
     );
 }
 
@@ -216,9 +212,9 @@ fn one_key(s: &mut Sheet<'_>, y: f32) {
     s.fixed(key, s.lang.pick("None", "无"), true);
     icons::draw(
         s.ui,
-        key.right_center() - vec2(31., 0.),
+        key.right_center() + vec2(if s.p.dark { -31. } else { -27. }, 0.5),
         icons::Symbol::Settings,
-        s.p.muted,
+        s.p.tool_ink(),
     );
 }
 
@@ -434,6 +430,7 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
         &mut form.directory,
         true,
         if defaults { "" } else { "${HomeDir}" },
+        None,
     );
     s.caption(
         0.,
@@ -458,16 +455,18 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
         true,
     );
     s.caption(0., 224., l.pick("&Environment variables:", "环境变量:"));
-    let env = Rect::from_min_max(s.at(0., 238.), s.at(s.width(), 524.));
+    // The light form starts three points lower. Keep the table footer
+    // aligned with the bottom of the navigation tree in either theme.
+    let bottom = if s.p.dark { 524. } else { 521. };
+    let env = Rect::from_min_max(s.at(0., 238.), s.at(s.width(), bottom));
     controls::property_table(
         s,
         env,
-        (s.width() * 0.495).round(),
         [l.pick("Variable", "变量"), l.pick("Value", "值")],
         false,
     );
     s.explain(
-        Rect::from_min_max(s.at(0., 239.), s.at(s.width(), 524.)),
+        env,
         l.pick("Inherited from the local shell.", "继承本地 Shell 环境。"),
     );
 }
@@ -506,10 +505,10 @@ pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
             s.divider(label, label.right() - offset);
         }
         reset_mark(s, label.right_center() - vec2(49., 0.));
-        s.ui.painter().rect_filled(
-            Rect::from_center_size(label.right_center() - vec2(15., 0.), vec2(8., 8.)),
-            0.,
-            theme::hex(0x00ced1),
+        icons::session::paint(
+            s.ui,
+            label.right_center() - vec2(15., 0.),
+            crate::SessionIcon::DEFAULT,
         );
         let group = field_row(s, y + 59., l.pick("&Group:", "分组:(G)"), true);
         group_hint(s, group, l.pick("[nesting groups] a>b>c", "会话分组"));

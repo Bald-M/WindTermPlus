@@ -50,7 +50,7 @@ pub(super) fn bell(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         0.,
         159.,
         l.pick(
-            "Ignore bells received more than once within:",
+            "&Ignore bells received more than once within:",
             "忽略以下时间内的重复响铃:",
         ),
     );
@@ -186,7 +186,7 @@ pub(super) fn security(s: &mut Sheet<'_>) {
         s.caption(0., y, title);
         for (i, name) in [
             l.pick("&Ask", "询问"),
-            l.pick("&Allow", "允许"),
+            l.pick("A&llow", "允许"),
             l.pick("&Forbid", "禁止"),
         ]
         .into_iter()
@@ -327,7 +327,7 @@ pub(super) fn window(
     s.caption(
         0.,
         218.,
-        l.pick("Roll the &mouse wheel to scroll:", "滚动鼠标滚轮时滚动:"),
+        l.pick("Roll the mouse wheel to scroll:", "滚动鼠标滚轮时滚动:"),
     );
     s.fixed(s.row(0., 232., s.width()), "1", false);
     s.arrows(s.row(0., 232., s.width()));
@@ -352,7 +352,7 @@ pub(super) fn window(
     );
     s.check(
         336.,
-        l.pick("Change the &tab title", "更改标签标题"),
+        l.pick("&Change the tab title", "更改标签标题"),
         &mut o.follow_title,
     );
 }
@@ -363,7 +363,7 @@ pub(super) fn selection(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         .separators
         .clone()
         .unwrap_or_else(|| TerminalOptions::WORD_SEPARATORS.into());
-    s.caption(0., 17., l.pick("Word &Separators:", "单词分隔符:"));
+    s.caption(0., 17., l.pick("&Word Separators:", "单词分隔符:"));
     if s.edit(s.row(0., 31., s.width()), &mut value, "", false)
         .changed()
     {

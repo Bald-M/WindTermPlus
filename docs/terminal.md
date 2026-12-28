@@ -45,6 +45,8 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 ![外观设置中展开的语言菜单](images/language.png)
 
+拖动偏好设置窗口的右下角可调整大小。窗口保持居中，两侧栏随宽度调整。主窗口空间充足时，最小尺寸为 576 × 570 点。调整大小不会应用或丢弃草稿，关闭后再次打开会恢复初始尺寸。
+
 默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」调整字号。
 
 在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时还可以在主区打开最多四个本地 Shell。启动设置不会自动连接远程主机。
@@ -52,7 +54,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 ### 工作区
 
 - 左上「资源管理器」列出主区打开的窗格。右上「会话」可按标签、主机、分组或描述筛选已保存的连接，也能筛选本机 Shell。单击分组可以折叠或展开。双击标签重命名，右键可复制会话或关闭标签。复制会话会按相同配置启动新进程。
-- 左下「文件管理器」从当前本地会话的启动目录开始浏览。双击目录进入，双击文件将带引号的路径插入该会话。可点列标题排序，水平滚动查看修改时间和大小。终端内的 `cd` 不会改变这里的目录。
+- 左下「文件管理器」从当前本地会话的启动目录开始浏览。双击目录进入，双击文件将带引号的路径插入该会话。水平滚动可查看名称、修改时间、类型、大小和权限，点击列标题排序。目录始终排在文件前面。Unix 系统显示文件类型和权限位，Windows 显示只读状态。终端内的 `cd` 不会改变这里的目录。
 - 右下「历史命令」从当前终端最近 200 行的可见回显识别常见提示符，单击条目可定位。自定义提示符可能无法识别。命令和下一条提示符都在可见区时，可点击行号旁的方框折叠或展开输出。搜索命中折叠行会自动展开。
 - 「查看」可开关行号和时间戳，窄分屏会自动让出边栏空间。时间戳记录应用观察到该行内容的本机时间，不能作为远端执行日志。
 - 右上角布局菜单可重新打开被关闭的窗格。「专注模式」可以临时改变全屏、置顶、工具栏和窗格的可见性，退出后恢复原布局。
@@ -169,13 +171,15 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使
 
 ![新建会话窗口中的 SSH 参数、分组、描述和 SFTP 开关](images/connection.png)
 
+拖动 **New Session** 右下角可以调整大小。初始尺寸和拖动下限都为 640 × 636 点。主窗口空间不足时，左右两栏可以分别滚动。点击左上角的绿色按钮可放大或还原。进入默认设置再返回时保留当前草稿和窗口大小，关闭后再次新建会话会恢复初始大小。
+
 ### 高级设置
 
 在右侧会话树中右键点击已保存的连接，选择 **Property** 或按 `⌥Return` 编辑配置。点击 **Label** 右侧的图标可选择颜色、形状或系统标志。点击 **Save** 写入，**Cancel** 放弃。**Session → Preferences → Session Settings...** 仅在当前连接能唯一匹配已保存的配置时可用。
 
 右键菜单的 **Open** 可以选择 SSH 或 SFTP，**Duplicate** 生成可编辑的副本，**Move To...** 定位到分组输入框。保存后副本或新分组才会写入配置。**Remove** 会要求确认，**Import** 暂不可用。
 
-在 **SSH → Authentication** 可分别填写 macOS、Linux 和 Windows 的身份文件路径。macOS 版本连接时只使用 macOS 一栏。**View** 查看三个路径，**Clear** 确认后只清空当前草稿的路径，磁盘文件保持不变。取消勾选认证方式会通知 OpenSSH 禁用对应方式。勾选时仍遵循系统客户端的支持情况和已有 SSH 配置。主机指纹由系统 OpenSSH 核验。
+在 **SSH → Authentication** 可分别填写 macOS、Linux 和 Windows 的身份文件路径。应用只在所在系统的标签中显示文件选择按钮，连接时使用该标签中的路径。其他平台的路径可以直接输入或粘贴。**View** 查看三个路径，**Clear** 确认后只清空当前草稿的路径，磁盘文件保持不变。取消勾选认证方式会通知 OpenSSH 禁用对应方式。勾选时仍遵循系统客户端的支持情况和已有 SSH 配置。主机指纹由系统 OpenSSH 核验。
 
 ![已保存会话的认证页，使用示例文件路径](images/authentication.png)
 
@@ -231,7 +235,7 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in ai ai-light auth edit defaults advanced protocols settings localized compact white mixed; do
+for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light engines engines-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```
@@ -240,7 +244,26 @@ done
 
 `ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings` 遍历 20 个偏好设置页面。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
-应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。中文、组合字符、输入法预编辑和其他缩放倍率由 egui 处理。不同系统版本的原生图标、字形和窗口合成可能有细微差异。
+### 界面像素核对
+
+在 1× 和 2× 的显示器上分别运行桌面示例，按截图的原始尺寸逐通道比较。先对齐主题、活动标签、焦点和会话标记，再核对圆角。记录截图的色彩配置和是否包含原生窗口阴影。Display P3 与 sRGB 下的蓝色按钮需要转换到同一色彩空间后再比较。原生窗口单独截取时，边缘含透明像素，整窗实拍则包含后方界面的颜色。比较这两类截图时要单独记录透明区域。身份文件一律使用示例路径。
+
+- `edit-auth.png` 和 `edit-auth-active.png` 分别在主区为空和打开本地标签时展示同一张属性页。检查按钮边框、渐变、快捷键下划线以及四个角的透色。
+- `icon-picker.png` 展示完整图标面板。核对彩色标记、预设图标和选中状态。
+- `protocols` 和 `protocols-light` 在 Shell → Process 页分别保存 `v-process.png`、`white-process.png`。核对空环境变量表的分栏线、加号以及禁用的减号和修改按钮。
+- `engines` 和 `engines-light` 分别在深色和浅色主题下打开搜索引擎列表，依次选中六行，再回到首行。初始画面为 `engines.png` 和 `white-engines.png`。切换后的文件名以 `engine-0.png` 至 `engine-5.png` 表示选中行，浅色文件带 `white-` 前缀。核对表头渐变、图标的半透明边缘、网址中的双斜杠和省略号。此示例不会发送搜索请求。
+- `buttons` 和 `buttons-light` 分别在深色和浅色主题下悬停标题栏按钮，再按住「取消」和「编辑默认设置」并移到按钮外松开。检查关闭与缩放图标、悬停渐变、按下时的实色和松开后保留的焦点边框。随后核对勾选认证方式、切换平台、点击路径输入框和返回 macOS 时的导航选中行、文件选择按钮与输入框描边。
+- `white-general.png`、`white-bell.png` 和 `white-ssh.png` 分别用于检查浅色主题的开关、单选框和展开箭头。`white-logging.png`、`white-ciphers.png` 和 `white-x11.png` 用于核对禁用控件、列表选中行和边缘灰度。`white-preferences-resized.png` 和 `white-resized.png` 展示拖动偏好设置和新建会话窗口右下角后的结果。
+
+应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。界面文字按字体中每个字形的前进宽度排版，连字符和小写 `f` 比其他 ASCII 字形多一个字体单位。终端仍按固定列宽定位。新建窗口标题使用系统标题字体。正文中的中文、组合字符和输入法预编辑由 egui 处理。
+
+[图标资源](../assets/icons/)和[圆角资源](../assets/ui/)按原版在隔离测试环境中的渲染结果校准。文件名中的尺寸为设备像素。`.a8` 按行保存覆盖率，`.ga8` 按像素保存预乘灰度和透明度。复选框、单选框与开关、工具栏和标记的排列见 [icons.rs](../app/ui/icons.rs)、[choice.rs](../app/ui/icons/choice.rs) 和 [toolbar.rs](../app/ui/icons/toolbar.rs)。预设图标使用透明 PNG，窗口按钮使用预乘透明度的 RGBA。圆角的四个方向分别采样，标题高光和深色属性页外沿单独合成。按钮根据宽度拉伸渐变中段，两端保持原有曲线。不同系统版本、缩放倍率和背后窗口内容仍可能影响最终颜色。
+
+搜索引擎的[两组图标](../app/ui/icons/engines.rs)取自原版主题的 `images/logo.svg`。`engines-16.rgba` 和 `engines-32.rgba` 按列表顺序分别保存六枚普通图标和六枚选中图标，使用预乘 RGBA。先着色再缩小，以保留边缘覆盖率。
+
+网址中 `://` 的[双斜杠](../assets/fonts/url-slashes.a8)和权限列中[连续的连字符](../assets/fonts/dashes.a8)使用单独的字形蒙版。蒙版由 Core Text 按原版主题的 Roboto Mono 字形生成，包含 1× 和 2× 下的整像素、半像素两种起笔位置。该字体由 Google Inc. 制作，Ilya Skriblovsky 加入源自 Fira Code（© 2015 Nikita Prokopov）的编程连字。应用内嵌的常规字体文件保持不变。
+
+工作区的 Shell、历史命令和快捷栏图标在 1× 与 2× 下分别保留边缘采样。预乘 RGBA 资源保留彩色描边在不同背景下的亮度。macOS 文件图标按扩展名和执行权限向 AppKit 查询，查询时只传文件类型。普通文档将 64 像素的图标缩到 32 像素，可执行文件使用 32 点图标的单倍版本。系统版本和文件类型关联会影响图标。文件列表中的类型名称取自[常见扩展名映射](../app/ui/files/attributes.rs)，未知类型显示扩展名。
 
 ## 源码入口
 

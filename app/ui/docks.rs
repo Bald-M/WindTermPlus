@@ -186,6 +186,7 @@ impl TerminalApp {
     ) {
         if self.docks.layout.bottom {
             let lower = if self.docks.layout.expanded {
+                rule(ui, p, top(&mut rect, 1.));
                 rect
             } else {
                 let mut ratio = 1. - self.docks.height;
@@ -289,6 +290,7 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
         let y = bar.center().y;
+        let divider = (!p.dark).then(|| top(&mut rect, 1.));
         let sender_width = if lang == crate::Language::English {
             93.
         } else {
@@ -314,19 +316,34 @@ impl TerminalApp {
         ] {
             let area = Rect::from_min_size(bar.min + vec2(offset, 0.), vec2(w, bar.height()));
             let response = hit(ui, area, label);
-            ui.painter().rect_filled(
-                area,
-                0.,
-                if sender != self.docks.layout.sending || response.hovered() {
-                    p.inactive_tab
-                } else {
-                    p.tab()
-                },
+            let inactive = sender != self.docks.layout.sending || response.hovered();
+            let fill = match (inactive, p.dark) {
+                (true, false) => theme::hex(0xdcdcdc),
+                (true, true) => p.inactive_tab,
+                _ => p.tab(),
+            };
+            ui.painter().rect_filled(area, 0., fill);
+            if let Some(divider) = divider {
+                if inactive {
+                    rule(ui, p, area.with_min_x(area.right() - 1.));
+                }
+                if sender != self.docks.layout.sending {
+                    rule(
+                        ui,
+                        p,
+                        divider.with_min_x(area.left()).with_max_x(area.right()),
+                    );
+                }
+            }
+            let label_y = if p.dark { 0. } else { 0.5 };
+            marker(
+                ui,
+                area.left_center() + vec2(14.5, if p.dark { -0.5 } else { 0.5 }),
+                color,
             );
-            marker(ui, area.left_center() + vec2(14.5, -0.5), color);
             text(
                 ui,
-                area.left_center() + vec2(27., 0.),
+                area.left_center() + vec2(27., label_y),
                 Align2::LEFT_CENTER,
                 label,
                 12.,
@@ -337,11 +354,11 @@ impl TerminalApp {
             }
         }
         let glyph = if self.docks.layout.expanded {
-            ico::CARET_DOWN
+            icons::Symbol::Restore
         } else {
-            ico::CARET_UP
+            icons::Symbol::Expand
         };
-        if tool(
+        if symbol_tool(
             ui,
             p,
             pos2(bar.right() - 48., y),
@@ -395,10 +412,11 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, panel as usize);
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
-        let title_width = match panel {
-            Panel::Explorer | Panel::Files => 106.,
-            Panel::Sessions => 71.,
-            Panel::History => 94.,
+        let title = panel.label(lang);
+        let title_width = if title.is_ascii() {
+            48. + (title.len() as f32 * theme::UI_ADVANCE).ceil()
+        } else {
+            48. + (title.chars().count() as f32 * 11.5).round()
         };
         ui.painter().rect_filled(
             Rect::from_min_size(bar.min, vec2(title_width, bar.height())),
@@ -410,7 +428,7 @@ impl TerminalApp {
             ui,
             bar.left_center() + vec2(27., 0.),
             Align2::LEFT_CENTER,
-            panel.label(lang),
+            title,
             12.,
             p.text,
         );
@@ -465,7 +483,7 @@ impl TerminalApp {
             let more = tool(
                 ui,
                 p,
-                filter.right_center() + vec2(14., 0.),
+                filter.right_center() + vec2(15., 1.),
                 ico::DOTS_THREE_VERTICAL,
                 lang.pick("More", "更多"),
                 14.,
@@ -505,13 +523,17 @@ impl TerminalApp {
             &mut self.docks.filters[panel as usize],
             lang.pick("Filter", "筛选"),
         );
-        let filter = self.docks.filters[panel as usize].trim().to_lowercase();
-        let body = &mut sub_ui(ui, rect, "list");
-        body.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let main = self
             .desk
             .current(Group::Main)
             .map(|t| &self.desk.panes[&t.active]);
+        if panel == Panel::Explorer && main.is_some() {
+            // The explorer list begins just below its shorter filter.
+            rect.min.y = (filter.bottom() + 1.).min(rect.bottom());
+        }
+        let filter = self.docks.filters[panel as usize].trim().to_lowercase();
+        let body = &mut sub_ui(ui, rect, "list");
+        body.spacing_mut().item_spacing = egui::Vec2::ZERO;
         if panel == Panel::Sessions || (panel == Panel::History && main.is_some()) {
             body.painter().rect_filled(rect, 0., p.canvas);
         }
@@ -535,22 +557,40 @@ impl TerminalApp {
             );
             return;
         }
-        body.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_width: 8.,
-            ..egui::style::ScrollStyle::solid()
-        };
-        if p.dark {
-            body.visuals_mut().widgets.inactive.bg_fill = theme::hex(0x454545);
-            body.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+        dock_scrollbars(body, p);
+        if panel == Panel::Sessions {
+            let count_id = body.make_persistent_id("session-rows");
+            let count = body
+                .data(|d| d.get_temp::<usize>(count_id))
+                .unwrap_or_default();
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .min_scrolled_height(0.)
+                .show_viewport(body, |ui, view| {
+                    // Filtering and collapsing groups change the row count.
+                    // Measure the actual list, including partial rows.
+                    let y = DockScroll::rows(view.height(), count).offset(view.top());
+                    let area = rect
+                        .with_min_y(rect.top() - y)
+                        .with_max_x(rect.left() + view.width());
+                    let rows = &mut sub_ui(ui, area, "sessions");
+                    self.sessions(rows, p, &filter, pending);
+                    let n = (rows.min_size().y / ROW_HEIGHT).round() as usize;
+                    if n != count {
+                        ui.data_mut(|d| d.insert_temp(count_id, n));
+                        ui.ctx().request_repaint();
+                    }
+                    ui.set_height(DockScroll::rows(view.height(), n).extent);
+                });
+            return;
         }
         ScrollArea::vertical()
             .stick_to_bottom(panel == Panel::History)
             .auto_shrink([false, false])
             .show(body, |ui| match panel {
                 Panel::Explorer => self.explorer(ui, p, &filter, pending),
-                Panel::Sessions => self.sessions(ui, p, &filter, pending),
                 Panel::History => self.history(ui, p, &filter),
-                Panel::Files => unreachable!(),
+                Panel::Sessions | Panel::Files => unreachable!(),
             });
     }
 }
@@ -562,14 +602,23 @@ pub(super) fn filter_edit(
     value: &mut String,
     hint: &str,
 ) -> egui::Response {
-    let hint = egui::RichText::new(hint).color(if p.dark { theme::hex(0x444444) } else { p.text });
+    let hint = egui::RichText::new(hint).color(p.line);
     let response = ui.place(
         rect,
         egui::TextEdit::singleline(value)
             .hint_text(hint)
             .frame(false)
             .desired_width(rect.width())
-            .margin(egui::Margin::symmetric(4, 3))
+            .margin(if p.dark {
+                egui::Margin::symmetric(4, 3)
+            } else {
+                egui::Margin {
+                    left: 4,
+                    right: 4,
+                    top: 6,
+                    bottom: 0,
+                }
+            })
             .char_limit(1024),
     );
     let color = if response.has_focus() {
