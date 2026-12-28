@@ -3,7 +3,6 @@ use crate::language::UiError;
 use egui::{Align2, Rect, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod attributes;
 mod footer;
