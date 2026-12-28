@@ -161,6 +161,10 @@ pub(super) fn authentication(
     let extra = if p.dark { 0. } else { 3. };
     let after = if p.dark { 0. } else { -2. };
     let before = form.platform;
+    let previous = sheet.ui.make_persistent_id(("identity", before as usize));
+    let focused = sheet
+        .ui
+        .memory(|m| m.has_focus(previous) || m.had_focus_last_frame(previous));
     platforms(sheet, &mut form.platform, 204., 309. + after);
     sheet.caption(
         10.,
@@ -169,13 +173,23 @@ pub(super) fn authentication(
     );
     let identity = sheet.row(10., 260. + extra, sheet.width() - 20.);
     let path = draft.identity_for(form.platform);
+    // Each platform owns its cursor and undo stack for this draft only.
+    let slot = form.platform as usize;
+    let id = sheet.ui.make_persistent_id(("identity", slot));
+    if !form.identity_visited[slot] {
+        sheet
+            .ui
+            .ctx()
+            .data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
+        form.identity_visited[slot] = true;
+    }
     let editor = if form.platform == Platform::HOST {
-        sheet.path_with_hint(identity, path, false, "")
+        sheet.path_with_hint(identity, path, false, "", Some(id))
     } else {
         // A local file picker cannot resolve paths on another platform.
-        sheet.edit(identity, path, "", false)
+        sheet.edit_with_id(identity, path, "", false, Some(id))
     };
-    if before != form.platform && editor.lost_focus() {
+    if before != form.platform && focused {
         editor.request_focus();
     }
     sheet.caption(

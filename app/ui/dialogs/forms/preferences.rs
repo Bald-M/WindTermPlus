@@ -219,6 +219,7 @@ fn local_defaults(s: &mut Sheet<'_>, cfg: &mut Settings) {
         &mut cfg.start_dir,
         true,
         l.pick("Home  ~", "主目录  ~"),
+        None,
     );
 }
 

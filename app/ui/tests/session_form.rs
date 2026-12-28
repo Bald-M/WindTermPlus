@@ -25,12 +25,7 @@ fn address_bar_opens_a_reviewable_connection_without_writing_to_the_pty() {
 
 #[test]
 fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        std::env::temp_dir(),
-        crate::Language::English,
-    );
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
     let start = egui::pos2(894., 682.);
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -99,12 +94,7 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
 
 #[test]
 fn dragging_in_a_short_viewport_preserves_the_requested_height_after_restore() {
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        std::env::temp_dir(),
-        crate::Language::English,
-    );
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
     app.run(&ctx, Command::Connect);
     let extent = vec2(950., 440.);
     for _ in 0..3 {
@@ -141,12 +131,7 @@ fn dragging_in_a_short_viewport_preserves_the_requested_height_after_restore() {
 
 #[test]
 fn horizontal_resizing_with_a_validation_error_keeps_the_height() {
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        std::env::temp_dir(),
-        crate::Language::English,
-    );
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
     app.run(&ctx, Command::Connect);
     let Some(Dialog::Server { error, .. }) = &mut app.dialog else {
         panic!("expected a new session");
@@ -684,14 +669,76 @@ fn session_editor_can_switch_between_local_and_remote_without_losing_the_host() 
 }
 
 #[test]
+fn undo_cannot_copy_an_identity_path_from_a_different_platform() {
+    use crate::connection::Platform;
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    *draft.identity_for(Platform::Mac) = "mac-example".into();
+    *draft.identity_for(Platform::Linux) = "linux-example".into();
+    click_label(&ctx, &mut app, "Authentication");
+    click_label(&ctx, &mut app, "macOS");
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let caption = label_rect(&frame, "Identity file for authentication:").unwrap();
+    window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key(Key::End, Modifiers::NONE),
+            Event::Text("-changed".into()),
+        ],
+    );
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert_eq!(draft.identity_for(Platform::Mac), "mac-example-changed");
+    assert_eq!(draft.identity_for(Platform::Linux), "linux-example");
+    // Leave the edit stable for over one second of simulated frame time.
+    for _ in 0..65 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    for tab in ["Linux", "macOS"] {
+        click_label(&ctx, &mut app, tab);
+        assert!(TerminalApp::editing(&ctx));
+        window_frame(&ctx, &mut app, vec![key(Key::Z, Modifiers::COMMAND)]);
+        let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+            panic!("missing editor")
+        };
+        assert_eq!(draft.identity_for(Platform::Linux), "linux-example");
+        let expected = if tab == "Linux" {
+            "mac-example-changed"
+        } else {
+            "mac-example"
+        };
+        assert_eq!(draft.identity_for(Platform::Mac), expected);
+    }
+    click_label(&ctx, &mut app, "Cancel");
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "Authentication");
+    click_label(&ctx, &mut app, "macOS");
+    window_click(&ctx, &mut app, caption.center() + vec2(0., 26.));
+    assert!(TerminalApp::editing(&ctx));
+    window_frame(&ctx, &mut app, vec![key(Key::Z, Modifiers::COMMAND)]);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("missing editor")
+    };
+    assert!(draft.identity_for(Platform::Mac).is_empty());
+}
+
+#[test]
 fn authentication_fields_dim_the_tree_and_browse_only_on_the_host() {
     use crate::connection::Platform;
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        std::env::temp_dir(),
-        crate::Language::English,
-    );
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
     app.run(&ctx, Command::Connect);
     click_label(&ctx, &mut app, "Authentication");
     let selection = |app: &mut TerminalApp| {

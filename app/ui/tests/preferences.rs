@@ -54,12 +54,7 @@ fn switching_language_translates_the_existing_launch_error_without_retrying() {
 #[test]
 fn preference_grip_resizes_about_the_center_and_keeps_the_language_draft() {
     let temp = tempfile::tempdir().unwrap();
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        temp.path().into(),
-        crate::Language::English,
-    );
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
     app.path = Some(temp.path().join("settings.json"));
     app.run(&ctx, Command::Settings);
     for label in ["Appearance", "English", "简体中文"] {

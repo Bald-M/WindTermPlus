@@ -257,6 +257,16 @@ impl<'a> Sheet<'a> {
         enabled && response.clicked()
     }
     pub fn edit(&mut self, r: Rect, val: &mut String, hint: &str, focus: bool) -> Response {
+        self.edit_with_id(r, val, hint, focus, None)
+    }
+    pub fn edit_with_id(
+        &mut self,
+        r: Rect,
+        val: &mut String,
+        hint: &str,
+        focus: bool,
+        id: Option<egui::Id>,
+    ) -> Response {
         self.field_background(r);
         let hint = RichText::new(hint).color(self.p.line);
         let field = field(val, "")
@@ -267,6 +277,11 @@ impl<'a> Sheet<'a> {
             .vertical_align(Align::Center)
             .min_size(vec2(0., r.height()))
             .desired_width(r.width() - 10.);
+        let field = if let Some(id) = id {
+            field.id(id)
+        } else {
+            field
+        };
         let layer = self.ui.layer_id();
         let first = self
             .ui
@@ -296,11 +311,12 @@ impl<'a> Sheet<'a> {
         val: &mut String,
         folder: bool,
         hint: &str,
+        id: Option<egui::Id>,
     ) -> Response {
         self.field_background(r);
         let divider = r.right() - 32.;
         let field = r.with_max_x(divider);
-        let edit = self.edit(field, val, hint, false);
+        let edit = self.edit_with_id(field, val, hint, false, id);
         self.ui.painter().rect_filled(
             field.with_min_x(divider - 1.).shrink2(vec2(0., 1.)),
             0.,

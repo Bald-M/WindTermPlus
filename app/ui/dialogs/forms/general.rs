@@ -430,6 +430,7 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
         &mut form.directory,
         true,
         if defaults { "" } else { "${HomeDir}" },
+        None,
     );
     s.caption(
         0.,
