@@ -17,6 +17,8 @@ struct Tile {
     cell: Cell,
     fg: Color32,
     bg: Color32,
+    /// The underline of an address.
+    line: Option<Color32>,
 }
 
 struct Screen {
@@ -69,7 +71,8 @@ impl Screen {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if c.flags.contains(Flags::DIM) {
-                fg = fg.lerp_to_gamma(bg, 0.35);
+                let [r, g, b, _] = fg.to_array();
+                fg = Color32::from_rgb(r / 2, g / 2, b / 2);
             }
             if selected {
                 bg = hex(0x0065e0);
@@ -81,6 +84,7 @@ impl Screen {
                 cell: c.clone(),
                 fg,
                 bg,
+                line: None,
             });
         }
         Self {
@@ -177,6 +181,7 @@ impl Metrics {
 
 mod lines;
 mod pointer;
+mod syntax;
 
 const SCROLLBAR: f32 = 18.;
 
@@ -284,18 +289,17 @@ pub fn show(
     };
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
-    let track_inset = if display.preferences.show_wrap && observed.iter().any(|line| line.wraps) {
-        9.
-    } else {
-        1.
-    };
-    let view = lines::draw(ui, &mut screen, observed, m, rect, &display, live);
+    let view = lines::draw(ui, &mut screen, observed, m, rect, &display);
     s.lines.sources = view.sources;
     let point = screen.cursor.point;
     let row = view.cursor_row;
-    let visible = (0..m.rows as i32).contains(&row) && live;
+    let visible = (0..m.rows as i32).contains(&row);
     let cursor = m.rect(point.column.0, row.max(0) as usize, false);
-    s.caret = if visible { cursor } else { Rect::NOTHING };
+    s.caret = if visible && live {
+        cursor
+    } else {
+        Rect::NOTHING
+    };
     let mut shape = screen.cursor.shape;
     if !visible {
         shape = CursorShape::Hidden;
@@ -324,7 +328,9 @@ pub fn show(
     }
     match shape {
         CursorShape::Block => {
-            paint.rect_filled(cursor, 0., screen.caret);
+            // At one pixel per point its fractional sides are blended.
+            let block = egui::epaint::RectShape::filled(cursor, 0., screen.caret);
+            paint.add(block.with_round_to_pixels(ui.ctx().pixels_per_point() != 1.));
         }
         CursorShape::Beam => {
             paint.rect_filled(
@@ -366,15 +372,21 @@ pub fn show(
         } else {
             t.fg
         };
+        if let Some(ink) = t.line {
+            let line =
+                Rect::from_x_y_ranges(cell.x_range(), cell.bottom() - 2. ..=cell.bottom() - 1.);
+            paint.rect_filled(line, 0., ink);
+        }
+        if flags.contains(Flags::WIDE_CHAR)
+            && super::icons::terminal_emoji(&paint, cell, t.cell.c, font.size)
+        {
+            continue;
+        }
         if t.cell.c != ' ' {
             let italic = flags.contains(Flags::ITALIC);
-            let layout = || {
-                let mut text = t.cell.c.to_string();
-                if let Some(z) = t.cell.zerowidth() {
-                    text.extend(z);
-                }
+            let layout = |c: char| {
                 let job = egui::text::LayoutJob::single_section(
-                    text,
+                    c.into(),
                     egui::TextFormat {
                         font_id: font.clone(),
                         italics: italic,
@@ -383,18 +395,23 @@ pub fn show(
                 );
                 paint.layout_job(job)
             };
-            let glyph = if t.cell.zerowidth().is_some() {
-                layout()
-            } else {
+            let mut glyph = |c| {
                 glyphs
-                    .entry((t.cell.c, italic))
-                    .or_insert_with(layout)
+                    .entry((c, italic))
+                    .or_insert_with(|| layout(c))
                     .clone()
             };
-            let origin = pos2(cell.left(), cell.center().y - glyph.size().y * 0.5);
-            if flags.contains(Flags::BOLD) {
-                paint.galley_with_override_text_color(origin + vec2(0.5, 0.), glyph.clone(), fg);
+            // Marks go over the letter, whatever advance their font gives them.
+            for mark in t.cell.zerowidth().unwrap_or_default() {
+                let mark = glyph(*mark);
+                let origin = pos2(
+                    cell.center().x - mark.mesh_bounds.center().x,
+                    cell.center().y - mark.size().y * 0.5,
+                );
+                paint.galley_with_override_text_color(origin, mark, fg);
             }
+            let glyph = glyph(t.cell.c);
+            let origin = pos2(cell.left(), cell.center().y - glyph.size().y * 0.5);
             paint.galley_with_override_text_color(origin, glyph, fg);
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
@@ -404,7 +421,9 @@ pub fn show(
             }
         }
         if flags.contains(Flags::STRIKEOUT) {
-            paint.hline(cell.x_range(), cell.center().y, Stroke::new(1.0_f32, fg));
+            let y = cell.center().y;
+            let line = Rect::from_x_y_ranges(cell.x_range(), y..=y + 1.);
+            paint.rect_filled(line, 0., fg.gamma_multiply(0.6));
         }
     }
     if let Some(ghost) = &display.ghost
@@ -475,14 +494,11 @@ pub fn show(
             rect.top() + (rect.height() - height) * (1. - screen.offset as f32 / history as f32);
         paint.rect_filled(
             Rect::from_min_size(
-                pos2(m.area.right() + track_inset, y),
-                vec2(
-                    (rect.right() - m.area.right() - track_inset - 1.).max(1.),
-                    height,
-                ),
+                pos2(m.area.right() + 1., y),
+                vec2((rect.right() - m.area.right() - 2.).max(1.), height),
             ),
             0.,
-            if p.dark { hex(0x454545) } else { hex(0xc6c6c6) },
+            if p.dark { hex(0x454545) } else { hex(0xafafaf) },
         );
     }
     response

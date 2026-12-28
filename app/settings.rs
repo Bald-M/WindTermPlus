@@ -135,6 +135,22 @@ impl Settings {
         Ok(config)
     }
 
+    /// Applies the changes made to the sessions since `previous` to `stored`.
+    pub(crate) fn merge_servers(&mut self, previous: &Self, stored: Vec<Server>) {
+        if stored == previous.servers {
+            return;
+        }
+        let (old, new) = (&previous.servers, &self.servers);
+        let kept = |server: &Server| !old.contains(server) || new.contains(server);
+        let mut servers: Vec<_> = stored.into_iter().filter(kept).collect();
+        for server in new {
+            if !old.contains(server) && !servers.contains(server) {
+                servers.push(server.clone());
+            }
+        }
+        self.servers = servers;
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let lang = self.language;
         with_write_lock(path, unsaved_settings, || {
@@ -258,6 +274,23 @@ pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_of_another_window_survive_a_save() {
+        let named = |name: &str| Server {
+            name: name.into(),
+            ..Default::default()
+        };
+        let before = Settings {
+            servers: vec![named("a"), named("b")],
+            ..Default::default()
+        };
+        let mut next = before.clone();
+        next.servers = vec![named("b"), named("mine")];
+        next.merge_servers(&before, vec![named("a"), named("b"), named("theirs")]);
+        let names: Vec<_> = next.servers.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["b", "theirs", "mine"]);
+    }
 
     #[test]
     fn new_and_existing_profiles_default_to_english_and_remember_chinese() {

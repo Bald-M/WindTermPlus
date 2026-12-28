@@ -9,6 +9,7 @@ mod input;
 mod preferences;
 mod sender;
 mod session_form;
+mod tabs;
 mod terminal;
 mod workspace;
 

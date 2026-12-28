@@ -96,14 +96,14 @@ impl Native {
         file.append(&Standard::separator())?;
         add(
             &file,
-            lang.pick("Split Vertically", "左右分屏"),
+            lang.pick("Split Horizontally", "左右分屏"),
             Split(Axis::Across),
             Some(KeyD),
             false,
         )?;
         add(
             &file,
-            lang.pick("Split Horizontally", "上下分屏"),
+            lang.pick("Split Vertically", "上下分屏"),
             Split(Axis::Down),
             Some(KeyD),
             true,
@@ -191,6 +191,13 @@ impl Native {
         )?;
         add(
             &view,
+            lang.pick("Toggle Menu Bar", "切换窗口内菜单栏"),
+            ToggleMenu,
+            None,
+            false,
+        )?;
+        add(
+            &view,
             lang.pick("Focus Mode", "专注模式"),
             FocusMode,
             Some(KeyF),
@@ -248,6 +255,13 @@ impl Native {
             lang.pick("Keyboard Shortcuts", "键盘快捷键"),
             Command::Help,
             Some(Slash),
+            false,
+        )?;
+        add(
+            &help,
+            lang.pick("WindTerm Project", "WindTerm 项目"),
+            Project,
+            None,
             false,
         )?;
         menu.append_items(&[&app, &file, &edit, &view, &window, &help])?;

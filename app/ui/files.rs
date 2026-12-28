@@ -91,24 +91,55 @@ impl Sort {
     }
 }
 
-fn bytes(size: u64) -> String {
-    if size < 1024 {
+pub(super) fn bytes(size: u64) -> String {
+    if size < 1000 {
         return format!("{size} Bytes");
     }
-    let mut n = size as f64 / 1024.;
+    let mut n = size as f64 / 1000.;
     for unit in ["KB", "MB", "GB", "TB"] {
-        if n < 1024. || unit == "TB" {
-            return format!("{n:.1} {unit}");
+        if n < 1000. || unit == "TB" {
+            return format!("{n:.2} {unit}");
         }
-        n /= 1024.;
+        n /= 1000.;
     }
     unreachable!()
+}
+
+fn more_rows(l: crate::Language, local: bool, hidden: bool) -> Vec<popup::Row<Command>> {
+    use popup::{Row, item};
+    let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
+    vec![
+        off("Go &Backward", "后退", "Alt+Left").icon().into(),
+        off("Go &Forward", "前进", "Alt+Right").into(),
+        Row::Rule,
+        off("&Copy To...", "复制到…", "F3").into(),
+        off("Copy &From...", "从…复制", "F4").into(),
+        Row::Rule,
+        off("&Remove", "移除", "Del").into(),
+        off("Re&name...", "重命名…", "F2").into(),
+        off("&Move To...", "移动到…", "F6").into(),
+        Row::Rule,
+        off("New &Directory...", "新建目录…", "Meta+Shift+N").into(),
+        off("New &File...", "新建文件…", "Meta+N").into(),
+        off("New &Link...", "新建链接…", "Meta+L").into(),
+        Row::Rule,
+        off("&Set Default Editor...", "设置默认编辑器…", "").into(),
+        item(
+            l.pick("Show &Hidden Items", "显示隐藏项"),
+            "",
+            local.then_some(Command::ToggleHiddenFiles),
+        )
+        .check(hidden)
+        .into(),
+    ]
 }
 
 #[derive(Default)]
 pub(super) struct Files {
     pane: Option<u64>,
     directory: PathBuf,
+    /// Visited directories, most recent first.
+    recent: Vec<PathBuf>,
     path: String,
     hidden: bool,
     entries: Vec<Entry>,
@@ -143,6 +174,9 @@ impl Files {
 
     // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
+        self.recent.retain(|dir| *dir != path);
+        self.recent.insert(0, path.clone());
+        self.recent.truncate(20);
         self.directory = path;
         self.total_size = 0;
         self.size_chars = None;
@@ -234,6 +268,19 @@ impl TerminalApp {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
             let input = edit.with_max_x(edit.right() - 24.);
+            // A path that fits starts further in than one scrolled to its end.
+            let fits = files.path.chars().count() as f32 * theme::UI_ADVANCE < input.width();
+            let cut = if ui.ctx().pixels_per_point() == 1. {
+                1.
+            } else {
+                0.
+            };
+            let input = input.translate(match (focused || fits, p.dark) {
+                (true, true) => vec2(2., 2.),
+                (true, false) => vec2(1., 5.),
+                (false, true) => vec2(-0.9 - cut, 2.),
+                (false, false) => vec2(-0.65 - cut, 5.),
+            });
             let mut short = String::new();
             if !focused {
                 let limit = (input.width() / theme::UI_ADVANCE).floor() as usize;
@@ -316,24 +363,25 @@ impl TerminalApp {
             lang.pick("Select Directory", "选择目录"),
             11.,
         );
-        egui::Popup::menu(&dirs).show(|ui| {
-            if let Some(start) = local
-                && ui
-                    .button(lang.pick("Session Directory", "会话起始目录"))
-                    .clicked()
-            {
-                visit = Some(start.clone());
-                ui.close();
-            }
-            menu_items(
-                ui,
-                pending,
-                &[(
-                    lang.pick("Open in Folder...", "在文件夹中打开…"),
-                    Command::Folder,
-                )],
-            );
-        });
+        let rows = || {
+            files
+                .recent
+                .iter()
+                .map(|dir| {
+                    {
+                        let label = dir.to_string_lossy().replace('&', "＆");
+                        popup::item(label, "", dir.clone())
+                    }
+                    .into()
+                })
+                .collect()
+        };
+        let popup = egui::Popup::menu(&dirs)
+            .anchor(egui::pos2(bar.right() - 92., bar.center().y + 11.5))
+            .gap(0.);
+        if let Some(dir) = popup::show(popup, p, rows) {
+            visit = Some(dir);
+        }
         if tool(
             ui,
             p,
@@ -355,24 +403,11 @@ impl TerminalApp {
             lang.pick("More", "更多"),
             16.,
         );
-        egui::Popup::menu(&more).show(|ui| {
-            let mut hidden = self.cfg.interface.hidden_files;
-            if local.is_some()
-                && ui
-                    .checkbox(&mut hidden, lang.pick("Show Hidden Files", "显示隐藏项"))
-                    .changed()
-            {
-                *pending = Some(Command::ToggleHiddenFiles);
-            }
-            menu_items(
-                ui,
-                pending,
-                &[(
-                    lang.pick("Open in Folder...", "在文件夹中打开…"),
-                    Command::Folder,
-                )],
-            );
-        });
+        let hidden = self.cfg.interface.hidden_files;
+        let popup = popup::below(&more, (-1., -0.5));
+        if let Some(command) = popup::show(popup, p, || more_rows(lang, local.is_some(), hidden)) {
+            *pending = Some(command);
+        }
         if let Some(dir) = visit {
             files.visit(ui.ctx(), dir);
         }
@@ -426,7 +461,22 @@ impl TerminalApp {
             Some(footer::Action::Home) => files.visit(ui.ctx(), local.unwrap().clone()),
             _ => {}
         }
-        let (enter, insert) = files.table(ui, p, rect);
+        let (mut enter, mut insert, chosen) = files.table(ui, p, rect);
+        if let Some((action, path)) = chosen {
+            use table::Action;
+            let name = path.file_name().map(PathBuf::from).unwrap_or_default();
+            let copy = |path: &Path| ui.ctx().copy_text(path.to_string_lossy().into_owned());
+            match action {
+                Action::Refresh => enter = Some(files.directory.clone()),
+                Action::Open => enter = Some(path),
+                Action::CopyDirectory => copy(&files.directory),
+                Action::InsertDirectory => insert = Some(files.directory.clone()),
+                Action::CopyName => copy(&name),
+                Action::CopyPath => copy(&path),
+                Action::InsertName => insert = Some(name),
+                Action::InsertPath => insert = Some(path),
+            }
+        }
         if let Some(path) = enter {
             files.visit(ui.ctx(), path);
         }

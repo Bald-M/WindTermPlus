@@ -25,8 +25,6 @@ impl TerminalApp {
             };
             ui.painter().rect_filled(r, 0., bg);
             (msg, p.on_accent)
-        } else if main.is_some_and(|v| !v.live()) {
-            (lang.pick("Disconnected", "已断开"), p.amber)
         } else {
             (lang.pick("Ready", "就绪"), p.text)
         };
@@ -38,8 +36,51 @@ impl TerminalApp {
             12.,
             color,
         );
+        let fields = main
+            .and_then(|pane| Some((pane, pane.session.as_ref().ok()?)))
+            .map(|(pane, session)| {
+                let (row, col) = session.lines.cursor;
+                let sz = session.size;
+                let system = if matches!(pane.target, Target::Local(..)) {
+                    std::env::consts::OS
+                } else {
+                    pane.target.kind(lang)
+                };
+                [
+                    system.into(),
+                    crate::language::local_format!(
+                        lang,
+                        "Ln {row}  Ch {col} ",
+                        "行 {row}  字符 {col} "
+                    ),
+                    crate::language::local_format!(
+                        lang,
+                        "Window {}×{}",
+                        "窗口 {}×{}",
+                        sz.num_lines,
+                        sz.num_cols
+                    ),
+                    lang.pick("Remote Mode", "远程模式").into(),
+                ]
+            });
+        let field_width = |field: &String| (theme::ui_width(field) + 22.).ceil();
+        let date = chrono::Local::now().format("%Y/%-m/%-d %H:%M").to_string();
         let english = lang == crate::Language::English;
-        let mut x = r.right() - 20.;
+        // In a narrow window the margin, the date and the link give way
+        // before the fields do.
+        let mut lack = 0.;
+        if let Some(fields) = &fields
+            && r.width() > 735.
+        {
+            let right = if english { 306. } else { 249. };
+            let fields: f32 = fields.iter().map(|f| field_width(f) + 6.).sum();
+            let left = r.right() - right - theme::ui_width(&date) - 13. - fields;
+            lack = (r.left() + 66. - left).clamp(0., 90.);
+        }
+        let margin = lack.min(8.);
+        let date_cut = ((lack - margin) * 0.31).round();
+        let link_cut = lack - margin - date_cut;
+        let mut x = r.right() - 20. + margin;
         let lock = hit(
             ui,
             Rect::from_center_size(
@@ -84,7 +125,11 @@ impl TerminalApp {
         x -= if english { 137. } else { 75. };
         if r.width() > 735. {
             let link = Rect::from_center_size(pos2(x - 65., y), vec2(138., 22.));
-            if hit(ui, link, "WindTerm Issues")
+            let shown = link
+                .with_min_x(link.left() + link_cut)
+                .with_max_x(link.right() + 12.);
+            let link = link.translate(vec2(link_cut, 0.));
+            if hit(ui, shown, "WindTerm Issues")
                 .on_hover_text(lang.pick(
                     "Report an issue with the original WindTerm",
                     "上游 WindTerm 问题跟踪",
@@ -103,55 +148,43 @@ impl TerminalApp {
                 p.amber,
             );
             text(
-                ui,
+                &sub_ui(ui, shown, "link"),
                 link.right_center() - vec2(0., 0.5),
                 Align2::RIGHT_CENTER,
                 "WindTerm Issues",
                 12.,
                 if found.is_some() { color } else { p.accent },
             );
-            x -= if english { 149. } else { 154. };
+            x -= if english { 149. } else { 154. } - link_cut;
         }
-        let date = chrono::Local::now().format("%Y/%-m/%-d %H:%M").to_string();
+        let shown = r.with_max_x(x + 6.);
         x = text(
-            ui,
-            pos2(x, y - 0.5),
+            &sub_ui(ui, shown, "date"),
+            pos2(x + date_cut, y - 0.5),
             Align2::RIGHT_CENTER,
             &date,
             12.,
             color,
         )
         .left()
-            - 24.;
+            - 13.;
         ui.ctx().request_repaint_after(Duration::from_secs(2));
-        if let Some(pane) = main
-            && let Ok(session) = &pane.session
-        {
-            let (row, col) = session.lines.cursor;
-            let sz = session.size;
-            let system = if matches!(pane.target, Target::Local(..)) {
-                std::env::consts::OS
-            } else {
-                pane.target.kind(lang)
-            };
-            let fields = [
-                system.into(),
-                crate::language::local_format!(lang, "Ln {row}  Ch {col}", "行 {row}  字符 {col}"),
-                crate::language::local_format!(
-                    lang,
-                    "Window {}×{}",
-                    "窗口 {}×{}",
-                    sz.num_lines,
-                    sz.num_cols
-                ),
-                lang.pick("Remote Mode", "远程模式").into(),
-            ];
+        if let Some(fields) = fields {
             for field in fields {
-                if x < 130. {
+                let width = field_width(&field);
+                if x - width < 65. {
                     break;
                 }
-                let label = text(ui, pos2(x, y), Align2::RIGHT_CENTER, &field, 12., color);
-                if hit(ui, label, &field)
+                let button = Rect::from_min_max(pos2(x - width, y - 11.5), pos2(x, y + 11.5));
+                text(
+                    ui,
+                    pos2(button.left() + (width - theme::ui_width(&field)) / 2., y),
+                    Align2::LEFT_CENTER,
+                    field.trim_end(),
+                    12.,
+                    color,
+                );
+                if hit(ui, button, &field)
                     .on_hover_text(command::keys(
                         lang.pick("Terminal Settings    ⌘,", "终端设置    ⌘,"),
                     ))
@@ -159,7 +192,7 @@ impl TerminalApp {
                 {
                     *pending = Some(Command::Settings);
                 }
-                x = label.left() - 26.;
+                x = button.left() - 6.;
             }
         }
     }

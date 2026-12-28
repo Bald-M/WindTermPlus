@@ -45,6 +45,7 @@ pub struct Listener {
     ctx: egui::Context,
     events: SyncSender<Event>,
     closed: Arc<AtomicBool>,
+    output: Arc<AtomicBool>,
     // The exit code must not compete with bursts of title and bell events.
     code: Arc<OnceLock<Option<i32>>>,
     marks: Arc<Mutex<marks::State>>,
@@ -53,7 +54,7 @@ pub struct Listener {
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup => (),
+            Event::Wakeup => self.output.store(true, Ordering::Release),
             Event::ChildExit(status) => {
                 let _ = self.code.set(status.code());
             }
@@ -78,6 +79,7 @@ pub struct Session {
     tx: EventLoopSender,
     events: Receiver<Event>,
     closed: Arc<AtomicBool>,
+    output: Arc<AtomicBool>,
     code: Arc<OnceLock<Option<i32>>>,
     pub title: String,
     pub size: WindowSize,
@@ -88,6 +90,7 @@ pub struct Session {
     pub monitor: Option<Box<crate::monitor::Monitor>>,
     /// Never reused, so late results cannot reach a reconnected pane.
     pub serial: u64,
+    pub started: Instant,
     /// Where the cursor was last painted, for overlays next to it.
     pub caret: egui::Rect,
     /// How many times input was sent, whoever sent it.
@@ -211,11 +214,13 @@ impl Session {
         let closed = Arc::new(AtomicBool::new(false));
         let code = Arc::new(OnceLock::new());
         let marks = Arc::new(Mutex::new(marks::State::default()));
+        let output = Arc::new(AtomicBool::new(false));
         let listener = Listener {
             marks: marks.clone(),
             ctx: ctx.clone(),
             events: sender,
             closed: closed.clone(),
+            output: output.clone(),
             code: code.clone(),
         };
         let mut grid = Term::new(
@@ -255,6 +260,7 @@ impl Session {
             tx,
             events,
             closed,
+            output,
             code,
             size: dim,
             title: String::new(),
@@ -264,11 +270,17 @@ impl Session {
             lines: Default::default(),
             monitor,
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            started: Instant::now(),
             caret: egui::Rect::NOTHING,
             inputs: Default::default(),
             marks,
             foreground,
         })
+    }
+
+    /// Whether anything was printed since the last call.
+    pub fn take_output(&self) -> bool {
+        self.output.swap(false, Ordering::AcqRel)
     }
 
     pub fn poll(&mut self, color: impl Fn(usize) -> Rgb) {
@@ -436,6 +448,46 @@ impl Session {
         let mut term = self.grid.lock();
         let line = line.clamp(term.topmost_line(), term.bottommost_line());
         term.scroll_to_point(Point::new(line, Column(0)));
+    }
+
+    /// Lines and characters in the buffer, up to the cursor.
+    pub fn buffer_size(&self) -> (usize, usize) {
+        use alacritty_terminal::term::cell::LineLength;
+        let term = self.grid.lock();
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        let (first, last) = (term.topmost_line().0, cursor.line.0);
+        let chars = (first..=last)
+            .map(|line| {
+                let used = grid[Line(line)].line_length().0;
+                if line == last {
+                    used.max(cursor.column.0)
+                } else {
+                    used
+                }
+            })
+            .sum();
+        ((last - first + 1) as usize, chars)
+    }
+
+    /// Bring the previous or next command of the outline to the top.
+    pub fn step_command(&self, forward: bool) {
+        let commands = self.commands();
+        let mut term = self.grid.lock();
+        let offset = term.grid().display_offset() as i32;
+        let mut lines = commands.into_iter().map(|(line, _)| line.0);
+        let target = if forward {
+            lines.find(|line| *line > -offset)
+        } else {
+            lines.rev().find(|line| *line < -offset)
+        };
+        if let Some(line) = target {
+            term.scroll_display(Scroll::Delta(-line.min(0) - offset));
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.copy().filter(|text| !text.is_empty())
     }
 
     pub fn copy(&self) -> Option<String> {

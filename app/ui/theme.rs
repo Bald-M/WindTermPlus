@@ -141,6 +141,15 @@ impl Palette {
         if self.dark { self.text } else { hex(0x444444) }
     }
 
+    /// The name of a session that has ended or has news, if either.
+    pub fn alert(self, pane: &crate::workspace::Pane) -> Option<Color32> {
+        if !pane.live() {
+            Some(hex(0xff0000))
+        } else {
+            pane.unread.then(|| hex(0x1e90ff))
+        }
+    }
+
     pub fn focused_selection(self) -> Color32 {
         if self.dark {
             self.inactive_tab

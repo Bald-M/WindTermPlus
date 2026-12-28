@@ -1,4 +1,4 @@
-use super::{widgets::*, *};
+use super::{popup, widgets::*, *};
 use egui::{Align2, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ico;
 
@@ -46,15 +46,17 @@ pub(super) struct DockLayout {
 
 pub(super) struct Docks {
     pub layout: DockLayout,
-    widths: [f32; 2],
+    pub(super) widths: [f32; 2],
     splits: [f32; 2],
     height: f32,
     pub timestamp: bool,
     pub numbers: bool,
     pub address: String,
     pub filters: [String; 4],
+    /// Move the focus to the session filter in the next frame.
+    pub focus_filter: bool,
     shells_open: bool,
-    shells: Vec<Shell>,
+    pub shells: Vec<Shell>,
 }
 
 impl Default for Docks {
@@ -77,6 +79,7 @@ impl Default for Docks {
             numbers: true,
             address: String::new(),
             filters: Default::default(),
+            focus_filter: false,
             shells_open: false,
             shells: Shell::installed().collect(),
         }
@@ -95,6 +98,7 @@ impl Docks {
     }
 
     pub fn show_sessions(&mut self) {
+        self.layout.expanded = false;
         self.layout.visible[Panel::Sessions as usize] = true;
         self.filters[Panel::Sessions as usize].clear();
     }
@@ -209,7 +213,8 @@ impl TerminalApp {
             }
         }
         let width = rect.width();
-        let min = 151_f32.min((width - 240.).max(0.) / 2.);
+        let half = (width - 240.).max(0.) / 2.;
+        let min = 151_f32.min(half);
         let max = (width - 260. - min).max(min);
         for (side, panels) in [
             [Panel::Explorer, Panel::Files],
@@ -235,9 +240,12 @@ impl TerminalApp {
                 (rect.width() - 260.).max(min)
             };
             let range = if side == 0 {
-                min..=remaining
+                // The file list's footer needs the wider side.
+                let least = if lower { 161_f32.min(half) } else { min };
+                least..=remaining.max(least)
             } else {
-                (rect.width() - remaining)..=(rect.width() - min)
+                let least = rect.width() - remaining;
+                least..=(rect.width() - min - 1.).max(least)
             };
             let desired = width * self.docks.widths[side];
             let initial = if side == 0 {
@@ -381,7 +389,12 @@ impl TerminalApp {
             lang.pick("Config", "配置"),
             12.,
         );
-        egui::Popup::menu(&config).show(|ui| self.layout_menu(ui, pending));
+        let own = [Command::ToggleTool(true), Command::ToggleTool(false)];
+        if let Some(command) = popup::show(popup::below(&config, (0.5, 1.5)), p, || {
+            self.dock_rows(&own)
+        }) {
+            *pending = Some(command);
+        }
         if tool(
             ui,
             p,
@@ -440,20 +453,12 @@ impl TerminalApp {
             lang.pick("Config", "配置"),
             12.,
         );
-        egui::Popup::menu(&config).show(|ui| {
-            if panel == Panel::Sessions {
-                menu_items(
-                    ui,
-                    pending,
-                    &[
-                        (lang.pick("New Session...", "新建会话…"), Command::Connect),
-                        (lang.pick("New Local Shell", "新建本地终端"), Command::New),
-                    ],
-                );
-                ui.separator();
-            }
-            self.layout_menu(ui, pending)
-        });
+        let own = [Command::TogglePanel(panel)];
+        if let Some(command) = popup::show(popup::below(&config, (0.5, 1.5)), p, || {
+            self.dock_rows(&own)
+        }) {
+            *pending = Some(command);
+        }
         if tool(
             ui,
             p,
@@ -488,41 +493,23 @@ impl TerminalApp {
                 lang.pick("More", "更多"),
                 14.,
             );
-            egui::Popup::menu(&more).show(|ui| {
-                if let Some(tab) = self.desk.current(Group::Main) {
-                    let id = tab.active;
-                    let mut action = None;
-                    menu_items(
-                        ui,
-                        &mut action,
-                        &[
-                            (lang.pick("Find...", "查找…"), Command::Find),
-                            (
-                                lang.pick("Clear Scrollback", "清除回滚历史"),
-                                Command::Clear,
-                            ),
-                        ],
-                    );
-                    if let Some(command) = action {
-                        self.run(ui.ctx(), Command::Focus(id));
-                        *pending = Some(command);
-                    }
-                } else {
-                    menu_items(
-                        ui,
-                        pending,
-                        &[(lang.pick("New Session...", "新建会话…"), Command::Connect)],
-                    );
-                }
-            });
+            // There is no preview of a command's output yet.
+            let rows = || {
+                let label = lang.pick("Enable &Symbol Preview", "启用符号预览");
+                vec![popup::item::<Command>(label, "", None).check(false).into()]
+            };
+            popup::show(popup::below(&more, (-1., -0.5)), p, rows);
         }
-        filter_edit(
+        let edit = filter_edit(
             ui,
             p,
             filter,
             &mut self.docks.filters[panel as usize],
             lang.pick("Filter", "筛选"),
         );
+        if panel == Panel::Sessions && std::mem::take(&mut self.docks.focus_filter) {
+            edit.request_focus();
+        }
         let main = self
             .desk
             .current(Group::Main)
@@ -559,28 +546,35 @@ impl TerminalApp {
         }
         dock_scrollbars(body, p);
         if panel == Panel::Sessions {
-            let count_id = body.make_persistent_id("session-rows");
-            let count = body
-                .data(|d| d.get_temp::<usize>(count_id))
+            let size_id = body.make_persistent_id("session-rows");
+            let (count, wide) = body
+                .data(|d| d.get_temp::<(usize, f32)>(size_id))
                 .unwrap_or_default();
-            ScrollArea::vertical()
+            ScrollArea::both()
                 .auto_shrink([false, false])
                 .min_scrolled_height(0.)
+                .min_scrolled_width(0.)
                 .show_viewport(body, |ui, view| {
                     // Filtering and collapsing groups change the row count.
                     // Measure the actual list, including partial rows.
                     let y = DockScroll::rows(view.height(), count).offset(view.top());
+                    let left =
+                        rect.left() - DockScroll::pixels(view.width(), wide).offset(view.left());
                     let area = rect
                         .with_min_y(rect.top() - y)
-                        .with_max_x(rect.left() + view.width());
+                        .with_min_x(left)
+                        .with_max_x(left + view.width().max(wide));
                     let rows = &mut sub_ui(ui, area, "sessions");
-                    self.sessions(rows, p, &filter, pending);
+                    let needed = self.sessions(rows, p, &filter, pending);
                     let n = (rows.min_size().y / ROW_HEIGHT).round() as usize;
-                    if n != count {
-                        ui.data_mut(|d| d.insert_temp(count_id, n));
+                    if (n, needed) != (count, wide) {
+                        ui.data_mut(|d| d.insert_temp(size_id, (n, needed)));
                         ui.ctx().request_repaint();
                     }
                     ui.set_height(DockScroll::rows(view.height(), n).extent);
+                    if needed > view.width() {
+                        ui.set_width(DockScroll::pixels(view.width(), needed).extent);
+                    }
                 });
             return;
         }

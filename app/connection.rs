@@ -46,6 +46,25 @@ impl Server {
         }
     }
 
+    /// The address without credentials.
+    pub fn url(&self, protocol: Protocol) -> String {
+        let mut url = format!("{}://", protocol.label().to_ascii_lowercase());
+        if !self.user.is_empty() {
+            url.push_str(&self.user);
+            url.push('@');
+        }
+        if self.host.contains(':') {
+            url.push_str(&format!("[{}]", self.host));
+        } else {
+            url.push_str(&self.host);
+        }
+        if !self.port.is_empty() {
+            url.push(':');
+            url.push_str(&self.port);
+        }
+        url
+    }
+
     pub fn trimmed(&self) -> Self {
         Self {
             protocol: self.protocol,
@@ -341,6 +360,22 @@ impl Target {
         }
     }
 
+    /// The address, and the program of a local session.
+    pub fn location(&self) -> String {
+        match self {
+            Self::Local(shell, ..) => format!("{} - {}", self.url(), shell.path()),
+            Self::Remote(..) => self.url(),
+        }
+    }
+
+    /// The address shown in the address bar, without credentials.
+    pub fn url(&self) -> String {
+        match self {
+            Self::Local(shell, ..) => format!("shell://shell sessions/{}", shell.label()),
+            Self::Remote(protocol, server) => server.url(*protocol),
+        }
+    }
+
     pub fn name(&self) -> String {
         match self {
             Self::Local(shell, ..) => shell.label(),
@@ -395,6 +430,17 @@ mod tests {
             port: "2222".into(),
             ..Server::default()
         }
+    }
+
+    #[test]
+    fn urls_bracket_ipv6_and_leave_empty_parts_out() {
+        let mut server = host();
+        assert_eq!(server.url(Protocol::Ssh), "ssh://test@server.lab:2222");
+        server.host = "fd00::1".into();
+        assert_eq!(server.url(Protocol::Sftp), "sftp://test@[fd00::1]:2222");
+        server.user.clear();
+        server.port.clear();
+        assert_eq!(server.url(Protocol::Ssh), "ssh://[fd00::1]");
     }
 
     #[test]

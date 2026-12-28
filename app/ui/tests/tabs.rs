@@ -1,0 +1,296 @@
+use super::*;
+use crate::ui::command::Others;
+
+fn titles(app: &TerminalApp) -> Vec<String> {
+    app.desk
+        .tabs
+        .iter()
+        .filter(|t| t.group == Group::Main)
+        .flat_map(|t| {
+            t.root
+                .ids()
+                .into_iter()
+                .map(|id| t.title(&app.desk.panes[&id]))
+        })
+        .collect()
+}
+
+#[test]
+fn repeated_sessions_are_numbered_and_a_split_starts_afresh() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let open = |app: &mut TerminalApp| {
+        let target = Target::Local(Shell::Sh, std::env::temp_dir(), Default::default());
+        app.desk.open(target, &app.cfg, &ctx, None)
+    };
+    open(&mut app);
+    let second = open(&mut app);
+    open(&mut app);
+    assert_eq!(titles(&app), ["sh", "sh:2", "sh:3"]);
+    app.close(&ctx, second, true);
+    assert_eq!(titles(&app), ["sh", "sh:3"]);
+    open(&mut app);
+    assert_eq!(titles(&app), ["sh", "sh:3", "sh:2"]);
+    app.run(&ctx, Command::Split(Axis::Across));
+    assert_eq!(titles(&app), ["sh", "sh:3", "sh:2", "sh"]);
+}
+
+#[test]
+fn output_in_the_background_marks_a_session_until_it_is_visited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let first = open_main_with_cat(&ctx, &mut app, dir.path());
+    let second = open_main_with_cat(&ctx, &mut app, dir.path());
+    let wait = |app: &mut TerminalApp| {
+        for _ in 0..200 {
+            window_frame(&ctx, app, vec![]);
+            if app.desk.panes[&first].unread {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let pane = app.desk.panes.get_mut(&first).unwrap();
+    let session = pane.session.as_mut().unwrap();
+    session.take_output();
+    session.started = Instant::now() - Duration::from_secs(5);
+    session.input(b"news\n".to_vec());
+    wait(&mut app);
+    assert!(app.desk.panes[&first].unread);
+    assert!(!app.desk.panes[&second].unread);
+    app.run(&ctx, Command::Focus(first));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(!app.desk.panes[&first].unread);
+}
+
+#[test]
+fn an_ended_session_explains_itself_and_enter_opens_it_again() {
+    const NOTICE: &str = "会话已断开，按 Enter 重新连接。";
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let id = open_main_with_cat(&ctx, &mut app, dir.path());
+    assert!(label_rect(&window_frame(&ctx, &mut app, vec![]), NOTICE).is_none());
+    app.run(&ctx, Command::Disconnect(id));
+    activate(&ctx, &mut app, "断开");
+    for _ in 0..2 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let notice = label_rect(&out, NOTICE).expect("the notice of an ended session");
+    window_click(&ctx, &mut app, egui::pos2(947.5, notice.center().y));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(
+        label_rect(&out, NOTICE).is_none(),
+        "the notice can be closed"
+    );
+    window_frame(&ctx, &mut app, vec![Event::Text("x".into())]);
+    assert!(!app.desk.panes[&id].live(), "only Enter reconnects");
+    let release = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // The key that ended a session may still be down and repeat.
+    app.enter_down = true;
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert!(!app.desk.panes[&id].live());
+    window_frame(&ctx, &mut app, vec![release]);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert!(app.desk.panes[&id].live());
+    assert_eq!(app.desk.active_id(), Some(id));
+}
+
+#[test]
+fn closing_several_tabs_asks_once_and_spares_the_chosen_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let dock = app.desk.active_id().unwrap();
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let kept = open_main_with_cat(&ctx, &mut app, dir.path());
+    let last = open_main_with_cat(&ctx, &mut app, dir.path());
+    app.cfg.interface.confirm_tab = true;
+    app.run(&ctx, Command::CloseTabs(Others::After(kept)));
+    assert!(matches!(&app.dialog, Some(Dialog::CloseTabs(ids)) if *ids == [last]));
+    activate(&ctx, &mut app, "取消");
+    assert_eq!(titles(&app).len(), 3);
+    app.cfg.interface.confirm_tab = false;
+    app.run(&ctx, Command::CloseTabs(Others::All(Group::Shell)));
+    assert_eq!(titles(&app).len(), 3, "the dock has its own tabs");
+    assert!(!app.desk.panes.contains_key(&dock));
+    app.run(&ctx, Command::CloseTabs(Others::But(kept)));
+    assert_eq!(app.desk.panes.keys().copied().collect::<Vec<_>>(), [kept]);
+}
+
+#[test]
+fn menus_open_and_run_from_the_keyboard_without_reaching_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let key = |key| Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window_click(&ctx, &mut app, egui::pos2(22., 15.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "新建会话…").is_some());
+    window_frame(&ctx, &mut app, vec![key(Key::Escape)]);
+    window_frame(&ctx, &mut app, vec![]);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "新建会话…").is_none());
+    window_click(&ctx, &mut app, egui::pos2(22., 15.));
+    window_frame(&ctx, &mut app, vec![key(Key::ArrowDown)]);
+    window_frame(&ctx, &mut app, vec![]);
+    let focused = ctx.memory(|m| m.focused()).unwrap();
+    let at = ctx.read_response(focused).unwrap().rect;
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let first = label_rect(&out, "新建会话…").unwrap();
+    // The next row starts another copy of this program. Never reach it.
+    assert!(
+        at.contains(first.center()),
+        "the first arrow takes the first row"
+    );
+    window_frame(&ctx, &mut app, vec![key(Key::Enter)]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(matches!(app.dialog, Some(Dialog::Server { .. })));
+    assert_eq!(app.active().unwrap().inputs.get(), 0);
+}
+
+#[test]
+fn horizontal_split_places_the_views_side_by_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    window_click(&ctx, &mut app, egui::pos2(914., 45.));
+    click_label(&ctx, &mut app, "左右分屏");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let (a, b) = (
+        label_rect(&out, "A").expect("first group"),
+        label_rect(&out, "B").expect("second group"),
+    );
+    assert!(a.right() < b.left());
+    assert!((a.center().y - b.center().y).abs() < 1.);
+}
+
+/// A `cat` whose screen shows a prompt with a command and its output.
+fn desk_with_history(dir: &std::path::Path) -> (Context, TerminalApp, u64) {
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.into());
+    let id = open_main_with_cat(&ctx, &mut app, dir);
+    app.desk.panes[&id]
+        .session
+        .as_ref()
+        .unwrap()
+        .input(b"demo $ echo one\nresult\n".to_vec());
+    wait_for_text(&app, "result");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    (ctx, app, id)
+}
+
+fn labels(out: &egui::FullOutput, label: &str) -> Vec<Rect> {
+    let rect = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+        _ => None,
+    };
+    out.shapes.iter().filter_map(rect).collect()
+}
+
+#[test]
+fn a_command_of_the_outline_runs_only_when_it_is_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app, id) = desk_with_history(dir.path());
+    let sent = |app: &TerminalApp| app.desk.panes[&id].session.as_ref().unwrap().inputs.get();
+    for (label, sends) in [("复制", 0), ("复制到终端", 1), ("执行", 0)] {
+        let before = sent(&app);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        let row = labels(&out, "echo one")
+            .into_iter()
+            .find(|r| r.left() > 960.)
+            .expect("the outline lists the command");
+        right_click(&ctx, &mut app, row.center());
+        assert_eq!(sent(&app), before, "opening the menu sends nothing");
+        let out = window_frame(&ctx, &mut app, vec![]);
+        // The menu is drawn above the panels.
+        let item = *labels(&out, label).last().expect(label);
+        window_click(&ctx, &mut app, item.center());
+        window_frame(&ctx, &mut app, vec![]);
+        assert_eq!(sent(&app) - before, sends, "{label}");
+    }
+    let (notice, _) = app.notice.as_ref().expect("a busy terminal is refused");
+    assert_eq!(notice, "终端当前不在空的命令提示符处");
+}
+
+#[test]
+fn shift_delete_copies_a_selection_and_otherwise_belongs_to_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app, _) = desk_with_history(dir.path());
+    let delete = || Event::Key {
+        key: Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    };
+    let before = app.active().unwrap().inputs.get();
+    send(&ctx, &mut app, vec![delete()]);
+    assert_eq!(app.active().unwrap().inputs.get(), before + 1);
+    app.run(&ctx, Command::SelectAll);
+    send(&ctx, &mut app, vec![delete()]);
+    assert_eq!(app.active().unwrap().inputs.get(), before + 1);
+}
+
+#[test]
+fn a_hidden_menu_bar_can_be_shown_from_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    app.run(&ctx, Command::ToggleMenu);
+    app.run(&ctx, Command::ToggleQuick);
+    right_click(&ctx, &mut app, egui::pos2(650., 300.));
+    click_label(&ctx, &mut app, "显示菜单栏");
+    assert!(app.docks.layout.menu);
+}
+
+#[test]
+fn closed_sessions_can_be_opened_again() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let id = app.desk.active_id().unwrap();
+    let open = |app: &mut TerminalApp, shell| {
+        let target = Target::Local(shell, std::env::temp_dir(), Default::default());
+        app.open(&ctx, target, None);
+        app.desk.active_id().unwrap()
+    };
+    let urls = |app: &TerminalApp| app.recent.iter().map(Target::url).collect::<Vec<_>>();
+    let (first, second) = (open(&mut app, Shell::Sh), open(&mut app, Shell::Bash));
+    assert!(urls(&app).is_empty());
+    app.close(&ctx, first, true);
+    app.close(&ctx, second, true);
+    let expected = ["shell://shell sessions/bash", "shell://shell sessions/sh"];
+    assert_eq!(urls(&app), expected);
+    let keys = Modifiers::MAC_CMD | Modifiers::SHIFT;
+    app.run(&ctx, command::shortcut(Key::T, keys).unwrap());
+    assert_eq!(titles(&app), ["bash"]);
+    assert_eq!(urls(&app), expected[1..]);
+    assert!(app.desk.panes.contains_key(&id));
+    app.run(&ctx, Command::ClearRecent);
+    assert!(urls(&app).is_empty());
+}
+
+#[test]
+fn wide_side_docks_leave_room_in_every_window() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::New);
+    for widths in [[0.9, 0.1], [0.1, 0.9], [0.9, 0.9], [0., 0.]] {
+        for extent in [vec2(1160., 740.), vec2(1000., 700.), vec2(650., 455.)] {
+            app.docks.widths = widths;
+            sized_frame(&ctx, &mut app, extent, vec![]);
+        }
+    }
+}

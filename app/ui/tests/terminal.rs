@@ -82,7 +82,23 @@ fn status_tracks_logical_lines_across_wraps_scrollback_and_resize() {
                 _ => None,
             })
             .fold(0_f32, f32::max);
-        assert!(label_rect(&out, "↴").unwrap().left() >= end);
+        let arrow = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Path(path)
+                    if path.stroke.color
+                        == egui::epaint::ColorMode::Solid(egui::Color32::from_rgb(0, 160, 192)) =>
+                {
+                    Some(path.visual_bounding_rect().left())
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            arrow.is_finite() && arrow >= end,
+            "arrow {arrow}, text {end}"
+        );
     }
 }
 

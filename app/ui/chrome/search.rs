@@ -101,41 +101,20 @@ impl TerminalApp {
             11.,
         )
         .clicked();
-        let (enter, shift, escape) = ui.input(|i| {
+        let (enter, shift, escape, step) = ui.input_mut(|i| {
+            let alt = egui::Modifiers::ALT;
+            let back = i.consume_key(alt | egui::Modifiers::SHIFT, Key::F3);
             (
                 i.key_pressed(Key::Enter),
                 i.modifiers.shift,
                 i.key_pressed(Key::Escape),
+                back.then_some(true)
+                    .or_else(|| i.consume_key(alt, Key::F3).then_some(false)),
             )
         });
-        if let Some(session) = self
-            .desk
-            .active()
-            .and_then(|pane| pane.session.as_ref().ok())
-            && (changed || enter || prev || next || all)
-        {
-            let mut pattern = if search.regex {
-                search.query.clone()
-            } else {
-                regex::escape(&search.query)
-            };
-            if search.word {
-                pattern = format!(r"(?-u:\b)(?:{pattern})(?-u:\b)");
-            }
-            // Override Alacritty's smart case when the query contains uppercase letters.
-            let flags = if search.case_sensitive { "-i" } else { "i" };
-            pattern = format!("(?{flags}:{pattern})");
-            if search.query.is_empty() {
-                pattern.clear();
-            }
-            let found =
-                session.find_pattern(&pattern, prev || (enter && shift), prev || next || enter);
-            search.miss = !search.query.is_empty() && !found;
-            search.count = if all && found {
-                Some(session.match_count(&pattern))
-            } else {
-                None
-            };
+        if changed || enter || prev || next || all || step.is_some() {
+            let backwards = prev || step == Some(true) || (enter && shift);
+            self.seek(backwards, prev || next || enter || step.is_some(), all);
             input.request_focus();
         }
         if close || escape {
@@ -143,5 +122,38 @@ impl TerminalApp {
             self.find = None;
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Run the current search in the active session.
+    pub(in crate::ui) fn seek(&mut self, backwards: bool, next: bool, all: bool) {
+        let Some(search) = &mut self.find else { return };
+        let Some(session) = self
+            .desk
+            .active()
+            .and_then(|pane| pane.session.as_ref().ok())
+        else {
+            return;
+        };
+        let mut pattern = if search.regex {
+            search.query.clone()
+        } else {
+            regex::escape(&search.query)
+        };
+        if search.word {
+            pattern = format!(r"(?-u:\b)(?:{pattern})(?-u:\b)");
+        }
+        // Override Alacritty's smart case when the query contains uppercase letters.
+        let flags = if search.case_sensitive { "-i" } else { "i" };
+        pattern = format!("(?{flags}:{pattern})");
+        if search.query.is_empty() {
+            pattern.clear();
+        }
+        let found = session.find_pattern(&pattern, backwards, next);
+        search.miss = !search.query.is_empty() && !found;
+        search.count = if all && found {
+            Some(session.match_count(&pattern))
+        } else {
+            None
+        };
     }
 }

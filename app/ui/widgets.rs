@@ -103,9 +103,22 @@ pub fn symbol_tool(
     hint: &str,
     size: f32,
 ) -> Response {
+    tinted_tool(ui, p, center, symbol, hint, size, None)
+}
+
+pub fn tinted_tool(
+    ui: &mut Ui,
+    p: Palette,
+    center: Pos2,
+    symbol: icons::Symbol,
+    hint: &str,
+    size: f32,
+    tint: Option<Color32>,
+) -> Response {
     use icons::Symbol::*;
     let (response, hover) = tool_area(ui, p, center, hint, size);
     let ink = match symbol {
+        _ if tint.is_some() => tint.unwrap(),
         _ if hover => p.text,
         CloseTab => Color32::from_gray(if p.dark { 211 } else { 105 }),
         _ => p.tool_ink(),
@@ -325,8 +338,12 @@ pub fn double_click(response: &Response, item: impl std::hash::Hash) -> bool {
 }
 
 pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Response {
+    row_of(ui, p, title, selected, ROW_HEIGHT)
+}
+
+pub fn row_of(ui: &mut Ui, p: Palette, title: &str, selected: bool, height: f32) -> Response {
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     // Moving over a tree does not move its selection. Keep the active
     // and inactive highlights separate when the row takes focus.
@@ -339,26 +356,6 @@ pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Respons
         ui.painter().rect_filled(rect, 0., fill);
     }
     response
-}
-
-pub fn menu_items(
-    ui: &mut Ui,
-    pending: &mut Option<super::Command>,
-    items: &[(&str, super::Command)],
-) {
-    ui.set_min_width(195.);
-    for &(label, cmd) in items {
-        let label = super::command::keys(label);
-        let button = if let Some((title, shortcut)) = label.split_once("    ") {
-            egui::Button::new(title).shortcut_text(shortcut)
-        } else {
-            egui::Button::new(&*label)
-        };
-        if ui.add(button).clicked() {
-            *pending = Some(cmd);
-            ui.close();
-        }
-    }
 }
 
 pub fn primary(ui: &mut Ui, p: Palette, label: &str, size: Vec2) -> Response {

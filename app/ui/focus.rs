@@ -228,12 +228,16 @@ impl TerminalApp {
         if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) != fullscreen {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(fullscreen));
         }
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if top {
+        self.apply_window_level(ctx, top);
+        self.find = None;
+        ctx.request_repaint();
+    }
+
+    pub(super) fn apply_window_level(&self, ctx: &Context, focus: bool) {
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if focus || self.on_top {
             WindowLevel::AlwaysOnTop
         } else {
             WindowLevel::Normal
         }));
-        self.find = None;
-        ctx.request_repaint();
     }
 }

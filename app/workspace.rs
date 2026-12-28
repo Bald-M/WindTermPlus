@@ -13,6 +13,12 @@ use std::{
 pub struct Pane {
     pub target: Target,
     pub session: Result<Session, crate::language::UiError>,
+    /// Tells apart the open panes of one session, from 1.
+    pub copy: usize,
+    /// Printed something while another pane was in use.
+    pub unread: bool,
+    /// The notice of an ended session was closed.
+    pub dismissed: bool,
 }
 
 impl Pane {
@@ -32,7 +38,13 @@ impl Pane {
             }
             Session::spawn(cmd, size(96, 28), cfg, ctx)
         });
-        Self { target, session }
+        Self {
+            target,
+            session,
+            copy: 1,
+            unread: false,
+            dismissed: false,
+        }
     }
     pub fn live(&self) -> bool {
         self.session.as_ref().is_ok_and(|s| !s.exited())
@@ -63,7 +75,11 @@ impl Tab {
             {
                 return session.title.clone();
             }
-            pane.target.name()
+            let name = pane.target.name();
+            match pane.copy {
+                1 => name,
+                n => format!("{name}:{n}"),
+            }
         } else {
             self.custom_title.clone()
         }
@@ -98,6 +114,10 @@ impl Workspace {
         self.tabs.get(self.index(group)?)
     }
 
+    pub fn tab_of(&self, id: u64) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.root.ids().contains(&id))
+    }
+
     pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
         let index = self.index(self.focused)?;
         self.tabs.get_mut(index)
@@ -129,8 +149,21 @@ impl Workspace {
     ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
-        self.panes
-            .insert(id, Pane::new(target, cfg, ctx, self.integration.as_deref()));
+        let mut pane = Pane::new(target, cfg, ctx, self.integration.as_deref());
+        // A split starts a tab group of its own, whose names start afresh.
+        if axis.is_none() {
+            let name = pane.target.name();
+            let used: Vec<usize> = self
+                .tabs
+                .iter()
+                .filter(|tab| tab.group == group)
+                .map(|tab| &self.panes[&tab.root.ids()[0]])
+                .filter(|pane| pane.target.name() == name)
+                .map(|pane| pane.copy)
+                .collect();
+            pane.copy = (1..).find(|n| !used.contains(n)).unwrap();
+        }
+        self.panes.insert(id, pane);
         if let (Some(axis), Some(tab)) = (axis, self.active_tab_mut()) {
             tab.root.split(tab.active, id, axis);
             tab.active = id;
