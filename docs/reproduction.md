@@ -1,6 +1,6 @@
 # 本地分析工作区
 
-[返回首页](../README.md) · [查看分析报告](analysis.md)
+[返回首页](../README.zh-CN.md) · [查看分析报告](analysis.md)
 
 所有命令都从仓库根目录运行。脚本通过 [project_paths.py](../tools/project_paths.py) 定位默认输入和输出。Git 忽略整个 `workspace/`，克隆仓库只会取得代码和文档。
 
