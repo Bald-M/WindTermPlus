@@ -61,6 +61,12 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
     );
 }
 
+/// Lists scroll with the wheel and their bars. Dragging a row does not move them.
+pub const NO_DRAG: egui::scroll_area::ScrollSource = egui::scroll_area::ScrollSource {
+    drag: false,
+    ..egui::scroll_area::ScrollSource::ALL
+};
+
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
     clipped_label(ui, rect, label, size, color, color);
 }

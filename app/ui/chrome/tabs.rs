@@ -104,6 +104,50 @@ fn breadcrumbs(ui: &Ui, p: Palette, field: Rect, target: &Target) {
     }
 }
 
+/// Shortens a label in the middle, taking as much from both ends as Qt does.
+fn elide(label: &str, room: f32) -> String {
+    let fit = (room / theme::UI_ADVANCE) as usize;
+    let count = label.chars().count();
+    if count <= fit {
+        return label.into();
+    }
+    let side = fit.saturating_sub(1) / 2;
+    let head = label.chars().take(side);
+    head.chain(['…'])
+        .chain(label.chars().skip(count - side))
+        .collect()
+}
+
+/// Fits tabs into a strip. The widest shrink first, a selected tab to 108
+/// points and any other to 97. Returns the space they need.
+fn squeeze(widths: &mut [f32], selected: Option<usize>, room: f32) -> f32 {
+    let least = |n: usize| if selected == Some(n) { 108. } else { 97. };
+    let room = room.max((0..widths.len()).map(least).sum());
+    let fit = |cap: f32, widths: &[f32]| -> Vec<f32> {
+        let sizes = widths.iter().enumerate();
+        sizes.map(|(n, w)| w.min(least(n).max(cap))).collect()
+    };
+    let mut cap = 196.;
+    while cap > 97. && fit(cap, widths).iter().sum::<f32>() > room {
+        cap -= 1.;
+    }
+    let sizes = fit(cap, widths);
+    widths.copy_from_slice(&sizes);
+    sizes.iter().sum()
+}
+
+/// The offset at which a strip shows all of one tab, with a part of the tab
+/// in front of it.
+fn reveal(tab: egui::Rangef, first: bool, offset: f32, room: f32) -> f32 {
+    if tab.min < offset {
+        tab.min - if first { 0. } else { 8. }
+    } else if tab.max > offset + room {
+        tab.max - room - 1.
+    } else {
+        offset
+    }
+}
+
 /// Lets a cut label run out into the field behind it.
 fn fade(ui: &Ui, p: Palette, r: Rect) {
     let stops = if p.dark {
@@ -321,58 +365,135 @@ impl TerminalApp {
         let shown = |(i, tab): &(usize, &Tab)| {
             tab.group == group && (view.ordinal == 0 || self.desk.index(group) == Some(*i))
         };
-        let count = self.desk.tabs.iter().enumerate().filter(shown).count();
+        let shown: Vec<_> = self.desk.tabs.iter().enumerate().filter(shown).collect();
+        let count = shown.len();
+        let mut tabs = Vec::with_capacity(count);
+        let mut widths = Vec::with_capacity(count);
+        for (n, (index, tab)) in shown.into_iter().enumerate() {
+            let selected = self.desk.index(group) == Some(index);
+            let id = if selected {
+                view.id.unwrap_or(tab.active)
+            } else {
+                tab.active
+            };
+            let name = tab.title(&self.desk.panes[&id]);
+            let numbered = match self.cfg.interface.numbers {
+                // The original counts its nine tabs from zero.
+                crate::TabNumbers::FirstNine => n <= 9,
+                crate::TabNumbers::All => true,
+                crate::TabNumbers::None => false,
+            };
+            let label = if numbered {
+                format!("{}.{}", n + 1, name)
+            } else {
+                name.clone()
+            };
+            // Only the selected tab keeps room for its close button.
+            let text = label.chars().count() as f32 * theme::UI_ADVANCE;
+            let width = if selected {
+                // A light tab ends in a rule unless it is the last one.
+                let rule = if p.dark || (!dock && n + 1 < count) {
+                    0.
+                } else {
+                    1.
+                };
+                (text + 72.).ceil().clamp(100., 196.) - rule
+            } else if dock {
+                (text + 49.).ceil().min(196.) - if p.dark { 0. } else { 1. }
+            } else {
+                (text + 49.).ceil().clamp(97., 196.)
+            };
+            widths.push(width);
+            tabs.push((index, id, selected, name, label));
+        }
+        let current = tabs.iter().position(|tab| tab.2);
+        let end = squeeze(&mut widths, current, tabs_rect.width());
+        let mut start = 0.;
+        let spans: Vec<_> = widths
+            .iter()
+            .map(|width| {
+                start += width;
+                egui::Rangef::new(start - width, start)
+            })
+            .collect();
+        // The enclosing ids change with the selected tab.
+        let key = egui::Id::new(("tab-strip", dock, view.ordinal));
+        let (mut offset, last) = ui
+            .data(|d| d.get_temp::<(f32, Option<(usize, f64)>)>(key))
+            .unwrap_or_default();
+        if end > tabs_rect.width() {
+            let [left, right] = [tabs_rect.left() + 9.5, tabs_rect.right() - 9.5];
+            tabs_rect = tabs_rect.shrink2(vec2(19., 0.));
+            let room = tabs_rect.width();
+            let before = spans.iter().rposition(|tab| tab.min < offset - 0.5);
+            let after = spans.iter().position(|tab| tab.max > offset + room + 1.5);
+            // The original fades an arrow at its end of the strip.
+            let ink = |more: bool| match (p.dark, more) {
+                (true, true) => p.muted,
+                (true, false) => egui::Color32::from_gray(152),
+                (false, true) => egui::Color32::BLACK,
+                (false, false) => egui::Color32::from_gray(93),
+            };
+            let drop = if p.dark { 0. } else { 1. };
+            let mut arrow = |x, points: &[(f32, f32)], more, hint| {
+                let center = pos2(x, side(0.).y);
+                let button = tool(ui, p, center, "", hint, 12.);
+                let points = points.iter().map(|(x, y)| center + vec2(*x, y + drop));
+                let shape = egui::Shape::convex_polygon(points.collect(), ink(more), Stroke::NONE);
+                ui.painter().add(shape);
+                button.clicked() && more
+            };
+            let back = [(-3.1, -1.3), (0.7, -5.15), (0.7, 2.5)];
+            let on = [(-1.5, -5.), (-1.1, -5.), (2.35, -1.55), (-1.5, 2.3)];
+            let mut target = None;
+            if arrow(
+                left,
+                &back,
+                before.is_some(),
+                lang.pick("Scroll Left", "向左滚动"),
+            ) {
+                target = before;
+            }
+            if arrow(
+                right,
+                &on,
+                after.is_some(),
+                lang.pick("Scroll Right", "向右滚动"),
+            ) {
+                target = after;
+            }
+            if self.reveal_tab {
+                target = current;
+            }
+            if let Some(n) = target {
+                offset = reveal(spans[n], n == 0, offset, room).clamp(0., end - room);
+            }
+        } else {
+            offset = 0.;
+        }
+        let mut hovered = None;
+        let places: Vec<_> = tabs.iter().map(|tab| tab.0).zip(widths).collect();
         let list = &mut sub_ui(ui, tabs_rect, "tabs");
         list.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        ScrollArea::horizontal()
+        let strip = ScrollArea::horizontal()
+            .scroll_source(widgets::NO_DRAG)
+            .horizontal_scroll_offset(offset)
             .id_salt("tabs-scroll")
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(list, |ui| {
                 ui.horizontal(|ui| {
-                    for (n, (index, tab)) in
-                        self.desk.tabs.iter().enumerate().filter(shown).enumerate()
-                    {
-                        let selected = self.desk.index(group) == Some(index);
-                        let id = if selected {
-                            view.id.unwrap_or(tab.active)
-                        } else {
-                            tab.active
-                        };
+                    for (n, (index, id, selected, name, label)) in tabs.into_iter().enumerate() {
                         let pane = &self.desk.panes[&id];
-                        let name = tab.title(pane);
-                        let numbered = match self.cfg.interface.numbers {
-                            crate::TabNumbers::FirstNine => n < 9,
-                            crate::TabNumbers::All => true,
-                            crate::TabNumbers::None => false,
-                        };
-                        let label = if numbered {
-                            format!("{}.{}", n + 1, name)
-                        } else {
-                            name.clone()
-                        };
                         let close_tab = !(selected && split);
-                        // Only the selected tab keeps room for its close button.
-                        let text = label.chars().count() as f32 * theme::UI_ADVANCE;
-                        let width = if selected {
-                            // A light tab ends in a rule unless it is the last one.
-                            let end = if p.dark || (!dock && n + 1 < count) {
-                                0.
-                            } else {
-                                1.
-                            };
-                            (text + 72.).ceil().clamp(100., 196.) - end
-                        } else if dock {
-                            (text + 49.).ceil().min(196.) - if p.dark { 0. } else { 1. }
-                        } else {
-                            (text + 49.).ceil().clamp(97., 196.)
-                        };
-                        let (r, _) =
-                            ui.allocate_exact_size(vec2(width, tabs_rect.height()), Sense::hover());
-                        if selected && self.reveal_tab {
-                            ui.scroll_to_rect(r, None);
-                        }
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(spans[n].span(), tabs_rect.height()),
+                            Sense::hover(),
+                        );
                         let hover = ui.rect_contains_pointer(r);
+                        if hover {
+                            hovered = Some((n, id, selected));
+                        }
                         if !selected {
                             let mut face = r;
                             if !dock && p.dark {
@@ -412,13 +533,38 @@ impl TerminalApp {
                         }
                         clipped(
                             ui,
-                            Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.))
-                                .translate(vec2(0., label_y)),
-                            &label,
+                            Rect::from_min_max(
+                                r.min + vec2(27., 0.),
+                                r.max - vec2(if selected { 23. } else { 3. }, 0.),
+                            )
+                            .translate(vec2(0., label_y)),
+                            &elide(&label, r.width() - if selected { 50. } else { 30. }),
                             12.,
                             p.alert(pane)
                                 .unwrap_or(if hover { p.accent } else { p.text }),
                         );
+                        // The first pane names the tab for as long as it is dragged.
+                        let first = self.desk.tabs[index].root.ids()[0];
+                        let drag = egui::Id::new(("tab-drag", first, view.ordinal));
+                        let drag = ui.interact(r, drag, Sense::drag());
+                        let moving = ui.input(|i| i.pointer.is_decidedly_dragging());
+                        if !moving || !drag.dragged_by(egui::PointerButton::Primary) {
+                            // A press alone selects nothing, so the click still reaches its target.
+                        } else if !selected {
+                            *pending = Some(Command::Focus(id));
+                        } else if let Some(at) = drag.interact_pointer_pos() {
+                            // Swap once the pointer would stay on the moved tab.
+                            let next = places
+                                .get(n + 1)
+                                .filter(|(_, width)| at.x > r.right().max(r.left() + width));
+                            let back = n
+                                .checked_sub(1)
+                                .map(|n| &places[n])
+                                .filter(|(_, width)| at.x < r.left().min(r.right() - width));
+                            if let Some(&(to, _)) = next.or(back) {
+                                *pending = Some(Command::MoveTab(index, to));
+                            }
+                        }
                         let main = hit(ui, r.with_max_x(r.right() - 22.), &label);
 
                         let tab_action = |action| match action {
@@ -449,8 +595,8 @@ impl TerminalApp {
                         if chosen.is_some() {
                             *pending = chosen;
                         }
-                        if (selected || hover)
-                            && tinted_tool(
+                        if selected || hover {
+                            if tinted_tool(
                                 ui,
                                 p,
                                 r.right_center()
@@ -468,12 +614,50 @@ impl TerminalApp {
                                 p.alert(pane),
                             )
                             .clicked()
-                        {
-                            *pending = Some(Command::Close(id, close_tab));
+                            {
+                                *pending = Some(Command::Close(id, close_tab));
+                            }
+                        } else {
+                            // Later tabs keep their ids, and so their open menus.
+                            ui.skip_ahead_auto_ids(1);
                         }
                     }
                 });
             });
+        // Resting on another tab opens it. The wait starts when the pointer
+        // moves onto a tab, and a tab opens once until the pointer leaves it.
+        let now = ui.input(|i| i.time);
+        let delay = f64::from(self.cfg.interface.hover_tab);
+        // Typing in a field, a held button and an open menu all cancel it.
+        let busy = ui.input(|i| i.pointer.any_down())
+            || egui::Popup::is_any_open(ui.ctx())
+            || Self::editing(ui.ctx());
+        let resting = match (hovered, last) {
+            (Some((n, ..)), _) if busy => Some((n, f64::INFINITY)),
+            (Some((n, ..)), Some((old, since))) if n == old => Some((n, since)),
+            (Some((n, ..)), _) => {
+                let entered = delay > 0. && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+                Some((n, if entered { now } else { f64::INFINITY }))
+            }
+            _ => None,
+        };
+        let mut state = (strip.state.offset.x, resting);
+        if let Some((n, since)) = resting
+            && let Some((_, id, selected)) = hovered
+            && since.is_finite()
+        {
+            let left = since + delay - now;
+            if left > 0. {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(left));
+            } else {
+                state.1 = Some((n, f64::INFINITY));
+                if !selected && pending.is_none() {
+                    *pending = Some(Command::HoverTab(id));
+                }
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(key, state));
     }
 
     fn toolbar(
@@ -744,5 +928,45 @@ impl TerminalApp {
                 server.host = host;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_labels_lose_their_middle() {
+        assert_eq!(elide("1.sh", 146.), "1.sh");
+        let long = elide("1.a-very-long-session-name", 146.);
+        assert_eq!(long, "1.a-very-…sion-name");
+    }
+
+    #[test]
+    fn crowded_tabs_shrink_to_a_minimum() {
+        // Measured in the original with ten tabs.
+        let crowd = |first: f32, second: f32| {
+            let mut widths = vec![97.; 10];
+            (widths[0], widths[1]) = (first, second);
+            widths
+        };
+        let mut widths = crowd(101., 196.);
+        assert_eq!(squeeze(&mut widths, Some(0), 671.), 981.);
+        assert_eq!(widths[..3], [101., 104., 97.]);
+        let mut widths = crowd(196., 116.);
+        assert_eq!(squeeze(&mut widths, Some(1), 671.), 981.);
+        assert_eq!(widths[..3], [97., 108., 97.]);
+        let mut widths = vec![196., 101.];
+        assert_eq!(squeeze(&mut widths, Some(1), 700.), 297.);
+        assert_eq!(widths, [196., 101.]);
+    }
+
+    #[test]
+    fn a_strip_scrolls_only_as_far_as_the_tab_needs() {
+        let tab = egui::Rangef::new(100., 200.);
+        assert_eq!(reveal(tab, false, 50., 300.), 50.);
+        assert_eq!(reveal(tab, false, 150., 300.), 92.);
+        assert_eq!(reveal(tab, true, 150., 300.), 100.);
+        assert_eq!(reveal(tab, false, 0., 150.), 49.);
     }
 }

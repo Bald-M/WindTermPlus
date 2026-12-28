@@ -77,6 +77,10 @@ impl TerminalApp {
                     closed = !closed;
                     ui.data_mut(|d| d.insert_temp(key, closed));
                 }
+                let menu = egui::Popup::context_menu(&folder);
+                if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
+                    *pending = Some(command);
+                }
                 let center = folder.rect.left_center();
                 let open = !closed || !filter.is_empty();
                 icons::disclosure(ui, center + vec2(10., 0.), open, false);
@@ -128,6 +132,10 @@ impl TerminalApp {
         if folder.clicked() {
             self.docks.shells_open ^= true;
         }
+        let menu = egui::Popup::context_menu(&folder);
+        if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
+            *pending = Some(command);
+        }
         let open = self.docks.shells_open || !filter.is_empty();
         let center = folder.rect.left_center();
         icons::disclosure(ui, center + vec2(10., 0.), open, false);
@@ -164,7 +172,7 @@ impl TerminalApp {
                 *pending = Some(Command::NewShell(shell));
             }
             let menu = egui::Popup::context_menu(&item);
-            if let Some(command) = popup::show(menu, p, || self.shell_rows(shell)) {
+            if let Some(command) = popup::show(menu, p, || self.shell_rows(Some(shell))) {
                 *pending = Some(command);
             }
             item.on_hover_text(lang.pick("Double-click to open a local shell", "双击打开本地会话"));

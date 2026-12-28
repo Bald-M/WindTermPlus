@@ -203,25 +203,32 @@ impl TerminalApp {
         ]
     }
 
+    fn reopen_row(&self) -> Row<Command> {
+        let label = self
+            .cfg
+            .language
+            .pick("&Reopen Closed View", "重新打开关闭的标签页");
+        item(label, "Meta+Shift+T", Command::Recent(0))
+            .icon()
+            .into()
+    }
+
+    fn recent_urls(&self) -> Vec<(String, Row<Command>)> {
+        let row = |(i, target): (usize, &Target)| {
+            let url = target.url();
+            let row = item(url.replace('&', "＆"), "", Command::Recent(i)).into();
+            (url, row)
+        };
+        self.recent.iter().enumerate().map(row).collect()
+    }
+
     pub(super) fn recent_rows(&self) -> Rows {
         if self.recent.is_empty() {
             return self.all_off(&[("[Recent urls is empty]", "[最近的地址为空]")]);
         }
-        let row = |(i, target): (usize, &Target)| {
-            item(target.url().replace('&', "＆"), "", Command::Recent(i)).into()
-        };
         let l = self.cfg.language;
-        let mut rows = vec![
-            item(
-                l.pick("&Reopen Closed View", "重新打开关闭的标签页"),
-                "Meta+Shift+T",
-                Command::Recent(0),
-            )
-            .icon()
-            .into(),
-            Row::Rule,
-        ];
-        rows.extend(self.recent.iter().enumerate().map(row));
+        let mut rows = vec![self.reopen_row(), Row::Rule];
+        rows.extend(self.recent_urls().into_iter().map(|(_, row)| row));
         rows.push(Row::Rule);
         rows.push(
             item(
@@ -356,7 +363,8 @@ impl TerminalApp {
             ("&Paragraph", "段落"),
             ("-", ""),
             ("&Pair", "括号对"),
-            ("&Command", "命令"),
+            // The original shows the name of the action here.
+            ("Text.SelectCommand", "命令"),
             ("&Fold", "折叠块"),
             ("&Scope", "作用域"),
             ("&Indentation", "缩进块"),
@@ -739,6 +747,16 @@ impl TerminalApp {
 
     fn tool_rows(&self) -> Rows {
         let l = self.cfg.language;
+        let mut binary = self.all_off(&[
+            ("Send &XModem...", "发送 XModem…"),
+            ("Send &YModem...", "发送 YModem…"),
+            ("Send &ZModem...", "发送 ZModem…"),
+            ("-", ""),
+            ("Receive &XModem...", "接收 XModem…"),
+            ("Receive &YModem...", "接收 YModem…"),
+            ("Receive &ZModem...", "接收 ZModem…"),
+        ]);
+        binary.extend([Row::Rule, self.off("&Cancel", "取消", "Meta+C").into()]);
         vec![
             self.off("&Sync Input...", "同步输入…", "Meta+Shift+M")
                 .icon()
@@ -749,21 +767,7 @@ impl TerminalApp {
             self.off("T&riggers...", "触发器…", "Meta+T, Meta+T").into(),
             item(l.pick("T&unnels...", "隧道…"), "", Command::Connect).into(),
             Row::Rule,
-            submenu(
-                l.pick("&Transfer Binary", "二进制传输"),
-                self.all_off(&[
-                    ("Send &XModem...", "发送 XModem…"),
-                    ("Send &YModem...", "发送 YModem…"),
-                    ("Send &ZModem...", "发送 ZModem…"),
-                    ("-", ""),
-                    ("Receive &XModem...", "接收 XModem…"),
-                    ("Receive &YModem...", "接收 YModem…"),
-                    ("Receive &ZModem...", "接收 ZModem…"),
-                    ("-", ""),
-                    ("&Cancel", "取消"),
-                ]),
-            )
-            .into(),
+            submenu(l.pick("&Transfer Binary", "二进制传输"), binary).into(),
         ]
     }
 
@@ -949,6 +953,12 @@ impl TerminalApp {
             };
             item(shell.label(), "", command).into()
         }));
+        if !dock && !self.recent.is_empty() {
+            rows.push(Row::Title(l.pick("Recent Sessions", "最近的会话").into()));
+            let mut recent = self.recent_urls();
+            recent.sort_by(|a, b| a.0.cmp(&b.0));
+            rows.extend(recent.into_iter().map(|(_, row)| row));
+        }
         rows
     }
 
@@ -1084,13 +1094,18 @@ impl TerminalApp {
             )
             .into(),
             Row::Rule,
+        ]);
+        if !self.recent.is_empty() {
+            rows.extend([self.reopen_row(), Row::Rule]);
+        }
+        rows.push(
             item(
                 l.pick("Session &Settings...", "会话设置…"),
                 "",
                 self.session_settings(id),
             )
             .into(),
-        ]);
+        );
         rows
     }
 
@@ -1185,12 +1200,44 @@ impl TerminalApp {
             .find(|i| egui::Popup::is_id_open(ctx, egui::Id::new(("saved-session", i))))
     }
 
+    /// The colour schemes of a session. Only its own scheme is available.
+    pub(super) fn scheme_rows(&self, id: u64) -> Rows {
+        let pane = &self.desk.panes[&id];
+        let own = match pane.target {
+            Target::Local(Shell::Cmd, ..) => "cmd",
+            Target::Local(Shell::Wsl, ..) => "linux",
+            Target::Local(..) if cfg!(windows) => "powershell",
+            Target::Local(..) => std::env::consts::OS,
+            _ => "linux",
+        };
+        let row = |name: &'static str| {
+            let command = match name {
+                "none" => Some(Command::Plain(id, true)),
+                _ if name == own => Some(Command::Plain(id, false)),
+                _ => None,
+            };
+            let on = if pane.plain { "none" } else { own };
+            item(name, "", command).choice(name == on).into()
+        };
+        let names = [
+            "cmd",
+            "dumb",
+            "linux",
+            "macos",
+            "none",
+            "powershell",
+            "routeros",
+        ];
+        names.into_iter().map(row).collect()
+    }
+
     /// The context menu of an installed shell, which has no saved settings.
-    pub(in crate::ui) fn shell_rows(&self, shell: Shell) -> Rows {
+    /// A folder has nothing to open.
+    pub(in crate::ui) fn shell_rows(&self, shell: Option<Shell>) -> Rows {
         use Command::*;
         let l = self.cfg.language;
         vec![
-            item(l.pick("&Open", "打开"), "", NewShell(shell)).into(),
+            item(l.pick("&Open", "打开"), "", shell.map(NewShell)).into(),
             Row::Rule,
             self.off("&Duplicate", "复制会话", "").icon().into(),
             self.off("&Move To...", "移动到…", "").into(),
@@ -1199,7 +1246,7 @@ impl TerminalApp {
             item(l.pick("&New Session", "新建会话"), "", Connect).into(),
             self.off("&Import", "导入", "").parent().into(),
             Row::Rule,
-            item(l.pick("&Property", "属性"), "", EditDefaults)
+            item(l.pick("&Property", "属性"), "", shell.map(|_| EditDefaults))
                 .room("Alt+P")
                 .into(),
         ]

@@ -208,6 +208,7 @@ pub struct Display<'a> {
     pub font_size: f32,
     pub focused: bool,
     pub enabled: bool,
+    pub plain: bool,
     pub preedit: &'a str,
     pub ghost: Option<Ghost<'a>>,
     pub blink_elapsed: Duration,

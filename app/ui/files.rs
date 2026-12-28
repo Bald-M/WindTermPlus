@@ -452,6 +452,7 @@ impl TerminalApp {
         }
         files.poll();
         ui.painter().rect_filled(rect, 0., p.panel);
+        let under = ui.interact(rect, ui.id().with("file-menu"), egui::Sense::click());
         let foot = bottom(&mut rect, 30.);
         let action = files.footer(ui, p, foot);
         match action {
@@ -461,7 +462,7 @@ impl TerminalApp {
             Some(footer::Action::Home) => files.visit(ui.ctx(), local.unwrap().clone()),
             _ => {}
         }
-        let (mut enter, mut insert, chosen) = files.table(ui, p, rect);
+        let (mut enter, mut insert, chosen) = files.table(ui, p, rect, under);
         if let Some((action, path)) = chosen {
             use table::Action;
             let name = path.file_name().map(PathBuf::from).unwrap_or_default();
@@ -469,6 +470,16 @@ impl TerminalApp {
             match action {
                 Action::Refresh => enter = Some(files.directory.clone()),
                 Action::Open => enter = Some(path),
+                Action::Edit => {
+                    let mut open = std::process::Command::new("/usr/bin/open");
+                    match open.arg("-t").arg(path).spawn() {
+                        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+                        Err(_) => {
+                            let text = lang.pick("Could not open the file.", "无法打开文件。");
+                            self.dialog = Some(Dialog::Error(text.into()));
+                        }
+                    }
+                }
                 Action::CopyDirectory => copy(&files.directory),
                 Action::InsertDirectory => insert = Some(files.directory.clone()),
                 Action::CopyName => copy(&name),

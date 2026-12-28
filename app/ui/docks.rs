@@ -551,6 +551,7 @@ impl TerminalApp {
                 .data(|d| d.get_temp::<(usize, f32)>(size_id))
                 .unwrap_or_default();
             ScrollArea::both()
+                .scroll_source(widgets::NO_DRAG)
                 .auto_shrink([false, false])
                 .min_scrolled_height(0.)
                 .min_scrolled_width(0.)
@@ -579,6 +580,7 @@ impl TerminalApp {
             return;
         }
         ScrollArea::vertical()
+            .scroll_source(widgets::NO_DRAG)
             .stick_to_bottom(panel == Panel::History)
             .auto_shrink([false, false])
             .show(body, |ui| match panel {

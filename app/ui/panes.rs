@@ -252,6 +252,7 @@ impl TerminalApp {
             }
             if let Ok(s) = &mut pane.session {
                 let serial = s.serial;
+                let plain = pane.plain;
                 let response = screen::show(
                     ui,
                     id,
@@ -268,6 +269,7 @@ impl TerminalApp {
                         numbers: self.docks.numbers,
                         focused: self.last_focus == Some(id),
                         enabled: can_type,
+                        plain,
                         preedit: if active { &self.preedit } else { "" },
                         blink_elapsed: self.blink_start.elapsed(),
                     },

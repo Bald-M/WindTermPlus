@@ -41,7 +41,9 @@ impl TerminalApp {
             .map(|(pane, session)| {
                 let (row, col) = session.lines.cursor;
                 let sz = session.size;
-                let system = if matches!(pane.target, Target::Local(..)) {
+                let system = if pane.plain {
+                    "none"
+                } else if matches!(pane.target, Target::Local(..)) {
                     std::env::consts::OS
                 } else {
                     pane.target.kind(lang)
@@ -170,7 +172,7 @@ impl TerminalApp {
             - 13.;
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         if let Some(fields) = fields {
-            for field in fields {
+            for (n, field) in fields.into_iter().enumerate() {
                 let width = field_width(&field);
                 if x - width < 65. {
                     break;
@@ -184,7 +186,15 @@ impl TerminalApp {
                     12.,
                     color,
                 );
-                if hit(ui, button, &field)
+                let hit = hit(ui, button, &field);
+                if n == 0
+                    && let Some(tab) = self.desk.current(Group::Main)
+                {
+                    let menu = popup::below(&hit, (0., 0.));
+                    if let Some(command) = popup::show(menu, p, || self.scheme_rows(tab.active)) {
+                        *pending = Some(command);
+                    }
+                } else if hit
                     .on_hover_text(command::keys(
                         lang.pick("Terminal Settings    ⌘,", "终端设置    ⌘,"),
                     ))

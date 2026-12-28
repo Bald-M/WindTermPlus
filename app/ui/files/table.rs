@@ -7,6 +7,7 @@ use crate::ui::popup::{self, Row, item};
 pub(super) enum Action {
     Refresh,
     Open,
+    Edit,
     CopyDirectory,
     InsertDirectory,
     CopyName,
@@ -15,14 +16,27 @@ pub(super) enum Action {
     InsertPath,
 }
 
-fn file_rows(l: crate::Language, directory: bool) -> Vec<Row<Action>> {
+/// Empty space has no entry of its own. Entries say whether they are directories.
+fn file_rows(l: crate::Language, directory: Option<bool>) -> Vec<Row<Action>> {
     use Action::*;
     let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
+    let entry = |action| directory.map(|_| action);
+    let editable = cfg!(target_os = "macos") && directory == Some(false);
     vec![
         item(l.pick("Re&fresh", "刷新"), "", Refresh).icon().into(),
         Row::Rule,
-        item(l.pick("&Open", "打开"), "", directory.then_some(Open)).into(),
-        off("Open With Default &Editor", "使用默认编辑器打开", "").into(),
+        item(
+            l.pick("&Open", "打开"),
+            "",
+            (directory == Some(true)).then_some(Open),
+        )
+        .into(),
+        item(
+            l.pick("Open With Default &Editor", "使用默认编辑器打开"),
+            "",
+            editable.then_some(Edit),
+        )
+        .into(),
         Row::Rule,
         off("&Remove", "移除", "Del").into(),
         off("Re&name...", "重命名…", "F2").into(),
@@ -45,20 +59,20 @@ fn file_rows(l: crate::Language, directory: bool) -> Vec<Row<Action>> {
         .room("F7")
         .into(),
         Row::Rule,
-        item(l.pick("&Copy Names", "复制名称"), "", CopyName).into(),
-        item(l.pick("&Copy Paths", "复制路径"), "", CopyPath)
+        item(l.pick("&Copy Names", "复制名称"), "", entry(CopyName)).into(),
+        item(l.pick("&Copy Paths", "复制路径"), "", entry(CopyPath))
             .room("Meta+Shift+C")
             .into(),
         item(
             l.pick("&Copy Names To Terminal", "复制名称到终端"),
             "",
-            InsertName,
+            entry(InsertName),
         )
         .into(),
         item(
             l.pick("&Copy Paths To Terminal", "复制路径到终端"),
             "",
-            InsertPath,
+            entry(InsertPath),
         )
         .room("Meta+Shift+P")
         .into(),
@@ -68,16 +82,17 @@ fn file_rows(l: crate::Language, directory: bool) -> Vec<Row<Action>> {
 }
 
 // Empty views use uniform sections. With entries, allow 19 monospaced
-// characters for the timestamp and stretch the group column last. The original
-// leaves the owner and group of local files blank.
-fn column_widths(viewport: f32, size_chars: Option<usize>) -> [f32; 7] {
+// characters for the timestamp and stretch the last column. The original
+// derives the name column from the width of a list that is not laid out yet.
+// It hides the owner and group of local files.
+fn column_widths(viewport: f32, size_chars: Option<usize>) -> [f32; 5] {
     let mut widths = if let Some(chars) = size_chars {
         let size = (chars as f32 * theme::UI_ADVANCE).ceil() + 10.;
-        [147., 147., 147., size.max(52.), 106., 62., 102.]
+        [167., 147., 147., size.max(52.), 100.]
     } else {
-        [100.; 7]
+        [100.; 5]
     };
-    widths[6] += (viewport - widths.iter().sum::<f32>()).max(0.);
+    widths[4] += (viewport - widths.iter().sum::<f32>()).max(0.);
     widths
 }
 
@@ -89,7 +104,7 @@ impl Entry {
         response: &egui::Response,
         selected: bool,
         name: &str,
-        widths: [f32; 7],
+        widths: [f32; 5],
     ) {
         let lang = crate::Language::current(ui.ctx());
         let row = response.rect;
@@ -170,6 +185,7 @@ impl Files {
         ui: &mut Ui,
         p: Palette,
         mut rect: Rect,
+        mut under: egui::Response,
     ) -> (Option<PathBuf>, Option<PathBuf>, Option<(Action, PathBuf)>) {
         let lang = crate::Language::current(ui.ctx());
         if self.sort.column == Column::Kind && self.sort.language != lang {
@@ -230,6 +246,7 @@ impl Files {
         let bars = Rect::from_min_max(bars.min, bars.max.max(bars.min));
         list.set_clip_rect(frame.shrink(1.).intersect(ui.clip_rect()));
         let (offset, widths) = ScrollArea::both()
+            .scroll_source(widgets::NO_DRAG)
             .id_salt(&self.directory)
             .scroll_bar_rect(bars)
             .auto_shrink([false, false])
@@ -272,7 +289,8 @@ impl Files {
                     }
                     entry.paint(ui, p, &r, self.selected == Some(index), &label, widths);
                     let menu = egui::Popup::context_menu(&r);
-                    if let Some(action) = popup::show(menu, p, || file_rows(lang, entry.directory))
+                    if let Some(action) =
+                        popup::show(menu, p, || file_rows(lang, Some(entry.directory)))
                     {
                         chosen = Some((action, entry.path.clone()));
                     }
@@ -301,7 +319,7 @@ impl Files {
         let table_width: f32 = widths.iter().sum();
         let mut x = header.left() - offset;
         let mut split = x;
-        let dividers: [f32; 6] = std::array::from_fn(|i| {
+        let dividers: [f32; 4] = std::array::from_fn(|i| {
             split += widths[i];
             split
         });
@@ -320,17 +338,6 @@ impl Files {
             (Column::Size, lang.pick("Size", "大小")),
             (Column::Permissions, lang.pick("Permissions", "权限")),
         ];
-        // These two have no values to sort by.
-        for (label, right) in [
-            (lang.pick("Owner", "所有者"), dividers[4]),
-            (lang.pick("Group", "用户组"), dividers[5]),
-        ] {
-            let title = header
-                .with_min_x(right + 3.)
-                .with_max_x(right + 60.)
-                .translate(vec2(0., 0.5));
-            clipped(ui, title, label, 12., p.text);
-        }
         for ((column, label), width) in headings.into_iter().zip(widths) {
             let area =
                 Rect::from_min_size(egui::pos2(x, header.top()), vec2(width, header.height()));
@@ -359,6 +366,12 @@ impl Files {
                 );
             }
             x += width;
+            under = under.union(button);
+        }
+        // The heading, the footer and the empty space share one menu.
+        let menu = egui::Popup::context_menu(&under);
+        if let Some(action) = popup::show(menu, p, || file_rows(lang, None)) {
+            chosen = Some((action, self.directory.clone()));
         }
         (enter, insert, chosen)
     }
@@ -381,7 +394,8 @@ fn file_selection_follows_clicks_and_focus_instead_of_pointer_motion() {
         let mut frame = |pos, click| {
             let output = ctx.run(pointer_input(pos, click), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    files.table(ui, p, table);
+                    let under = ui.interact(table, ui.id(), egui::Sense::click());
+                    files.table(ui, p, table, under);
                 });
             });
             output
@@ -417,7 +431,8 @@ fn narrow_modified_header_keeps_the_sort_arrow_clear_of_the_label() {
     let frame = Rect::from_min_size(egui::pos2(16., 16.), vec2(520., 160.));
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            files.table(ui, Palette::new(true), frame);
+            let under = ui.interact(frame, ui.id(), egui::Sense::click());
+            files.table(ui, Palette::new(true), frame, under);
         });
     });
     let clip = output
@@ -435,9 +450,9 @@ fn narrow_modified_header_keeps_the_sort_arrow_clear_of_the_label() {
 
 #[test]
 fn file_columns_stretch_the_last_section_only_after_the_minimum_width() {
-    assert_eq!(column_widths(191., None), [100.; 7]);
-    let fixed = [147., 147., 147., 68., 106., 62., 102.];
+    assert_eq!(column_widths(191., None), [100.; 5]);
+    let fixed = [167., 147., 147., 68., 100.];
     assert_eq!(column_widths(191., Some(8)), fixed);
-    assert_eq!(column_widths(869., Some(8))[6], 192.);
-    assert_eq!(column_widths(869., Some(7))[3..], [61., 106., 62., 199.]);
+    assert_eq!(column_widths(700., Some(8))[4], 171.);
+    assert_eq!(column_widths(700., Some(7))[3..], [61., 178.]);
 }

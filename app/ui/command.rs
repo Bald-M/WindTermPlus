@@ -32,6 +32,12 @@ pub(super) enum Command {
     MoveSaved(usize),
     Delete(usize),
     Saved(usize, Protocol),
+    /// Shows a tab without moving the keyboard to its group.
+    HoverTab(u64),
+    /// Moves a tab to the place of another one.
+    MoveTab(usize, usize),
+    /// Whether a pane shows its text without the colours of a scheme.
+    Plain(u64, bool),
     /// Index into the sessions closed since the start.
     Recent(usize),
     ClearRecent,
@@ -440,6 +446,19 @@ impl TerminalApp {
             }
             Upload => self.transfer(Direction::Upload, None),
             Download => self.transfer(Direction::Download, None),
+            HoverTab(id) => {
+                self.desk.select(id);
+                self.reveal_tab = true;
+            }
+            MoveTab(from, to) => {
+                self.desk.move_tab(from, to);
+                self.reveal_tab = true;
+            }
+            Plain(id, plain) => {
+                if let Some(pane) = self.desk.panes.get_mut(&id) {
+                    pane.plain = plain;
+                }
+            }
             Focus(id) => {
                 self.desk.focus(id);
                 self.reveal_active();
@@ -489,7 +508,7 @@ impl TerminalApp {
                 if let Some(pane) = self.desk.panes.get_mut(&id)
                     && !pane.live()
                 {
-                    let copy = pane.copy;
+                    let (copy, plain) = (pane.copy, pane.plain);
                     *pane = Pane::new(
                         pane.target.clone(),
                         &self.cfg,
@@ -497,6 +516,7 @@ impl TerminalApp {
                         self.desk.integration.as_deref(),
                     );
                     pane.copy = copy;
+                    pane.plain = plain;
                     self.last_focus = None;
                 }
             }

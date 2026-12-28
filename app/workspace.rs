@@ -19,6 +19,8 @@ pub struct Pane {
     pub unread: bool,
     /// The notice of an ended session was closed.
     pub dismissed: bool,
+    /// The text is not coloured by its meaning.
+    pub plain: bool,
 }
 
 impl Pane {
@@ -44,6 +46,7 @@ impl Pane {
             copy: 1,
             unread: false,
             dismissed: false,
+            plain: false,
         }
     }
     pub fn live(&self) -> bool {
@@ -91,6 +94,8 @@ pub struct Workspace {
     pub tabs: Vec<Tab>,
     pub focused: Group,
     selected: [Option<usize>; 2],
+    /// The panes in the order of their last selection.
+    visited: Vec<u64>,
     pub panes: BTreeMap<u64, Pane>,
     sequence: u64,
     /// Where the bundled shell hooks are kept, if there is a settings directory.
@@ -164,6 +169,7 @@ impl Workspace {
             pane.copy = (1..).find(|n| !used.contains(n)).unwrap();
         }
         self.panes.insert(id, pane);
+        self.visited.push(id);
         if let (Some(axis), Some(tab)) = (axis, self.active_tab_mut()) {
             tab.root.split(tab.active, id, axis);
             tab.active = id;
@@ -182,17 +188,32 @@ impl Workspace {
         id
     }
 
+    /// Bring the tab of a pane to the front of its group.
+    pub fn select(&mut self, id: u64) -> Option<Group> {
+        let index = self.tabs.iter().position(|t| t.root.ids().contains(&id))?;
+        let tab = &mut self.tabs[index];
+        tab.active = id;
+        self.selected[tab.group as usize] = Some(index);
+        self.visited.retain(|other| *other != id);
+        self.visited.push(id);
+        Some(tab.group)
+    }
+
     pub fn focus(&mut self, id: u64) {
-        if let Some((i, tab)) = self
-            .tabs
-            .iter_mut()
-            .enumerate()
-            .find(|(_, t)| t.root.ids().contains(&id))
-        {
-            self.focused = tab.group;
-            self.selected[tab.group as usize] = Some(i);
-            tab.active = id;
+        if let Some(group) = self.select(id) {
+            self.focused = group;
         }
+    }
+
+    /// Move a tab to the place of another one.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.tabs.len() {
+            return;
+        }
+        let shown = self.selected.map(|i| i.map(|i| self.tabs[i].active));
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.selected = shown.map(|id| self.tabs.iter().position(|t| Some(t.active) == id));
     }
 
     pub fn cycle_pane(&mut self, offset: isize) {
@@ -212,14 +233,15 @@ impl Workspace {
         if whole_tab || ids.len() == 1 {
             for item in ids {
                 self.panes.remove(&item);
+                self.visited.retain(|other| *other != item);
             }
             for group in [Group::Main, Group::Shell] {
                 let selection = &mut self.selected[group as usize];
                 *selection = match *selection {
-                    Some(n) if n == idx => self.tabs[..idx]
-                        .iter()
-                        .rposition(|t| t.group == group)
-                        .or_else(|| self.tabs.iter().position(|t| t.group == group)),
+                    Some(n) if n == idx => self.visited.iter().rev().find_map(|id| {
+                        let holds = |t: &Tab| t.group == group && t.root.ids().contains(id);
+                        self.tabs.iter().position(holds)
+                    }),
                     Some(n) if n > idx => Some(n - 1),
                     other => other,
                 };
@@ -230,7 +252,13 @@ impl Workspace {
             if tab.active == id {
                 let index = ids.iter().position(|p| *p == id).unwrap_or(0);
                 tab.active = tab.root.ids()[index.min(ids.len() - 2)];
+                // The tab keeps its latest place among the visited ones.
+                let place = |id| self.visited.iter().position(|other| *other == id);
+                if let Some(n) = place(id).filter(|n| Some(*n) > place(tab.active)) {
+                    self.visited[n] = tab.active;
+                }
             }
+            self.visited.retain(|other| *other != id);
             tab.maximized = false;
             self.tabs.insert(idx, tab);
         }
@@ -257,6 +285,63 @@ mod tests {
         assert_ne!(opened.clone(), local(&cfg, Shell::Sh));
         cfg.session_defaults.local.wrap = false;
         assert_eq!(opened, local(&cfg, Shell::Sh));
+    }
+
+    #[test]
+    fn closing_a_split_pane_keeps_the_place_of_its_tab() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        for cycle in [false, true] {
+            let mut desk = Workspace::default();
+            let a = desk.open(missing(), &cfg, &ctx, None);
+            let b = desk.open(missing(), &cfg, &ctx, Some(Axis::Across));
+            let x = desk.open(missing(), &cfg, &ctx, None);
+            desk.focus(if cycle { b } else { a });
+            if cycle {
+                desk.cycle_pane(1);
+            }
+            assert_eq!(desk.active_id(), Some(a));
+            desk.close(a, false);
+            let y = desk.open(missing(), &cfg, &ctx, None);
+            desk.close(y, true);
+            assert_eq!(desk.active_id(), Some(b));
+            assert!(desk.panes.contains_key(&x));
+        }
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_every_selection() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let ids: Vec<_> = [Group::Main, Group::Shell, Group::Main]
+            .into_iter()
+            .map(|group| desk.open_in(missing(), &cfg, &ctx, None, group))
+            .collect();
+        desk.focus(ids[0]);
+        desk.move_tab(0, 2);
+        let order: Vec<_> = desk.tabs.iter().map(|t| t.active).collect();
+        assert_eq!(order, [ids[1], ids[2], ids[0]]);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+        assert_eq!(desk.current(Group::Shell).unwrap().active, ids[1]);
+        desk.move_tab(2, 1);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+    }
+
+    #[test]
+    fn closing_a_tab_returns_to_the_one_used_before_it() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let ids: Vec<_> = (0..4)
+            .map(|_| desk.open(missing(), &cfg, &ctx, None))
+            .collect();
+        desk.focus(ids[0]);
+        desk.focus(ids[2]);
+        desk.close(ids[2], true);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+        desk.close(ids[0], true);
+        assert_eq!(desk.active_id(), Some(ids[3]));
     }
 
     #[test]

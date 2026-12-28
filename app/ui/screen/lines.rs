@@ -169,7 +169,11 @@ pub(super) fn draw(
             paint.vline(x, rect.y_range(), Stroke::new(0.5_f32, p.line));
         }
     }
-    let bands = highlight(&mut screen.tiles, lines, m.cols, p);
+    let bands = if display.plain {
+        vec![0; lines.len()]
+    } else {
+        highlight(&mut screen.tiles, lines, m.cols, p)
+    };
     let mut skip_to = 0;
     let mut first = 0;
     for index in 0..lines.len() {

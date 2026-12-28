@@ -233,7 +233,7 @@ fn tabs(s: &mut Sheet<'_>, cfg: &mut Settings) {
     );
     s.fixed(
         s.pref(12., 62.),
-        l.pick("Activate the adjacent tab", "激活相邻标签"),
+        l.pick("Activate the previously selected tab", "激活上次选中的标签"),
         true,
     );
     s.caption(
@@ -241,7 +241,13 @@ fn tabs(s: &mut Sheet<'_>, cfg: &mut Settings) {
         99.,
         l.pick("Activate the tab after &hovering:", "悬停后激活标签:"),
     );
-    s.fixed_number(s.pref(12., 113.), l.pick("Disabled", "禁用"), s.note());
+    s.number(
+        s.pref(12., 113.),
+        &mut cfg.interface.hover_tab,
+        0.0..=5.,
+        0.1,
+        l.pick(" seconds", " 秒"),
+    );
     s.caption(
         12.,
         151.,
@@ -259,7 +265,7 @@ fn tabs(s: &mut Sheet<'_>, cfg: &mut Settings) {
         cfg.interface.numbers = [TabNumbers::FirstNine, TabNumbers::All, TabNumbers::None][i];
     }
     s.caption(12., 205.5, l.pick("Tab text &elide mode:", "文本省略方式:"));
-    s.fixed(s.pref(162., 194.), l.pick("Elide right", "省略右侧"), true);
+    s.fixed(s.pref(162., 194.), l.pick("Elide middle", "省略中间"), true);
     s.caption(12., 235., l.pick("Tab thumbnail radio:", "标签缩略图比例:"));
     s.fixed_number(s.pref(162., 223.), "40 %", s.note());
     s.group_box(l.pick("Mouse Actions", "鼠标操作"), 265., 389.);

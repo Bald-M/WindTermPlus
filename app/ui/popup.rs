@@ -270,8 +270,8 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
                 ui.painter().rect_filled(r, 0., p.canvas);
                 text(
                     ui,
-                    r.left_center() + vec2(11., 0.),
-                    Align2::LEFT_CENTER,
+                    r.center() - vec2(0.5, 0.),
+                    Align2::CENTER_CENTER,
                     title,
                     12.,
                     p.text,

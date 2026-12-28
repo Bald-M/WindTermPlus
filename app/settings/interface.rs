@@ -25,6 +25,8 @@ pub struct Interface {
     pub confirm_tab: bool,
     pub confirm_quit: bool,
     pub numbers: TabNumbers,
+    /// Seconds before the tab under the pointer opens. Zero turns this off.
+    pub hover_tab: f32,
     pub double_click: TabAction,
     pub middle_click: TabAction,
     pub hidden_files: bool,
@@ -51,6 +53,7 @@ impl Default for Interface {
             confirm_tab: true,
             confirm_quit: true,
             numbers: TabNumbers::FirstNine,
+            hover_tab: 0.2,
             double_click: TabAction::Rename,
             middle_click: TabAction::Close,
             hidden_files: false,
@@ -73,6 +76,7 @@ impl Default for Interface {
 impl Interface {
     pub(super) fn normalize(&mut self) {
         self.opacity = self.opacity.clamp(0.2, 1.);
+        self.hover_tab = self.hover_tab.clamp(0., 5.);
         self.blink_period = self.blink_period.clamp(0.1, 5.);
         self.caret_width = self.caret_width.clamp(0.5, 5.);
         self.columns = self.columns.chars().take(128).collect();

@@ -24,6 +24,19 @@ fn copy_icon(ui: &Ui, at: egui::Pos2, ink: egui::Color32, paper: egui::Color32) 
     }
 }
 
+/// The short name of the time zone, which chrono does not know.
+fn zone() -> &'static str {
+    static ZONE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ZONE.get_or_init(|| {
+        let name = cfg!(unix)
+            .then(|| std::process::Command::new("date").arg("+%Z").output().ok())
+            .flatten()
+            .map(|date| String::from_utf8_lossy(&date.stdout).trim().to_owned());
+        name.filter(|name| !name.is_empty())
+            .unwrap_or_else(|| chrono::Local::now().format("%Z").to_string())
+    })
+}
+
 pub(super) fn session_info(popup: egui::Popup<'_>, p: Palette, lang: Language, pane: &Pane) {
     let frame = popup::frame(p);
     let frame = if p.dark {
@@ -52,7 +65,7 @@ pub(super) fn session_info(popup: egui::Popup<'_>, p: Palette, lang: Language, p
             rows.extend([
                 (
                     lang.pick("Connect Time:", "连接时间："),
-                    start.format("%B %-d, %Y %H:%M:%S %Z").to_string(),
+                    format!("{} {}", start.format("%B %-d, %Y %H:%M:%S"), zone()),
                     true,
                 ),
                 (

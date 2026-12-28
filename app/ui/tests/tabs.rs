@@ -294,3 +294,190 @@ fn wide_side_docks_leave_room_in_every_window() {
         }
     }
 }
+
+/// Opens four sessions in the main area and returns their panes.
+fn four_tabs(ctx: &Context, app: &mut TerminalApp) -> Vec<u64> {
+    (0..4)
+        .map(|_| {
+            let target = Target::Local(Shell::Sh, std::env::temp_dir(), Default::default());
+            app.open(ctx, target, None);
+            app.desk.active_id().unwrap()
+        })
+        .collect()
+}
+
+fn move_to(ctx: &Context, app: &mut TerminalApp, at: egui::Pos2) {
+    window_frame(ctx, app, vec![Event::PointerMoved(at)]);
+}
+
+#[test]
+fn resting_on_a_tab_opens_it_once_and_can_be_turned_off() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let ids = four_tabs(&ctx, &mut app);
+    window_frame(&ctx, &mut app, vec![]);
+    let first = egui::pos2(230., 46.);
+    let settle = |app: &mut TerminalApp| {
+        for _ in 0..40 {
+            window_frame(&ctx, app, vec![]);
+        }
+    };
+    app.cfg.interface.hover_tab = 0.;
+    move_to(&ctx, &mut app, first);
+    settle(&mut app);
+    assert_eq!(app.desk.active_id(), Some(ids[3]));
+    app.cfg.interface.hover_tab = 0.2;
+    move_to(&ctx, &mut app, egui::pos2(600., 300.));
+    move_to(&ctx, &mut app, first);
+    assert_eq!(app.desk.active_id(), Some(ids[3]));
+    settle(&mut app);
+    assert_eq!(app.desk.active_id(), Some(ids[0]));
+    // The pointer stays, so the keyboard decides from here.
+    app.run(&ctx, Command::Select(2));
+    settle(&mut app);
+    assert_eq!(app.desk.active_id(), Some(ids[2]));
+}
+
+#[test]
+fn hovering_the_dock_leaves_the_keyboard_in_the_main_area() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let main = four_tabs(&ctx, &mut app)[0];
+    app.run(&ctx, Command::DockShell);
+    app.run(&ctx, Command::DockShell);
+    let dock = app.desk.active_id().unwrap();
+    assert_eq!(app.desk.tab_of(dock).unwrap().group, Group::Shell);
+    app.run(&ctx, Command::Focus(main));
+    app.run(&ctx, Command::HoverTab(dock));
+    assert_eq!(app.desk.active_id(), Some(main));
+}
+
+#[test]
+fn a_schemeless_pane_reports_none() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let id = open_main_with_cat(&ctx, &mut app, &std::env::temp_dir());
+    for plain in [true, false] {
+        app.run(&ctx, Command::Plain(id, plain));
+        let output = window_frame(&ctx, &mut app, vec![]);
+        assert_eq!(label_rect(&output, "none").is_some(), plain);
+    }
+}
+
+/// Presses and releases the primary button several frames apart.
+fn slow_click(ctx: &Context, app: &mut TerminalApp, at: egui::Pos2) {
+    move_to(ctx, app, at);
+    for pressed in [true, false] {
+        let event = Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for events in [vec![event], vec![], vec![]] {
+            window_frame(ctx, app, events);
+        }
+    }
+}
+
+#[test]
+fn a_background_tab_closes_on_the_first_click() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.interface.hover_tab = 0.;
+    let ids = four_tabs(&ctx, &mut app);
+    window_frame(&ctx, &mut app, vec![]);
+    slow_click(&ctx, &mut app, egui::pos2(276., 46.));
+    assert_eq!(app.desk.active_id(), Some(ids[3]));
+    assert!(app.dialog.is_some() || !app.desk.panes.contains_key(&ids[0]));
+}
+
+#[test]
+fn a_tab_stays_while_the_address_is_edited_or_a_selection_ends_on_it() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let ids = four_tabs(&ctx, &mut app);
+    let settle = |app: &mut TerminalApp| {
+        for _ in 0..40 {
+            window_frame(&ctx, app, vec![]);
+        }
+    };
+    window_frame(&ctx, &mut app, vec![]);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let (text, tab) = (egui::pos2(600., 300.), egui::pos2(230., 46.));
+    move_to(&ctx, &mut app, text);
+    window_frame(&ctx, &mut app, vec![button(text, true)]);
+    move_to(&ctx, &mut app, tab);
+    settle(&mut app);
+    window_frame(&ctx, &mut app, vec![button(tab, false)]);
+    settle(&mut app);
+    assert_eq!(app.desk.active_id(), Some(ids[3]));
+
+    slow_click(&ctx, &mut app, egui::pos2(700., 76.));
+    assert!(TerminalApp::editing(&ctx));
+    move_to(&ctx, &mut app, tab);
+    settle(&mut app);
+    assert!(TerminalApp::editing(&ctx));
+    assert_eq!(app.desk.active_id(), Some(ids[3]));
+}
+
+#[test]
+fn dragging_a_tab_past_its_neighbours_moves_it() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.interface.hover_tab = 0.;
+    let ids = four_tabs(&ctx, &mut app);
+    window_frame(&ctx, &mut app, vec![]);
+    let order = |app: &TerminalApp| -> Vec<u64> {
+        let main = app.desk.tabs.iter().filter(|t| t.group == Group::Main);
+        main.map(|t| t.active).collect()
+    };
+    let before = order(&app);
+    let button = |x, pressed| Event::PointerButton {
+        pos: egui::pos2(x, 46.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    move_to(&ctx, &mut app, egui::pos2(230., 46.));
+    window_frame(&ctx, &mut app, vec![button(230., true)]);
+    for x in [250., 300., 360., 440., 480., 480.] {
+        move_to(&ctx, &mut app, egui::pos2(x, 46.));
+    }
+    window_frame(&ctx, &mut app, vec![button(480., false)]);
+    let after = order(&app);
+    assert_eq!(app.desk.active_id(), Some(before[0]));
+    assert_eq!(after.iter().position(|id| *id == before[0]), Some(2));
+    assert_eq!(after.len(), before.len());
+    assert!(ids.iter().all(|id| after.contains(id)));
+}
+
+#[test]
+fn arrows_beside_crowded_tabs_scroll_without_switching() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg.interface.hover_tab = 0.;
+    for _ in 0..3 {
+        four_tabs(&ctx, &mut app);
+    }
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let active = app.desk.active_id();
+    let click = |app: &mut TerminalApp| {
+        window_frame(&ctx, app, click_and_type(egui::pos2(203., 46.), vec![]));
+        window_frame(&ctx, app, vec![]);
+        window_frame(&ctx, app, vec![])
+    };
+    let first = |out: &egui::FullOutput| {
+        out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text() == "1.sh" && s.clip_rect.contains(t.pos),
+            _ => false,
+        })
+    };
+    let mut out = click(&mut app);
+    assert!(!first(&out));
+    for _ in 0..12 {
+        out = click(&mut app);
+    }
+    assert!(first(&out));
+    assert_eq!(app.desk.active_id(), active);
+}
