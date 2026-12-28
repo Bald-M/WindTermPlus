@@ -1,5 +1,5 @@
-//! Workbench symbols use a common 24-point canvas. Vector geometry keeps
-//! single-point strokes crisp at both Retina and non-Retina scales.
+//! Symbols use one 24-point canvas. Small native strikes retain thin strokes
+//! at 1x and 2x. Other scales are rasterized directly from the outlines.
 use super::*;
 use egui::Vec2;
 use std::f32::consts::{PI, TAU};
@@ -25,6 +25,8 @@ pub(in crate::ui) enum Symbol {
     New,
     Disconnect,
     Connect,
+    DisconnectDim,
+    ConnectDim,
     Tray,
     FolderArrow,
     Pin,
@@ -294,7 +296,7 @@ impl Pen {
                     self.arc(center, radius, start + PI * 1.5..=start + PI * 3., width);
                 }
             }
-            New | Disconnect | Connect => {
+            New | Disconnect | DisconnectDim | Connect | ConnectDim => {
                 let left = -5.75;
                 let right = 4.25;
                 let top = -5.5;
@@ -306,7 +308,7 @@ impl Pen {
                 let at = vec2(right, top);
                 match symbol {
                     New => self.plus(at, 3., 1.),
-                    Disconnect => self.cross(at, 2., 1.),
+                    Disconnect | DisconnectDim => self.cross(at, 2., 1.),
                     _ => self.ring(at, 2.5, 1.),
                 }
             }
@@ -376,23 +378,140 @@ impl Pen {
     }
 }
 
-fn image(symbol: Symbol, side: usize) -> egui::ColorImage {
+// Use the native rasterizer's division by 255 at each compositing step.
+// Deferring rounding until after downsampling discolors the outline.
+fn attenuate(value: u8, coverage: u8) -> u8 {
+    let product = u32::from(value) * u32::from(coverage);
+    ((product + (product >> 8) + 128) >> 8) as u8
+}
+
+// The two strikes store ten glyphs in SHAPES order, then row-major
+// pixels. Each sample is a pair of A8 coverages (fill, stroke). The
+// smaller strike needs more samples per pixel to retain fine edges.
+fn marker(symbol: Symbol, side: usize, ink: Color32) -> Option<egui::ColorImage> {
+    const SMALL: &[u8; 10 * 12 * 12 * 32] = include_bytes!("../../../assets/icons/markers-12.a8");
+    const RETINA: &[u8; 10 * 24 * 24 * 16] = include_bytes!("../../../assets/icons/markers-24.a8");
+    let (atlas, stride): (&[u8], usize) = match side {
+        24 => (SMALL, 32),
+        48 => (RETINA, 16),
+        _ => return None,
+    };
+    let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
+    let width = side / 2;
+    let mut result = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    let glyph = atlas.chunks_exact(width * width * stride).nth(index)?;
+    for (i, samples) in glyph.chunks_exact(stride).enumerate() {
+        let mut sum = [0_u16; 4];
+        for &[fill, edge] in samples.as_chunks::<2>().0 {
+            for (v, c) in sum.iter_mut().zip(ink.to_array()) {
+                let under = attenuate(attenuate(c, fill), 255 - edge);
+                *v += u16::from(attenuate(c, edge)) + u16::from(under);
+            }
+        }
+        let [r, g, b, a] = sum.map(|v| (v / (stride / 2) as u16) as u8);
+        let pos = (side / 4 + i % width, side / 4 + i / width);
+        result[pos] = Color32::from_rgba_premultiplied(r, g, b, a);
+    }
+    Some(result)
+}
+
+fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<egui::ColorImage> {
+    use Symbol::*;
+    // Each glyph stores a pair of A8 planes interleaved per pixel. The
+    // native themes have different pen weights and disabled opacities.
+    const TOOLS: [Symbol; 19] = [
+        Find,
+        Tunnels,
+        Focus,
+        Layout,
+        Settings,
+        Close,
+        Plus,
+        Menu,
+        New,
+        DisconnectDim,
+        ConnectDim,
+        Info,
+        Reload,
+        Chevron,
+        Dots,
+        Disconnect,
+        Connect,
+        CloseTab,
+        Tray,
+    ];
+    const SMALL: &[u8; TOOLS.len() * 16 * 16 * 2] =
+        include_bytes!("../../../assets/icons/tools-16.a8");
+    const RETINA: &[u8; TOOLS.len() * 32 * 32 * 2] =
+        include_bytes!("../../../assets/icons/tools-32.a8");
+    let atlas: &[u8] = match side {
+        24 => SMALL,
+        48 => RETINA,
+        _ => return None,
+    };
+    let index = TOOLS.iter().position(|&s| s == symbol)?;
+    let width = side * 2 / 3;
+    let glyph = atlas.chunks_exact(2 * width * width).nth(index)?;
+    let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    for (i, mask) in glyph.as_chunks::<2>().0.iter().enumerate() {
+        let x = side / 6 + i % width;
+        let y = side / 6 + i / width;
+        image[(x, y)] = ink.gamma_multiply_u8(mask[usize::from(!dark)]);
+    }
+    Some(image)
+}
+
+fn image(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> egui::ColorImage {
+    if let Some(image) = tool_mask(symbol, side, ink, dark) {
+        return image;
+    }
+    if let Some(image) = marker(symbol, side, ink) {
+        return image;
+    }
     let mut pen = Pen {
         scale: side as f32 / 24.,
         raster: Rasterizer::new(side, side),
     };
     pen.draw(symbol);
-    super::mask(pen.raster, side)
+    super::tint(super::mask(pen.raster, side), ink)
 }
 
 pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
     let scale = ui.ctx().pixels_per_point();
     let center = (at * scale).round() / scale;
     let side = (24. * scale).round().clamp(12., 120.) as usize;
-    let key = egui::Id::new(("symbol", symbol, side));
-    super::show(ui, center - vec2(12., 12.), key, ink, || {
-        image(symbol, side)
-    });
+    let dark = ui.visuals().dark_mode;
+    let key = egui::Id::new(("symbol", symbol, side, ink, dark));
+    super::bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(24., 24.)),
+        key,
+        || image(symbol, side, ink, dark),
+    );
+}
+
+#[test]
+fn small_toolbar_strokes_retain_fractional_coverage() {
+    let find = image(Symbol::Find, 48, Color32::WHITE, true);
+    assert_eq!(find[(27, 21)].a(), 65);
+    let gear = image(Symbol::Settings, 48, Color32::WHITE, true);
+    assert_eq!(gear[(30, 19)].a(), 81);
+    let compact = image(Symbol::Settings, 24, Color32::WHITE, true);
+    assert_eq!(compact[(12, 8)].a(), 165);
+}
+
+#[test]
+fn marker_edges_are_fitted_to_each_native_scale() {
+    let square = image(Symbol::Square, 24, Color32::WHITE, true);
+    assert_eq!(square[(7, 10)].a(), 4);
+    assert_eq!(square[(8, 10)].a(), 255);
+    let circle = image(Symbol::Circle, 48, Color32::WHITE, true);
+    assert_eq!(circle[(22, 15)].a(), 86);
+    assert_eq!(circle[(24, 15)].a(), 171);
+    assert_eq!(circle[(24, 24)].a(), 255);
+    assert_eq!(circle[(15, 15)].a(), 0);
+    let rose = image(Symbol::Circle, 48, Color32::from_rgb(188, 143, 143), true);
+    assert_eq!(rose[(27, 16)].to_array(), [187, 143, 143, 255]);
 }
 
 #[test]
@@ -426,15 +545,17 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Command,
         New,
         Disconnect,
+        DisconnectDim,
         Connect,
+        ConnectDim,
         Tray,
         FolderArrow,
         Pin,
         PinBase,
         ClearPath,
     ] {
-        for size in [24, 48] {
-            let pixels = image(icon, size);
+        for size in [24, 36, 48, 72] {
+            let pixels = image(icon, size, Color32::WHITE, true);
             assert!(pixels.pixels.iter().any(|v| v.a() > 130));
             assert!(pixels.pixels[..size].iter().all(|v| v.a() == 0));
             assert!(

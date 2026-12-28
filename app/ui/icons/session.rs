@@ -22,7 +22,7 @@ const COLORS: [(u32, &str, &str); 10] = [
     (0xff7f50, "Coral", "珊瑚色"),
     (0xff1493, "Pink", "粉色"),
 ];
-const SHAPES: [(Symbol, &str, &str); 10] = [
+pub(super) const SHAPES: [(Symbol, &str, &str); 10] = [
     (Symbol::Square, "square", "方形"),
     (Symbol::Circle, "circle", "圆形"),
     (Symbol::Pinwheel, "pinwheel", "风车"),
@@ -105,7 +105,7 @@ pub(in crate::ui) fn picker(
             let edge = if p.dark { hex(0x272727) } else { p.line };
             let bottom = border.bottom() - 1.;
             for side in [
-                border.with_max_x(body.left() + 0.5),
+                border.with_max_x(body.left() + 1. / ui.ctx().pixels_per_point()),
                 border.with_min_x(border.right() - 1.),
                 border.with_min_y(bottom),
             ] {

@@ -1,0 +1,120 @@
+//! Disclosure and spin controls share a pixel-aligned 45° wedge.
+use super::*;
+
+fn wedge(height: usize, down: bool, ink: Color32) -> egui::ColorImage {
+    let size = if down {
+        [2 * height, height]
+    } else {
+        [height, 2 * height]
+    };
+    let mut image = egui::ColorImage::filled(size, Color32::TRANSPARENT);
+    for y in 0..height {
+        let end = 2 * height - y - 1;
+        for x in y..=end {
+            // The native 1x triangle includes its trailing pixel in full.
+            let edge = x == y || (x == end && height != 4);
+            let pos = if down { (x, y) } else { (y, x) };
+            image[pos] = if edge {
+                ink.gamma_multiply_u8(128)
+            } else {
+                ink
+            };
+        }
+    }
+    image
+}
+
+pub(in crate::ui) fn triangle(ui: &Ui, at: Pos2, down: bool, ink: Color32) {
+    let h = (4. * ui.ctx().pixels_per_point()).round().clamp(2., 20.) as usize;
+    let size = if down { vec2(8., 4.) } else { vec2(4., 8.) };
+    let key = egui::Id::new(("disclosure", h, down, ink));
+    bitmap(ui, Rect::from_center_size(at, size), key, || {
+        wedge(h, down, ink)
+    });
+}
+
+fn spin(height: usize, down: bool) -> egui::ColorImage {
+    let ink = Color32::from_gray(96);
+    let mut image = wedge(height, true, ink);
+    // A second hairline surrounds the filled triangle. The down arrow
+    // has a slightly shallower right edge which crosses two pixels per
+    // row. Pairs give the alpha and premultiplied luminance together.
+    let aa = |(a, l)| Color32::from_rgba_premultiplied(l, l, l, a);
+    let right: &[_] = if height == 8 {
+        &[
+            (52, 20),
+            (57, 22),
+            (69, 26),
+            (81, 31),
+            (94, 35),
+            (108, 41),
+            (122, 46),
+            (139, 52),
+        ]
+    } else {
+        &[(86, 30), (97, 37), (112, 42), (129, 49)]
+    };
+    let inner: &[_] = if height == 8 {
+        &[
+            (230, 87),
+            (235, 88),
+            (242, 91),
+            (246, 93),
+            (250, 94),
+            (253, 95),
+        ]
+    } else {
+        &[(251, 96), (253, 95)]
+    };
+    for y in 0..height {
+        let end = 2 * height - 1 - y;
+        let edge = match (height, down, y == 0) {
+            (8, true, true) => (155, 57),
+            (8, true, false) => (147, 55),
+            (8, false, true) => (155, 58),
+            (8, false, false) => (147, 56),
+            (_, true, true) => (141, 53),
+            (_, true, false) => (137, 52),
+            (_, false, true) => (142, 53),
+            (_, false, false) => (137, 51),
+        };
+        image[(y, y)] = aa(edge);
+        image[(end, y)] = aa(if down { right[y] } else { edge });
+        if down && let Some(&pixel) = inner.get(y) {
+            image[(end - 1, y)] = aa(pixel);
+        }
+    }
+    if !down {
+        image.pixels.reverse();
+    }
+    image
+}
+
+pub(in crate::ui) fn spin_arrow(ui: &Ui, at: Pos2, down: bool) {
+    let h = if ui.ctx().pixels_per_point() <= 1. {
+        4
+    } else {
+        8
+    };
+    let key = egui::Id::new(("spin-arrow", h, down));
+    bitmap(ui, Rect::from_center_size(at, vec2(8., 4.)), key, || {
+        spin(h, down)
+    });
+}
+
+#[test]
+fn wedge_respects_the_trailing_edge_at_each_scale() {
+    for height in [4, 6, 8] {
+        let ink = Color32::from_gray(127);
+        let image = wedge(height, true, ink);
+        for y in 0..height {
+            let left = image[(y, y)];
+            assert_eq!(
+                if height == 4 { ink } else { left },
+                image[(2 * height - 1 - y, y)]
+            );
+            assert_eq!(Color32::from_gray(28).blend(left), Color32::from_gray(78));
+            assert_eq!(Color32::WHITE.blend(left), Color32::from_gray(191));
+        }
+    }
+}

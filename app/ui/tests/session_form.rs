@@ -24,6 +24,47 @@ fn address_bar_opens_a_reviewable_connection_without_writing_to_the_pty() {
 }
 
 #[test]
+fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("expected a new session");
+    };
+    draft.host = "resize.example.test".into();
+    let start = egui::pos2(894., 682.);
+    let end = start + vec2(35., 13.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(start), button(start, true)],
+    );
+    window_frame(&ctx, &mut app, vec![Event::PointerMoved(end)]);
+    window_frame(&ctx, &mut app, vec![button(end, false)]);
+    let Some(Dialog::Server { draft, form, .. }) = &app.dialog else {
+        panic!("resizing dismissed the dialog");
+    };
+    assert_eq!(draft.host, "resize.example.test");
+    assert_eq!(form.size, vec2(710., 662.));
+    click_label(&ctx, &mut app, "Cancel");
+    assert!(app.dialog.is_none());
+    assert!(app.cfg.servers.is_empty());
+}
+
+#[test]
 fn connection_form_matches_the_reference_tree_and_requires_a_destination() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::Connect);

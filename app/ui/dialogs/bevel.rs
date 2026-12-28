@@ -12,87 +12,131 @@ pub(super) enum Style {
 }
 
 impl Style {
-    fn layers(self, y: f32, dark: bool) -> [Color32; 3] {
-        let t = ((y - 2.) / 20.).clamp(0., 1.);
-        if !dark {
-            let primary = matches!(self, Self::Default | Self::Preference);
-            let edge = match self {
-                Self::Normal | Self::Hover => Color32::from_gray(169),
-                Self::Disabled => Color32::from_gray(23),
-                _ => Color32::from_rgb(90, 158, 230),
-            };
-            let blend = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
-            let (rim, face) = if primary {
-                (
-                    if y < 1.5 {
-                        Color32::from_gray(253)
-                    } else if y < 12. {
-                        Color32::from_rgb(252, 252, 253)
-                    } else {
-                        Color32::from_rgb(228, 232, if y < 22.5 { 237 } else { 236 })
-                    },
-                    Color32::from_rgb(
-                        blend(251.57, 224.29),
-                        blend(252.073, 229.213),
-                        blend(252.724, 234.944),
-                    ),
-                )
-            } else {
-                (
-                    Color32::from_gray(if y < 12. { 253 } else { 236 }),
-                    Color32::from_gray(blend(252.602, 233.932)),
-                )
-            };
-            return [edge, rim, face];
+    fn edge(self, dark: bool) -> Color32 {
+        match self {
+            Self::Default | Self::Preference => Color32::from_rgb(90, 158, 230),
+            Self::Disabled => Color32::from_gray(23),
+            _ => Color32::from_gray(if dark { 20 } else { 169 }),
         }
-        if self == Self::Hover {
-            let face = (42.4 - 6.6 * t).round() as u8;
-            return [20, if y < 12. { 68 } else { 62 }, face].map(Color32::from_gray);
+    }
+
+    // Interpolate the face under the highlight too. Rounding an independent
+    // gradient for the rim produces visible bands, especially in light mode.
+    fn face(self, row: f32, dark: bool) -> Color32 {
+        let t = (row - 3.5) / 40.;
+        let ramp = |start: f32, end: f32| (start + (end - start) * t).round() as u8;
+        let primary = matches!(self, Self::Default | Self::Preference);
+        match (dark, primary) {
+            (true, true) => {
+                Color32::from_rgb(ramp(52.61, 44.33), ramp(58.44, 49.33), ramp(65.39, 55.35))
+            }
+            (true, false) if self == Self::Hover => Color32::from_gray(ramp(42.5, 35.8)),
+            (true, false) => Color32::from_gray(ramp(40.92, 34.46)),
+            (false, true) => Color32::from_rgb(
+                ramp(251.605, 224.237).max(224),
+                ramp(252.106, 229.076).max(229),
+                ramp(252.776, 234.845),
+            ),
+            (false, false) => Color32::from_gray(ramp(252.602, 233.932)),
         }
-        if matches!(self, Self::Normal | Self::Disabled) {
-            let level = (41. - (y - 1.78) / 3.095).round().clamp(35., 41.) as u8;
-            let rim = (66. - (y - 1.78) / 3.5).round().clamp(60., 66.) as u8;
-            let stroke = if self == Self::Disabled { 23 } else { 20 };
-            return [stroke, rim, level].map(Color32::from_gray);
-        }
-        // The sheet and the window use slightly different accent colors.
-        let (stroke, shift) = match self {
-            Self::Preference => (Color32::from_rgb(90, 158, 230), 1.),
-            _ => (Color32::from_rgb(62, 160, 236), 0.),
-        };
-        let v = |from: f32, to: f32| (from + (to - from) * t).round() as u8;
-        let fill = Color32::from_rgb(
-            v(51.61 + shift, 43.33 + shift),
-            v(58.44, 49.33),
-            v(66.39 - shift, 56.35 - shift),
-        );
-        let rim = Color32::from_rgb(
-            v(76. + shift, 68. + shift),
-            v(82., 73.),
-            v(89. - shift, 80. - shift),
-        );
-        [stroke, rim, fill]
+    }
+}
+
+// The saved-session accent is specified in Display P3. Convert after
+// compositing the two strokes, since their coverage is in display space.
+fn sheet_accent(color: Color32) -> Color32 {
+    use egui::epaint::ecolor::{
+        gamma_u8_from_linear_f32 as gamma, linear_f32_from_gamma_u8 as linear,
+    };
+    // Calibrated 8-bit swatches for the low-contrast part of the ramp
+    // (including neutral ink blended over it). The continuous matrix
+    // alone rounds these colors one level away from the native palette.
+    let rgb = [color.r(), color.g(), color.b()];
+    match rgb {
+        [40, 53, 67] => return Color32::from_rgb(36, 54, 68),
+        [47, 53, 59] => return Color32::from_rgb(45, 53, 60),
+        [49, 55, 61] => return Color32::from_rgb(47, 55, 62),
+        [58, 64, 69] => return Color32::from_rgb(56, 64, 70),
+        [62, 67, 72] => return Color32::from_rgb(61, 67, 72),
+        [70, 74, 79] => return Color32::from_rgb(69, 74, 79),
+        [81, 86, 90] => return Color32::from_rgb(80, 86, 91),
+        [87, 90, 95] => return Color32::from_rgb(86, 90, 95),
+        _ => {}
+    }
+    let [r, g, b] = rgb.map(linear);
+    Color32::from_rgb(
+        gamma(1.224745 * r - 0.224904 * g),
+        gamma(1.042081 * g - 0.042058 * r),
+        gamma(1.098537 * b - 0.078655 * g - 0.019642 * r),
+    )
+}
+
+// One octant of the two 1 pt strokes at 2x. Each stroke has a 2 pt
+// centerline radius. The inner highlight is offset by 1 pt on both axes.
+// These are coverage values, independent of the theme and button width.
+fn stroke(x: usize, y: usize, right: bool, bottom: bool) -> u8 {
+    // Rasterization includes the leading edge of a span and excludes the
+    // trailing edge. Preserve that rounding on the opposite endcaps.
+    let trailing = if x < y { right } else { bottom };
+    match (x.min(y), x.max(y)) {
+        (0, 0..=1) => 0,
+        (0, 2) => 50 - u8::from(right && (x == 0 || bottom)),
+        (0, 3) => 173,
+        (0, 4) => 229 - u8::from(trailing),
+        (1, 1) => 103 - u8::from(right || bottom),
+        (1, 2) if x == 1 && right && bottom => 250,
+        (1, 2) => 251,
+        (0..=1, _) => 255,
+        (2, 2) => 242,
+        (2, 3) => 93,
+        (2, 4) => 12,
+        _ => 0,
     }
 }
 
 fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
-    let scale = height as f32 / 24.;
     let width = height / 2;
     let mut pixels = Vec::with_capacity(width * height);
+    let edge = if height == 24 && !dark && style == Style::Disabled {
+        Color32::from_gray(201)
+    } else {
+        style.edge(dark)
+    };
+    // Only the high-resolution saved sheet uses the Display P3 accent.
+    let accent = dark && style == Style::Default && height == 48;
+    // The native 1x control samples the even texels of the 2x bevel.
     for row in 0..height {
-        let layers = style.layers((row as f32 + 0.5) / scale, dark);
-        let y = (row.min(height - 1 - row) as f32 + 0.5) / scale;
+        let sample = row * 48 / height;
+        let y = sample.min(47 - sample);
+        let bottom = sample >= 24;
+        let face = style.face(sample as f32, dark);
         for col in 0..width {
-            let x = (col.min(width - 1 - col) as f32 + 0.5) / scale;
-            let mut ink = Color32::TRANSPARENT;
-            for (i, (layer, radius)) in layers.into_iter().zip([2.625, 2.25, 1.4375]).enumerate() {
-                let center = i as f32 + radius;
-                let dx = (center - x).max(0.);
-                let dy = (center - y).max(0.);
-                let coverage = ((radius - dx.hypot(dy)) * scale + 0.5).clamp(0., 1.);
-                ink = ink.lerp_to_gamma(layer, coverage);
-            }
-            pixels.push(ink);
+            let sample = col * 24 / width;
+            let x = sample.min(23 - sample);
+            let right = sample >= 12;
+            let outline = edge.gamma_multiply_u8(stroke(x, y, right, bottom));
+            // The brush ends on the centerline of the stroke. Its
+            // coverage is still visible under a partially covered edge.
+            let coverage = match (x.min(y), x.max(y)) {
+                (1, 2) => 29,
+                (0..=1, _) => 0,
+                (2, 2) => 236,
+                _ => 255,
+            };
+            let highlight = if x >= 2 && y >= 2 {
+                stroke(x - 2, y - 2, right, bottom)
+            } else {
+                0
+            };
+            let ink = face
+                .gamma_multiply_u8(coverage)
+                .blend(outline)
+                .blend(Color32::from_white_alpha(30).gamma_multiply_u8(highlight));
+            pixels.push(if accent && ink.a() != 0 {
+                sheet_accent(Color32::from_gray(28).blend(ink))
+            } else {
+                ink
+            });
         }
     }
     ColorImage::new([width, height], pixels)
@@ -130,5 +174,93 @@ pub(super) fn draw(ui: &Ui, rect: Rect, style: Style, dark: bool) {
             Rect::from_min_max(pos2(u, 0.), pos2(v, 1.)),
             Color32::WHITE,
         );
+    }
+}
+
+// Compositing a gray glyph on the already converted blue face rounds
+// differently. Reuse the Core Text mask and convert the blended pixels
+// together, leaving the ordinary label path available for complex scripts.
+#[cfg(target_os = "macos")]
+pub(super) fn accent_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) -> bool {
+    use crate::ui::core_text::NativeText;
+    let scale = ui.ctx().pixels_per_point();
+    let points = (label.len() as f32 * 7.1875 / 2.).ceil() * 2. + 8.;
+    if scale != 2. || points + 6. > rect.width() || rect.height() != 24. || !label.is_ascii() {
+        return false;
+    }
+    let width = (points * scale) as usize;
+    let height = (rect.height() * scale) as usize;
+    let id = egui::Id::new(("sheet-label", label, ink, height));
+    let handle = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    let handle = if let Some(handle) = handle {
+        handle
+    } else {
+        let Some(mask) = ui
+            .ctx()
+            .with_plugin::<NativeText, _>(|font| font.button_mask(label, height, width))
+            .flatten()
+        else {
+            return false;
+        };
+        let mut image = ColorImage::filled([width, height], Color32::TRANSPARENT);
+        for (row, coverage) in mask.chunks_exact(width).enumerate() {
+            let face = Style::Default.face((row * 48 / height) as f32, true);
+            for (col, &a) in coverage.iter().enumerate() {
+                if a != 0 {
+                    image[(col, row)] = sheet_accent(face.blend(ink.gamma_multiply_u8(a)));
+                }
+            }
+        }
+        let handle = ui
+            .ctx()
+            .load_texture("sheet label", image, egui::TextureOptions::NEAREST);
+        ui.data_mut(|d| d.insert_temp(id, handle.clone()));
+        handle
+    };
+    ui.painter().image(
+        handle.id(),
+        Rect::from_center_size(rect.center(), egui::vec2(points, 24.)),
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accent_and_inner_highlight_follow_the_vertical_ramp() {
+        let standard = surface(Style::Default, 24, true);
+        assert_eq!(standard[(6, 0)].to_array(), [90, 158, 230, 255]);
+        assert_eq!(standard[(6, 19)].to_array(), [45, 51, 57, 255]);
+        assert_eq!(
+            surface(Style::Disabled, 24, false)[(6, 0)],
+            Color32::from_gray(201)
+        );
+        let save = surface(Style::Default, 48, true);
+        let prefs = surface(Style::Preference, 48, true);
+        assert_eq!(save[(12, 0)].to_array(), [62, 160, 236, 255]);
+        assert_eq!(save[(12, 19)].to_array(), [47, 55, 62, 255]);
+        assert_eq!(save[(12, 29)].to_array(), [45, 53, 60, 255]);
+        assert_eq!(prefs[(12, 19)].to_array(), [49, 55, 61, 255]);
+        assert_eq!(prefs[(3, 20)].to_array(), [73, 79, 84, 255]);
+        let light = surface(Style::Normal, 48, false);
+        assert_eq!(light[(3, 20)], Color32::from_gray(246));
+        let hover = surface(Style::Hover, 48, true);
+        assert_eq!(hover[(3, 20)], Color32::from_gray(65));
+        assert_eq!(hover[(12, 20)], Color32::from_gray(40));
+    }
+
+    #[test]
+    fn bevel_strokes_have_distinct_antialiased_edges() {
+        let normal = surface(Style::Normal, 48, true);
+        assert_eq!(normal[(0, 0)], Color32::TRANSPARENT);
+        assert_eq!(normal[(5, 0)], Color32::from_gray(20));
+        assert_eq!(normal[(3, 2)], Color32::from_gray(33));
+        assert_eq!(normal[(3, 3)], Color32::from_gray(51));
+        assert_eq!(normal[(4, 4)], Color32::from_gray(64));
+        assert_eq!(normal[(6, 4)], Color32::from_gray(42));
     }
 }

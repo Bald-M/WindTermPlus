@@ -10,15 +10,7 @@ impl TerminalApp {
             p,
             Rect::from_min_size(r.left_bottom() - vec2(0., 1.), vec2(r.width(), 1.)),
         );
-        if p.dark {
-            for (dy, gray) in [(0., 0), (0.5, 15)] {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(r.min + vec2(0., dy), vec2(r.width(), 0.5)),
-                    0.,
-                    egui::Color32::from_gray(gray),
-                );
-            }
-        }
+        title_shadow(ui, r, p.panel.r());
         let menus: [(&str, &[(&str, Command)]); 10] = [
             (lang.pick("Session", "会话"), &[]),
             (
@@ -240,7 +232,7 @@ impl TerminalApp {
             if self.focus_mode.active() {
                 ink
             } else {
-                p.muted
+                p.tool_ink()
             },
         );
         if compact {
@@ -274,7 +266,7 @@ impl TerminalApp {
                 145.
             }) - vec2(0., 0.5),
             icons::Symbol::Tunnels,
-            p.muted,
+            p.tool_ink(),
         );
         if compact {
             tunnels.clone().on_hover_text(lang.pick("Tunnels", "隧道"));

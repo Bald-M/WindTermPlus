@@ -41,8 +41,17 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
     let x = (left.x + head.len() as f32 * 7.1875).floor();
     let end = (left.x + (head.len() + 1) as f32 * 7.1875).floor();
     let y = left.y + 7.;
-    ui.painter()
-        .rect_filled(Rect::from_min_max(pos2(x, y), pos2(end, y + 0.5)), 0., ink);
+    // The 1x mnemonic is a single row with fractional pen coverage.
+    let (height, ink) = if ui.ctx().pixels_per_point() == 1. {
+        (1., ink.gamma_multiply_u8(147))
+    } else {
+        (0.5, ink)
+    };
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(x, y), pos2(end, y + height)),
+        0.,
+        ink,
+    );
 }
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
@@ -89,6 +98,11 @@ pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size
         _ => None,
     };
     if let Some(symbol) = symbol {
+        let ink = match symbol {
+            _ if hover => p.text,
+            CloseTab => Color32::from_gray(if p.dark { 211 } else { 105 }),
+            _ => p.tool_ink(),
+        };
         let delta = match symbol {
             Layout | Find | Menu | Plus => vec2(0., -0.5),
             Dots => vec2(0., -1.),
@@ -103,6 +117,11 @@ pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size
             if hover || !p.dark { ink } else { hex(0x7f7f7f) },
         );
     } else {
+        let ink = if glyph.len() == 1 && glyph.is_ascii() {
+            p.text
+        } else {
+            ink
+        };
         text(ui, center, Align2::CENTER_CENTER, glyph, size, ink);
     }
     response.on_hover_text(hint)
@@ -133,9 +152,27 @@ pub fn rule(ui: &Ui, p: Palette, r: Rect) {
     ui.painter().rect_filled(r, 0., p.line);
 }
 
+pub(super) fn title_shadow(ui: &Ui, rect: Rect, base: u8) {
+    let rows: &[u8] = if ui.ctx().pixels_per_point() == 1. {
+        &[38]
+    } else {
+        &[38, 13]
+    };
+    let height = 1. / rows.len() as f32;
+    for (i, &amount) in rows.iter().enumerate() {
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                rect.min + vec2(0., i as f32 * height),
+                vec2(rect.width(), height),
+            ),
+            0.,
+            Color32::from_gray(base.saturating_sub(amount)),
+        );
+    }
+}
+
 pub fn marker(ui: &Ui, at: Pos2, color: u32) {
-    ui.painter()
-        .rect_filled(Rect::from_center_size(at, vec2(5., 5.)), 0., hex(color));
+    icons::badge(ui, at, hex(color));
 }
 
 pub fn target_icon(ui: &Ui, center: Pos2, target: &Target) {
@@ -149,6 +186,9 @@ pub fn target_icon(ui: &Ui, center: Pos2, target: &Target) {
 }
 
 pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
+    if icons::fitted_shell(ui, center, label) {
+        return;
+    }
     let paint = ui.painter();
     let color = match label {
         "sh" => {

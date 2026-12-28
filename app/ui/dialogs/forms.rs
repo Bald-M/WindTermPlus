@@ -69,6 +69,7 @@ pub(in crate::ui) struct ConnectionForm {
     pub directory: String,
     pub title: String,
     pub expanded: bool,
+    pub size: egui::Vec2,
     pub focus_group: bool,
     platform: crate::connection::Platform,
 }
@@ -103,6 +104,7 @@ impl ConnectionForm {
             directory: cfg.start_dir.clone(),
             title: String::new(),
             expanded: false,
+            size: vec2(640., 636.),
             focus_group: false,
             platform: crate::connection::Platform::HOST,
         }
@@ -132,7 +134,19 @@ fn columns(
         .with_max_y(left.bottom() - 0.5);
     ui.painter().rect_filled(edge, 0., border);
     if !p.dark {
-        ui.painter().rect_filled(edge.shrink(0.5), 0., p.raised);
+        let inset = edge.shrink(0.5);
+        // The recessed border has diagonal joins on the light theme.
+        if ui.ctx().pixels_per_point() == 2. {
+            let half = egui::Vec2::splat(0.5);
+            for r in [
+                Rect::from_min_max(inset.min, inset.max - half),
+                Rect::from_min_max(inset.min + half, inset.max),
+            ] {
+                ui.painter().rect_filled(r, 0., p.raised);
+            }
+        } else {
+            ui.painter().rect_filled(inset, 0., p.raised);
+        }
     }
     let inner = if p.dark {
         egui::Rect::from_min_max(edge.min + vec2(0.5, 0.5), edge.max - vec2(1., 1.))

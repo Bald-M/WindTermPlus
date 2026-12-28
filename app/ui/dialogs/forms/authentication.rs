@@ -19,7 +19,12 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
     for (choice, name, start, width) in [
         (Platform::Mac, "&macOS", 0., 53.),
         (Platform::Linux, "&Linux", 54., 52.),
-        (Platform::Windows, "&Windows", 107., 68.),
+        (
+            Platform::Windows,
+            "&Windows",
+            107.,
+            if p.dark { 68. } else { 67. },
+        ),
     ] {
         let r = Rect::from_min_size(sheet.at(start, y), vec2(width, h));
         if hit(sheet.ui, r, &name[1..]).clicked() {

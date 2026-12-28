@@ -1,6 +1,7 @@
 mod bevel;
 mod controls;
 mod forms;
+mod panel;
 use super::{widgets::*, *};
 use crate::{
     connection::{check_entry, expand_home},
@@ -31,14 +32,13 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
 fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     let lang = crate::Language::current(ui.ctx());
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
-    ui.painter().rect_filled(
+    panel::header(
+        ui,
         r.expand2(vec2(9., 0.)),
-        egui::CornerRadius {
-            nw: 4,
-            ne: 4,
-            ..Default::default()
-        },
         theme::hex(0xf0f0f0),
+        true,
+        true,
+        false,
     );
     text(
         ui,
@@ -280,34 +280,44 @@ impl TerminalApp {
         let mut area =
             egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let mut modal = egui::Modal::new(id);
-        if session {
+        let custom = session || preferences;
+        let panel = if !session {
+            panel::Style::Preferences
+        } else if !editing {
+            panel::Style::Window
+        } else if !nested && p.dark && ctx.pixels_per_point() > 1. {
+            panel::Style::Outlined
+        } else {
+            panel::Style::Sheet
+        };
+        if custom {
             frame = frame
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius {
-                    nw: 10,
-                    ne: 10,
-                    sw: 10,
-                    se: 10,
-                });
+                .fill(egui::Color32::TRANSPARENT);
         }
         if preferences || editing {
             // This titleless panel is centered on the full macOS window, including its title bar.
             let height = if editing { 608. } else { 570. };
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
-            frame = frame.corner_radius(10).stroke(egui::Stroke::NONE);
             if p.dark {
-                modal =
-                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(171, 171, 171, 153));
+                let alpha = if ctx.pixels_per_point() == 1. {
+                    152
+                } else {
+                    153
+                };
+                modal = modal
+                    .backdrop_color(egui::Color32::from_rgba_unmultiplied(171, 171, 171, alpha));
             } else {
                 modal =
                     modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(180, 180, 180, 172));
             }
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
+            let background = custom.then(|| ui.painter().add(egui::Shape::Noop));
             let width: f32 = match &dialog {
                 Dialog::Server { form, .. } if form.expanded => ctx.content_rect().width() - 40.,
-                Dialog::Server { .. } => 622.,
+                Dialog::Server { form, .. } => form.size.x - 18.,
                 Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
                 Dialog::Preferences { .. } => 558.,
                 // Spelled-out modifiers need more room than the macOS symbols.
@@ -351,14 +361,21 @@ impl TerminalApp {
                 ui.spacing_mut().item_spacing.y = 5.;
             }
             self.dialog_body(ctx, ui, p, &mut dialog);
-            if editing && !nested && p.dark {
+            if let Some(index) = background {
                 let bounds = ui.min_rect() + margin;
-                ui.painter().rect_stroke(
-                    bounds,
-                    10.,
-                    egui::Stroke::new(0.5_f32, egui::Color32::from_white_alpha(26)),
-                    egui::StrokeKind::Inside,
-                );
+                ui.painter()
+                    .set(index, panel::background(ui, bounds, p.raised, panel));
+                if panel == panel::Style::Outlined {
+                    panel::rim(ui, bounds);
+                }
+                if let Dialog::Server {
+                    form,
+                    mode: SessionEdit::New,
+                    ..
+                } = &mut dialog
+                {
+                    panel::resize(ui, bounds, form);
+                }
             }
         });
         if !response.should_close() && self.dialog.is_none() {

@@ -1,7 +1,7 @@
 //! Compact controls shared by the session editor and preferences. All positions
 //! are logical points within the scrollable page, never screen coordinates.
 use super::*;
-use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, pos2};
+use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, pos2};
 
 pub(super) use crate::ui::icons::triangle;
 pub(super) use crate::ui::widgets::mnemonic as label;
@@ -66,9 +66,28 @@ fn styled_button(
     } else {
         Color32::from_gray(128)
     };
+    #[cfg(target_os = "macos")]
+    if style == bevel::Style::Default
+        && p.dark
+        && name == plain
+        && !response.is_pointer_button_down_on()
+        && bevel::accent_label(ui, r, &plain, color)
+    {
+        return response;
+    }
     if plain.is_ascii() {
         let x = r.center().x - (plain.len() as f32 * 7.1875) / 2.;
-        label(ui, pos2(x, r.center().y), name, color);
+        let start = pos2(x, r.center().y);
+        if name.starts_with('&') && name.len() >= 2 {
+            // Centered push buttons align the leading shortcut separately.
+            // The rest of the run keeps the unrounded fixed-point advance.
+            let scale = ui.ctx().pixels_per_point();
+            let aligned = pos2((x * scale).floor() / scale, start.y);
+            label(ui, aligned, &name[..2], color);
+            label(ui, start + vec2(7.1875, 0.), &name[2..], color);
+        } else {
+            label(ui, start, name, color);
+        }
     } else {
         text(ui, r.center(), Align2::CENTER_CENTER, &plain, 12., color);
     }
@@ -150,13 +169,6 @@ impl<'a> Sheet<'a> {
         self.ui.interact(r, id, Sense::hover()).on_hover_text(hint);
     }
     pub fn paint_check(&self, r: Rect, name: &str, value: bool, hot: bool) {
-        if !self.p.dark {
-            self.ui.painter().rect_filled(
-                Rect::from_center_size(r.left_center() + vec2(14.5, 0.), vec2(13., 13.)),
-                0.,
-                self.p.canvas,
-            );
-        }
         let stroke = if hot {
             self.p.accent
         } else if self.p.dark {
@@ -164,7 +176,7 @@ impl<'a> Sheet<'a> {
         } else {
             Color32::BLACK
         };
-        crate::ui::icons::checkbox(self.ui, r.min, value, stroke);
+        crate::ui::icons::checkbox(self.ui, r.min, value, stroke, !self.p.dark);
         label(self.ui, r.left_center() + vec2(30., 0.), name, self.p.text);
     }
     pub fn radio(&mut self, r: Rect, name: &str, checked: bool, enabled: bool) -> bool {
@@ -276,9 +288,15 @@ impl<'a> Sheet<'a> {
         } else {
             [0xafafaf, 0xd3d3d3]
         };
+        let center = r.center().y
+            - if self.ui.ctx().pixels_per_point() == 1. {
+                0.
+            } else {
+                0.5
+            };
         for (i, ink) in colors.into_iter().enumerate() {
             self.ui.painter().rect_filled(
-                Rect::from_center_size(pos2(divider + i as f32, r.center().y - 0.5), vec2(1., 10.)),
+                Rect::from_center_size(pos2(divider + i as f32, center), vec2(1., 10.)),
                 0.,
                 theme::hex(ink),
             );
@@ -361,15 +379,7 @@ impl<'a> Sheet<'a> {
     pub fn arrows(&self, r: Rect) {
         for sign in [-1., 1.] {
             let at = r.right_center() + vec2(-9., sign * 4.5 - 1.5);
-            self.ui.painter().add(Shape::convex_polygon(
-                vec![
-                    at + vec2(-4., -sign * 2.),
-                    at + vec2(4., -sign * 2.),
-                    at + vec2(0., sign * 2.),
-                ],
-                theme::hex(0x606060),
-                Stroke::NONE,
-            ));
+            crate::ui::icons::spin_arrow(self.ui, at, sign > 0.);
         }
     }
     pub fn number(

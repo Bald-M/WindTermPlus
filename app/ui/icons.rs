@@ -3,14 +3,51 @@
 use ab_glyph_rasterizer::{Rasterizer, point};
 use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 
+mod arrows;
 mod engines;
+pub(super) use arrows::{spin_arrow, triangle};
 mod presets;
+pub(super) use presets::fitted_shell;
 pub(super) mod session;
 pub(super) use engines::Engine;
 mod toolbar;
 pub(super) use toolbar::{Symbol, draw};
 
+pub(super) fn badge(ui: &Ui, at: Pos2, ink: Color32) {
+    let scale = ui.ctx().pixels_per_point();
+    if !matches!(scale, 1. | 2.) {
+        ui.painter()
+            .rect_filled(Rect::from_center_size(at, vec2(5., 5.)), 0., ink);
+        return;
+    }
+    // A five-point square covers part of one extra row and column.
+    // At 1x they precede the solid square, at 2x they follow it.
+    let side = (5. * scale) as usize + 1;
+    let edge = if scale == 1. { 0 } else { side - 1 };
+    let size = egui::Vec2::splat(side as f32 / scale);
+    let origin = at - egui::Vec2::splat(if scale == 1. { 3.5 } else { 3. });
+    let id = egui::Id::new(("badge", side, ink));
+    bitmap(ui, Rect::from_min_size(origin, size), id, || {
+        let mut image = egui::ColorImage::filled([side, side], ink);
+        let fringe = |coverage: f32| {
+            let [r, g, b, a] = ink.to_array().map(|v| (f32::from(v) * coverage) as u8);
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        };
+        let fraction = 222. / 255.;
+        let partial = fringe(fraction);
+        for n in 0..side {
+            image[(n, edge)] = partial;
+            image[(edge, n)] = partial;
+        }
+        image[(edge, edge)] = fringe(fraction * fraction);
+        image
+    });
+}
+
 fn checkbox_mask(side: usize, checked: bool) -> egui::ColorImage {
+    if let Some(image) = fitted_checkbox(side, checked) {
+        return image;
+    }
     let mut path = Rasterizer::new(side, side);
     let scale = side as f32 / 24.;
     let mut polygon = |vertices: &[(f32, f32)]| {
@@ -47,6 +84,29 @@ fn checkbox_mask(side: usize, checked: bool) -> egui::ColorImage {
     mask(path, side)
 }
 
+// The small checkbox strikes store the frame and tick as independent
+// coverage channels. The 1x pen is narrower than one device pixel, so
+// downsampling the 2x outline would make the inner edge too dark.
+fn fitted_checkbox(side: usize, checked: bool) -> Option<egui::ColorImage> {
+    const SMALL: usize = 16 * 16 * 2;
+    const GLYPHS: &[u8; SMALL + 32 * 32 * 2] = include_bytes!("../../assets/icons/checkbox.a8");
+    let samples = match side {
+        24 => &GLYPHS[..SMALL],
+        48 => &GLYPHS[SMALL..],
+        _ => return None,
+    };
+    let scale = side / 24;
+    let width = 16 * scale;
+    let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
+    for (index, &[frame, tick]) in samples.as_chunks::<2>().0.iter().enumerate() {
+        let x = 7 * scale + index % width;
+        let y = 4 * scale + index / width;
+        let mark = Color32::from_white_alpha(if checked { tick } else { 0 });
+        image[(x, y)] = Color32::from_white_alpha(frame).blend(mark);
+    }
+    Some(image)
+}
+
 fn mask(path: Rasterizer, side: usize) -> egui::ColorImage {
     let mut bitmap = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
     path.for_each_pixel(|i, coverage| {
@@ -56,13 +116,50 @@ fn mask(path: Rasterizer, side: usize) -> egui::ColorImage {
     bitmap
 }
 
-pub fn checkbox(ui: &Ui, at: Pos2, checked: bool, ink: Color32) {
+pub fn checkbox(ui: &Ui, at: Pos2, checked: bool, ink: Color32, light: bool) {
     let side = (24. * ui.ctx().pixels_per_point()).round().clamp(12., 120.) as usize;
+    if light {
+        // Fill to the centerline of the border, including its fractional
+        // last column. The ink remains a separate layer on hover.
+        let scale = side as f32 / 24.;
+        let id = egui::Id::new(("checkbox-fill", side));
+        bitmap(ui, Rect::from_min_size(at, vec2(24., 24.)), id, || {
+            let mut path = Rasterizer::new(side, side);
+            let [l, t, r, b] = [7.636, 5.182, 21.39, 18.936].map(|n| n * scale);
+            let corners = [
+                point(l, t),
+                point(r, t),
+                point(r, b),
+                point(l, b),
+                point(l, t),
+            ];
+            for line in corners.windows(2) {
+                path.draw_line(line[0], line[1]);
+            }
+            mask(path, side)
+        });
+    }
     let id = egui::Id::new(("checkbox-mask", side, checked));
     show(ui, at, id, ink, || checkbox_mask(side, checked));
 }
 
 fn show(ui: &Ui, at: Pos2, id: egui::Id, ink: Color32, image: impl FnOnce() -> egui::ColorImage) {
+    bitmap(
+        ui,
+        Rect::from_min_size(at, vec2(24., 24.)),
+        id.with(ink),
+        || tint(image(), ink),
+    );
+}
+
+fn tint(mut mask: egui::ColorImage, ink: Color32) -> egui::ColorImage {
+    for pixel in &mut mask.pixels {
+        *pixel = ink.gamma_multiply_u8(pixel.a());
+    }
+    mask
+}
+
+fn bitmap(ui: &Ui, rect: Rect, id: egui::Id, image: impl FnOnce() -> egui::ColorImage) {
     let cached = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let texture = cached.unwrap_or_else(|| {
         let texture = ui
@@ -73,9 +170,9 @@ fn show(ui: &Ui, at: Pos2, id: egui::Id, ink: Color32, image: impl FnOnce() -> e
     });
     ui.painter().image(
         texture.id(),
-        Rect::from_min_size(at, vec2(24., 24.)),
+        rect,
         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-        ink,
+        Color32::WHITE,
     );
 }
 
@@ -120,15 +217,25 @@ pub fn color_symbol(ui: &Ui, center: Pos2, symbol: ColorSymbol, fallback: &str, 
     super::widgets::text(ui, center, egui::Align2::CENTER_CENTER, fallback, 14., tint);
 }
 
-pub fn triangle(ui: &Ui, at: Pos2, down: bool, tint: Color32) {
-    let points = if down {
-        [vec2(-4., -2.), vec2(4., -2.), vec2(0., 2.)]
-    } else {
-        [vec2(-2., -4.), vec2(-2., 4.), vec2(2., 0.)]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(
-        points.into_iter().map(|d| at + d).collect(),
-        tint,
-        egui::Stroke::NONE,
-    ));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkmark_preserves_the_thin_border_and_two_different_slopes() {
+        let unchecked = checkbox_mask(48, false);
+        let checked = checkbox_mask(48, true);
+        assert_eq!(unchecked[(16, 15)].a(), 4);
+        assert_eq!(unchecked[(14, 15)].a(), 120);
+        assert_eq!(unchecked[(20, 9)].a(), 96);
+        assert_eq!(unchecked[(25, 26)].a(), 0);
+        assert_eq!(checked[(20, 26)].a(), 197);
+        assert_eq!(checked[(33, 26)].a(), 38);
+        assert_eq!(checkbox_mask(24, true)[(12, 13)].a(), 201);
+        for side in [24, 36, 48, 72] {
+            let mark = checkbox_mask(side, true);
+            assert_eq!(mark[(0, 0)], Color32::TRANSPARENT);
+            assert!(mark[(side / 2, side * 9 / 16)].a() > 128);
+        }
+    }
 }

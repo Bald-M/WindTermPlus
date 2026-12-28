@@ -237,7 +237,7 @@ impl TerminalApp {
             let a = tool(
                 ui,
                 p,
-                side(51.),
+                side(50.5) - vec2(0., 0.5),
                 &letter.to_string(),
                 &crate::language::local_format!(lang, "Group {letter}", "分组 {letter}"),
                 12.,
@@ -453,13 +453,17 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, r, "toolbar");
         let at = |x| r.left_center() + vec2(x, 0.);
+        let (shade, highlight) = if p.dark { (83, 108) } else { (186, 243) };
         for x in [6., 9.] {
-            for y in [-8., -5., -2., 1., 4., 7.] {
+            for y in [-9., -6., -3., 0., 3., 6.] {
                 let rect = Rect::from_center_size(at(x) + vec2(0., y), vec2(2., 2.));
                 ui.painter()
-                    .rect_filled(rect, 0., p.line.lerp_to_gamma(p.muted, 0.42));
-                ui.painter()
-                    .rect_filled(Rect::from_min_size(rect.min, vec2(1., 1.)), 0., p.line);
+                    .rect_filled(rect, 0., egui::Color32::from_gray(highlight));
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min, vec2(1., 1.)),
+                    0.,
+                    egui::Color32::from_gray(shade),
+                );
             }
         }
         let live = active.is_some_and(|id| self.desk.panes[&id].live());
@@ -473,7 +477,11 @@ impl TerminalApp {
             (
                 62.,
                 lang.pick("Disconnect Session", "断开会话"),
-                icons::Symbol::Disconnect,
+                if active.is_some() {
+                    icons::Symbol::Disconnect
+                } else {
+                    icons::Symbol::DisconnectDim
+                },
                 active.filter(|_| live).map(Command::Disconnect),
             ),
             (
@@ -483,7 +491,11 @@ impl TerminalApp {
                 } else {
                     lang.pick("Reconnect Session", "重新连接会话")
                 },
-                icons::Symbol::Connect,
+                if active.is_some() {
+                    icons::Symbol::Connect
+                } else {
+                    icons::Symbol::ConnectDim
+                },
                 active.filter(|_| !live).map(Command::Reconnect),
             ),
         ] {
@@ -493,9 +505,13 @@ impl TerminalApp {
             }
             icons::draw(
                 ui,
-                at(offset) + vec2(0.5, -0.5),
+                at(offset) + vec2(0.5, -1.5),
                 symbol,
-                if button.hovered() { p.text } else { p.muted },
+                if button.hovered() {
+                    p.text
+                } else {
+                    p.tool_ink()
+                },
             );
             if button.on_hover_text(hint).clicked() {
                 *pending = action;
@@ -508,12 +524,12 @@ impl TerminalApp {
         );
         icons::triangle(
             ui,
-            at(43.) - vec2(0., 0.5),
+            at(43.) - vec2(0., 1.5),
             true,
             if p.dark {
                 theme::hex(0x7f7f7f)
             } else {
-                p.muted
+                theme::hex(0x787878)
             },
         );
         egui::Popup::menu(&recent).show(|ui| self.session_items(ui, pending));

@@ -91,6 +91,14 @@ impl Palette {
         }
     }
 
+    pub fn tool_ink(self) -> Color32 {
+        if self.dark {
+            self.muted
+        } else {
+            Color32::BLACK
+        }
+    }
+
     pub fn tab(self) -> Color32 {
         if self.dark { self.panel } else { hex(0xf5f5f5) }
     }

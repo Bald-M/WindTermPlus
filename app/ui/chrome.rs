@@ -108,7 +108,7 @@ impl TerminalApp {
         let ink = if p.dark {
             p.muted
         } else {
-            theme::hex(0xff0016)
+            theme::hex(0xe62129)
         };
         icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Tray, ink);
         egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));

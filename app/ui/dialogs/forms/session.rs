@@ -14,8 +14,21 @@ fn protocols(
     let bar = r.expand2(vec2(9., 0.));
     let width = bar.width() / 5.;
     if !p.dark {
-        ui.painter()
-            .rect_filled(bar, if editing { 10. } else { 0. }, p.line);
+        let field = if editing {
+            bar.with_min_y(bar.top() + 12.)
+        } else {
+            bar
+        };
+        ui.painter().rect_filled(field, 0., p.line);
+        if editing {
+            ui.painter()
+                .rect_filled(bar.shrink2(vec2(12., 0.)), 0., p.line);
+        }
+    }
+    // The title-bar shadow also falls on the one-point gaps between tabs.
+    let scale = ui.ctx().pixels_per_point();
+    if !editing {
+        title_shadow(ui, bar, if p.dark { p.raised.r() } else { p.line.r() });
     }
     for (n, label) in ["Shell", "SSH", "Telnet", "Tcp", "Serial"]
         .into_iter()
@@ -45,36 +58,32 @@ fn protocols(
         } else {
             rect.translate(vec2(1., 0.))
         };
-        let radius = egui::CornerRadius {
-            nw: if editing && n == 0 { 10 } else { 0 },
-            ne: if editing && n == 4 { 10 } else { 0 },
-            ..Default::default()
+        let fill = if selected {
+            p.tab()
+        } else if p.dark {
+            p.inactive_tab
+        } else {
+            theme::hex(0xdcdcdc)
         };
-        ui.painter().rect_filled(
-            rect,
-            radius,
-            if selected {
-                p.tab()
-            } else if p.dark {
-                p.inactive_tab
+        if editing && (n == 0 || n == 4) {
+            let header = if n == 4 {
+                rect.with_max_x(bar.right())
             } else {
-                theme::hex(0xdcdcdc)
-            },
-        );
-        if !editing {
-            let base: u8 = match (p.dark, selected) {
-                (true, true) => 28,
-                (true, false) => 51,
-                (false, true) => 245,
-                (false, false) => 220,
+                rect
             };
-            for (dy, amount) in [(0., 38), (0.5, 13)] {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(rect.min + vec2(0., dy), vec2(rect.width(), 0.5)),
-                    0.,
-                    egui::Color32::from_gray(base.saturating_sub(amount)),
-                );
-            }
+            panel::header(
+                ui,
+                header,
+                fill,
+                n == 0,
+                n == 4,
+                p.dark && scale > 1. && matches!(mode, SessionEdit::Saved(_)),
+            );
+        } else {
+            ui.painter().rect_filled(rect, 0., fill);
+        }
+        if !editing {
+            title_shadow(ui, rect, fill.r());
         }
         let color = if selected && p.dark {
             egui::Color32::WHITE
@@ -182,7 +191,9 @@ pub(in crate::ui::dialogs) fn connection(
     let height = (if form.expanded {
         available
     } else {
-        available.min(533.)
+        // The header, tabs, margins and footer occupy 103 pt in the
+        // regular window. A titleless sheet keeps the same field area.
+        available.min(form.size.y - 103.)
     }) - tab_extra
         - if error.is_empty() { 0. } else { 44. };
     let mut page = form.page;

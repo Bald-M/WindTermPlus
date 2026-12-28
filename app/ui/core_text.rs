@@ -13,11 +13,11 @@ use objc2_core_text::CTFont;
 use std::ptr::{NonNull, null};
 
 // 96 glyphs at two phases. This grid keeps both axes under the 2048-pixel
-// limit, even at 32 pt on a Retina display or with all five dialog inks.
+// limit, even at 32 pt on a Retina display or with all six dialog inks.
 const COLS: usize = 24;
 const ROWS: usize = 8;
 // The neutral tints cover normal text on both themes and secondary labels.
-const TINTS: [u8; 5] = [255, 187, 51, 68, 85];
+const TINTS: [u8; 6] = [255, 187, 51, 68, 85, 128];
 fn tints(px: usize) -> &'static [u8] {
     // Large terminal sizes do not need the extra dialog variants.
     if px <= 26 { &TINTS } else { &TINTS[..2] }
@@ -112,14 +112,62 @@ fn rasterize(px: usize) -> Option<ColorImage> {
     Some(ColorImage::new([width, height * tints(px).len()], pixels))
 }
 
+// Retain just the coverage plane for labels which must be composited
+// with a colored surface before the final display-space conversion.
+fn label_alpha(atlas: &ColorImage, px: usize) -> Vec<u8> {
+    atlas.pixels[..atlas.width() * (px * 3 / 2) * ROWS]
+        .iter()
+        .map(Color32::a)
+        .collect()
+}
+
+fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
+    let px = height / 2;
+    let cell_height = px * 3 / 2;
+    let advance = 7.1875 * px as f32 / 12.;
+    let start = (width as f32 - label.len() as f32 * advance) / 2.;
+    if !label.is_ascii() || start < (px / 6) as f32 || alpha.len() != COLS * px * cell_height * ROWS
+    {
+        return None;
+    }
+    let mut result = vec![0; width * height];
+    let top = (px as f32 * 0.375).round() as usize;
+    for (i, ch) in label.chars().enumerate() {
+        let phase = ((start + i as f32 * advance) * 2.).floor() as usize;
+        let slot = glyph_index(ch)? * 2 + phase % 2;
+        let left = phase / 2 - px / 6;
+        let src = (slot / COLS * cell_height * COLS + slot % COLS) * px;
+        let n = px.min(width - left);
+        for y in 0..cell_height {
+            let source = src + y * px * COLS;
+            let dest = (top + y) * width + left;
+            for (to, &a) in result[dest..dest + n]
+                .iter_mut()
+                .zip(&alpha[source..source + n])
+            {
+                *to = (*to).max(a);
+            }
+        }
+    }
+    Some(result)
+}
+
 #[derive(Default)]
 pub(super) struct NativeText {
     scale: f32,
     pub(super) terminal_size: f32,
     atlases: Vec<(usize, Option<TextureHandle>)>,
+    label_alpha: Vec<u8>,
 }
 
 impl NativeText {
+    pub(super) fn button_mask(&self, label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
+        if !matches!(height, 24 | 48) || height as f32 != self.scale * 24. {
+            return None;
+        }
+        centered_mask(&self.label_alpha, label, height, width)
+    }
+
     fn glyphs(&self, t: &TextShape) -> Option<Mesh> {
         let [section] = t.galley.job.sections.as_slice() else {
             return None;
@@ -197,7 +245,11 @@ impl egui::Plugin for NativeText {
     }
 
     fn on_end_pass(&mut self, ctx: &egui::Context) {
-        self.scale = ctx.pixels_per_point();
+        if self.scale != ctx.pixels_per_point() {
+            self.scale = ctx.pixels_per_point();
+            self.atlases.clear();
+            self.label_alpha.clear();
+        }
         if ctx.input(|i| i.viewport().native_pixels_per_point.is_none())
             || !matches!(self.scale, 1. | 2.)
         {
@@ -208,8 +260,12 @@ impl egui::Plugin for NativeText {
         self.atlases.retain(|(n, _)| sizes.contains(n));
         for px in sizes {
             if (10..=64).contains(&px) && !self.atlases.iter().any(|(n, _)| *n == px) {
-                let texture = rasterize(px)
-                    .map(|pixels| ctx.load_texture("Roboto Mono", pixels, TextureOptions::NEAREST));
+                let texture = rasterize(px).map(|pixels| {
+                    if px == sizes[0] {
+                        self.label_alpha = label_alpha(&pixels, px);
+                    }
+                    ctx.load_texture("Roboto Mono", pixels, TextureOptions::NEAREST)
+                });
                 self.atlases.push((px, texture));
             }
         }
@@ -227,6 +283,19 @@ impl egui::Plugin for NativeText {
             }
         }
     }
+}
+
+#[test]
+fn centered_label_uses_the_native_half_pixel_phase() {
+    let atlas = rasterize(24).unwrap();
+    let alpha = label_alpha(&atlas, 24);
+    let mask = centered_mask(&alpha, "Save", 48, 80).unwrap();
+    assert!(mask[..15 * 80].iter().all(|&a| a == 0));
+    assert!(mask[15 * 80..16 * 80].iter().any(|&a| a != 0));
+    assert!(mask[33 * 80..34 * 80].iter().any(|&a| a != 0));
+    assert!(mask[34 * 80..].iter().all(|&a| a == 0));
+    assert!(centered_mask(&alpha, "保存", 48, 80).is_none());
+    assert!(centered_mask(&alpha, "too wide", 48, 8).is_none());
 }
 
 #[test]

@@ -79,6 +79,23 @@ impl Smoke {
                 click(events, 371., 416.);
                 Some("white-auth")
             }
+            ("white", step @ 6..=8) => {
+                let pos = if step == 6 {
+                    egui::pos2(894., 682.)
+                } else {
+                    egui::pos2(929., 695.)
+                };
+                events.push(Event::PointerMoved(pos));
+                if step != 7 {
+                    events.push(Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: step == 6,
+                        modifiers: plain,
+                    });
+                }
+                (step == 8).then_some("white-resized")
+            }
             ("ai" | "ai-light", 0) => {
                 events.push(Event::Text("echo 中文 suggestion".into()));
                 None
@@ -306,7 +323,7 @@ impl Smoke {
                 click(events, 371., 126. + n as f32 * 24.);
                 Some(name)
             }
-            ("edit", 0) => {
+            ("edit", 0 | 7) => {
                 click(events, 1035., 100.);
                 events.pop();
                 for event in events {
@@ -314,11 +331,11 @@ impl Smoke {
                         *button = egui::PointerButton::Secondary;
                     }
                 }
-                Some("saved-menu")
+                (self.step == 0).then_some("saved-menu")
             }
-            ("edit", 1) => {
+            ("edit", 1 | 8) => {
                 click(events, 972., 285.);
-                Some("edit-general")
+                (self.step == 1).then_some("edit-general")
             }
             ("edit", 2) => {
                 click(events, 875., 195.);
@@ -328,9 +345,22 @@ impl Smoke {
                 click(events, 829., 323.);
                 Some("icon-selected")
             }
-            ("edit", 4) => {
+            ("edit", 4 | 9) => {
                 click(events, 370., 386.);
-                Some("edit-auth")
+                Some(if self.step == 4 {
+                    "edit-auth"
+                } else {
+                    "edit-auth-active"
+                })
+            }
+            ("edit", 5) => {
+                events.push(esc);
+                None
+            }
+            ("edit", 6) => {
+                // The tab strip changes the background under the translucent corners.
+                events.push(key(Key::T, cmd));
+                None
             }
             ("auth", 0) => {
                 events.push(key(Key::N, cmd));
@@ -775,11 +805,11 @@ impl eframe::App for Smoke {
                 "localized" => 10,
                 "compact" => 5,
                 "defaults" => 9,
-                "white" => 6,
+                "white" => 9,
                 "mixed" => 3,
                 "settings" => 20,
                 "advanced" => 21,
-                "edit" => 5,
+                "edit" => 10,
                 "auth" => 5,
                 "reference" => 23,
                 "commands" => 18,
@@ -1007,7 +1037,11 @@ fn main() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         dithering: false,
-        viewport: egui::ViewportBuilder::default().with_inner_size(size),
+        // Keep pixel comparisons on the primary display when another monitor
+        // with a different backing scale has keyboard focus.
+        viewport: egui::ViewportBuilder::default()
+            .with_position([90., 90.])
+            .with_inner_size(size),
         ..Default::default()
     };
     // Exercise the on-disk apply path without consulting a user's profile.

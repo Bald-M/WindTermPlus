@@ -218,7 +218,7 @@ fn one_key(s: &mut Sheet<'_>, y: f32) {
         s.ui,
         key.right_center() - vec2(31., 0.),
         icons::Symbol::Settings,
-        s.p.muted,
+        s.p.tool_ink(),
     );
 }
 
