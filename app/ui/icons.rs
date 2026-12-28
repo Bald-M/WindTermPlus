@@ -22,17 +22,29 @@ pub(super) enum WindowControl {
     Zoom,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ControlState {
+    Normal,
+    Hover,
+    Pressed,
+    Inactive,
+}
+
 impl WindowControl {
-    fn image(self, side: usize, hover: bool) -> egui::ColorImage {
-        // The inactive minimize button is shared. Close and zoom have
-        // separate antialiased symbols for pointer entry into the group.
-        const SMALL: usize = 5 * 12 * 12 * 4;
-        const LARGE: usize = 5 * 24 * 24 * 4;
+    fn image(self, side: usize, state: ControlState) -> egui::ColorImage {
+        // The disabled minimize button is shared. Close and zoom have
+        // separate antialiased symbols for pointer entry into the group
+        // and a darker strike while held. Unfocused buttons are all gray.
+        const SMALL: usize = 8 * 12 * 12 * 4;
+        const LARGE: usize = 8 * 24 * 24 * 4;
         const DATA: &[u8; SMALL + LARGE] = include_bytes!("../../assets/icons/window.rgba");
         let base = if side == 12 { 0 } else { SMALL };
-        let index = match (self, hover) {
-            (Self::Close, true) => 3,
-            (Self::Zoom, true) => 4,
+        let index = match (self, state) {
+            (_, ControlState::Inactive) => 7,
+            (Self::Close, ControlState::Hover) => 3,
+            (Self::Zoom, ControlState::Hover) => 4,
+            (Self::Close, ControlState::Pressed) => 5,
+            (Self::Zoom, ControlState::Pressed) => 6,
             _ => self as usize,
         };
         let len = side * side * 4;
@@ -40,12 +52,18 @@ impl WindowControl {
         egui::ColorImage::from_rgba_premultiplied([side; 2], &DATA[offset..offset + len])
     }
 
-    pub(super) fn paint(self, ui: &Ui, center: Pos2, hover: bool) {
+    pub(super) fn paint(self, ui: &Ui, center: Pos2, hover: bool, pressed: bool) {
+        let state = match (pressed, hover) {
+            (true, _) => ControlState::Pressed,
+            (_, true) => ControlState::Hover,
+            _ if ui.input(|i| i.focused) => ControlState::Normal,
+            _ => ControlState::Inactive,
+        };
         let scale = ui.ctx().pixels_per_point();
         let side = if scale <= 1. { 12 } else { 24 };
-        let id = egui::Id::new(("window-control", self, side, hover));
+        let id = egui::Id::new(("window-control", self, side, state));
         let rect = Rect::from_center_size(center, vec2(12., 12.));
-        bitmap(ui, rect, id, || self.image(side, hover));
+        bitmap(ui, rect, id, || self.image(side, state));
     }
 }
 
@@ -57,19 +75,26 @@ fn window_symbols_have_transparent_corners_and_a_fine_outline() {
             WindowControl::Minimize,
             WindowControl::Zoom,
         ] {
-            let icon = button.image(side, false);
+            let icon = button.image(side, ControlState::Normal);
             assert_eq!(icon[(0, 0)], Color32::TRANSPARENT);
             let center = (side / 2, side / 2);
             let middle = icon[center];
             assert_eq!(middle.a(), 255);
             assert!(icon[(side / 2, 0)].g() < middle.g());
             assert!(icon.pixels.iter().any(|p| (1..255).contains(&p.a())));
-            let hot = button.image(side, true);
+            let hot = button.image(side, ControlState::Hover);
             assert_eq!(hot[(side / 2, 0)], icon[(side / 2, 0)]);
             assert_eq!(
                 hot[center] == middle,
                 matches!(button, WindowControl::Minimize)
             );
+            let down = button.image(side, ControlState::Pressed);
+            assert!(
+                matches!(button, WindowControl::Minimize) || down[center].g() < hot[center].g()
+            );
+            let idle = button.image(side, ControlState::Inactive);
+            assert!(idle[center].r().abs_diff(idle[center].b()) <= 2);
+            assert_eq!(idle[(0, 0)], Color32::TRANSPARENT);
         }
     }
 }
