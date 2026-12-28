@@ -189,7 +189,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
         ),
         (lang.pick("Open in Folder", "在文件夹中打开"), "⌘O"),
         (
-            lang.pick("Split Vertically / Horizontally", "左右分屏 / 上下分屏"),
+            lang.pick("Split Horizontally / Vertically", "左右分屏 / 上下分屏"),
             "⌘D   /   ⇧⌘D",
         ),
         (
@@ -362,6 +362,7 @@ impl TerminalApp {
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
+                Dialog::CloseTabs(_) => lang.pick("Close Tabs", "关闭多个标签页"),
                 Dialog::ConfirmClose(None) => lang.pick("Quit WindTermPlus", "退出 WindTermPlus"),
                 Dialog::ConfirmClose(Some((_, true))) => lang.pick("Close Tab", "关闭标签页"),
                 Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
@@ -981,6 +982,16 @@ impl TerminalApp {
                     {
                         session.disconnect();
                     }
+                    ui.close();
+                }
+            }
+            Dialog::CloseTabs(ids) => {
+                ui.label(lang.pick(
+                    "Some of these sessions are still running. Unsaved work may be lost.",
+                    "其中有会话仍在运行。关闭后，未保存的工作可能丢失。",
+                ));
+                if actions(ui, p, lang.pick("Close", "关闭")) {
+                    self.close_tabs(ctx, ids);
                     ui.close();
                 }
             }

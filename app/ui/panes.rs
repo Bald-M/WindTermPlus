@@ -112,6 +112,56 @@ fn pane_header(
     None
 }
 
+/// Tells that a session ended and how to open it again. Returns whether
+/// the notice was closed.
+fn ended_bar(ui: &mut Ui, p: Palette, r: Rect, reason: &str, failed: bool) -> bool {
+    let lang = crate::Language::current(ui.ctx());
+    let (line, fill, end) = if p.dark {
+        (theme::hex(0x333333), p.panel, theme::hex(0x333333))
+    } else {
+        (p.line, theme::hex(0xffffe1), p.panel)
+    };
+    // The bar shares the line under the address bar.
+    let frame = r.with_min_y(r.top() - 1.);
+    let r = r.translate(vec2(0., -1.));
+    let bottom = if p.dark { r.bottom() } else { frame.bottom() };
+    let paint = ui.painter().clone();
+    paint.rect_filled(frame, 0., fill);
+    paint.rect_filled(frame.with_max_y(frame.top() + 1.), 0., line);
+    let edge = Rect::from_x_y_ranges(r.x_range(), bottom - 1.0..=bottom);
+    paint.rect_filled(edge, 0., end);
+    let at = r.left_top() + vec2(17., 12.);
+    paint.circle_filled(at, 7.3, theme::hex(0xe62129));
+    for side in [-3.25, 3.25] {
+        paint.line_segment(
+            [at + vec2(-3.25, -side), at + vec2(3.25, side)],
+            egui::Stroke::new(1_f32, egui::Color32::WHITE),
+        );
+    }
+    let label = r.with_min_x(r.left() + 31.).with_max_x(r.right() - 36.);
+    let hint = if failed {
+        reason
+    } else {
+        lang.pick(
+            "The session is disconnected, press Enter to reconnect.",
+            "会话已断开，按 Enter 重新连接。",
+        )
+    };
+    clipped(ui, label, hint, 12., p.text);
+    ui.interact(label, ui.id().with("ended"), egui::Sense::hover())
+        .on_hover_text(reason);
+    tinted_tool(
+        ui,
+        p,
+        r.right_top() + vec2(-18.5, 11.5),
+        icons::Symbol::CloseTab,
+        lang.pick("Close", "关闭"),
+        12.,
+        (!p.dark).then_some(egui::Color32::BLACK),
+    )
+    .clicked()
+}
+
 impl TerminalApp {
     pub(super) fn panes(
         &mut self,
@@ -192,23 +242,10 @@ impl TerminalApp {
                 Err(error) => Some(error.text(lang)),
                 Ok(session) => session.status(lang),
             };
-            if let Some(message) = status {
-                let r = bottom(&mut body, 42.);
-                ui.painter().rect_filled(r, 0., p.raised);
-                let retry =
-                    Rect::from_center_size(r.right_center() - vec2(51., 0.), vec2(82., 29.));
-                clipped(
-                    ui,
-                    Rect::from_min_max(r.min + vec2(12., 0.), r.max - vec2(100., 0.)),
-                    &message,
-                    13.,
-                    p.amber,
-                );
-                if ui
-                    .place(retry, egui::Button::new(lang.pick("Reopen", "重新打开")))
-                    .clicked()
-                {
-                    *pending = Some(Command::Reconnect(id));
+            if let Some(message) = status.filter(|_| !pane.dismissed) {
+                let area = top(&mut body, 24.);
+                if ended_bar(ui, p, area, &message, pane.session.is_err()) {
+                    pane.dismissed = true;
                 }
                 if body.height() < row {
                     continue;
@@ -216,6 +253,7 @@ impl TerminalApp {
             }
             if let Ok(s) = &mut pane.session {
                 let serial = s.serial;
+                let plain = pane.plain;
                 let response = screen::show(
                     ui,
                     id,
@@ -232,11 +270,20 @@ impl TerminalApp {
                         numbers: self.docks.numbers,
                         focused: self.last_focus == Some(id),
                         enabled: can_type,
+                        plain,
                         preedit: if active { &self.preedit } else { "" },
                         blink_elapsed: self.blink_start.elapsed(),
                         hide_pointer: self.typing && self.cfg.interface.hide_pointer,
                     },
                 );
+                // The view has a one-point frame at its sides and bottom.
+                for edge in [
+                    body.with_max_x(body.left() + 1.),
+                    body.with_min_x(body.right() - 1.),
+                    body.with_min_y(body.bottom() - 1.),
+                ] {
+                    ui.painter().rect_filled(edge, 0., p.panel);
+                }
                 if can_type
                     && (response.is_pointer_button_down_on()
                         || response.clicked()
@@ -249,99 +296,9 @@ impl TerminalApp {
                         ctx.memory_mut(|m| m.surrender_focus(focus));
                     }
                 }
-                if !self.cfg.interface.mouse_buttons[2]
+                let menu = !self.cfg.interface.mouse_buttons[2]
                     || !s.mode().intersects(TermMode::MOUSE_MODE)
-                    || ctx.input(|i| i.modifiers.shift)
-                {
-                    use crate::RightClick;
-                    let click = self.cfg.interface.terminal_click;
-                    if click != RightClick::Menu && response.secondary_clicked() {
-                        let copy = click == RightClick::CopyOrPaste
-                            && s.copy().is_some_and(|text| !text.is_empty());
-                        // A pane that was not active only takes the focus.
-                        if active {
-                            *pending = Some(if copy { Command::Copy } else { Command::Paste });
-                        }
-                    }
-                    let menu = |ui: &mut Ui| {
-                        for (label, cmd) in [
-                            (lang.pick("Copy", "复制"), Command::Copy),
-                            (lang.pick("Paste", "粘贴"), Command::Paste),
-                            (lang.pick("Select All", "全选"), Command::SelectAll),
-                            (lang.pick("Find", "查找"), Command::Find),
-                            (
-                                lang.pick("Clear Scrollback", "清除回滚历史"),
-                                Command::Clear,
-                            ),
-                        ] {
-                            if ui.button(label).clicked() {
-                                *pending = Some(cmd);
-                                ui.close();
-                            }
-                        }
-                        let engines = &self.cfg.search_engines;
-                        let selected = s.copy().is_some_and(|text| !text.trim().is_empty());
-                        if selected && !engines.is_empty() {
-                            ui.menu_button(lang.pick("Search Online", "在线搜索"), |ui| {
-                                for (i, engine) in engines.iter().enumerate() {
-                                    if ui.button(&engine.name).clicked() {
-                                        *pending = Some(Command::SearchOnline(i));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        ui.separator();
-                        for (label, cmd) in [
-                            (
-                                lang.pick("Split Vertically", "左右分屏"),
-                                Command::Split(Axis::Across),
-                            ),
-                            (
-                                lang.pick("Split Horizontally", "上下分屏"),
-                                Command::Split(Axis::Down),
-                            ),
-                            (
-                                lang.pick("Duplicate Session", "复制会话"),
-                                Command::Duplicate(id),
-                            ),
-                        ] {
-                            if ui.button(label).clicked() {
-                                *pending = Some(cmd);
-                                ui.close();
-                            }
-                        }
-                        if pane.target.sftp_source().is_some()
-                            && ui.button(lang.pick("Open SFTP", "打开 SFTP")).clicked()
-                        {
-                            *pending = Some(Command::Sftp);
-                            ui.close();
-                        }
-                        if matches!(pane.target, Target::Remote(Protocol::Sftp, _)) {
-                            if ui
-                                .button(lang.pick("Upload File...", "上传文件…"))
-                                .clicked()
-                            {
-                                *pending = Some(Command::Upload);
-                                ui.close();
-                            }
-                            if ui
-                                .button(lang.pick("Download File...", "下载文件…"))
-                                .clicked()
-                            {
-                                *pending = Some(Command::Download);
-                                ui.close();
-                            }
-                        }
-                        if ui.button(lang.pick("Close Pane", "关闭窗格")).clicked() {
-                            *pending = Some(Command::Close(id, false));
-                            ui.close();
-                        }
-                    };
-                    if click == RightClick::Menu {
-                        response.context_menu(menu);
-                    }
-                }
+                    || ctx.input(|i| i.modifiers.shift);
                 if s.bell
                     .is_some_and(|at| at.elapsed() < Duration::from_millis(160))
                 {
@@ -352,6 +309,20 @@ impl TerminalApp {
                         egui::StrokeKind::Inside,
                     );
                     ctx.request_repaint_after(Duration::from_millis(165));
+                }
+                let click = self.cfg.interface.terminal_click;
+                if menu && click != crate::RightClick::Menu {
+                    // A pane that was not active only takes the focus.
+                    if active && response.secondary_clicked() {
+                        let copy =
+                            click == crate::RightClick::CopyOrPaste && s.selected_text().is_some();
+                        *pending = Some(if copy { Command::Copy } else { Command::Paste });
+                    }
+                } else if menu {
+                    let popup = egui::Popup::context_menu(&response);
+                    if let Some(command) = popup::show(popup, p, || self.terminal_rows(id)) {
+                        *pending = Some(command);
+                    }
                 }
             } else {
                 text(

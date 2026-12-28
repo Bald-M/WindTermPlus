@@ -13,6 +13,7 @@ mod line_edit;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
+mod popup;
 mod resources;
 mod screen;
 mod sender;
@@ -30,7 +31,7 @@ use crate::{
     workspace::{Group, Pane, Workspace, local},
 };
 use alacritty_terminal::{grid::Scroll, term::TermMode};
-use command::Command;
+use command::{Command, Others};
 use eframe::egui::{self, Context, Event, ImeEvent, Key, ViewportCommand};
 use std::{
     path::PathBuf,
@@ -84,6 +85,7 @@ enum Dialog {
     },
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
+    CloseTabs(Vec<u64>),
     Disconnect(u64),
     Focus(focus::Profile),
     Help,
@@ -126,9 +128,13 @@ pub struct TerminalApp {
     /// The pointer stays hidden from the last key until it moves.
     typing: bool,
     last_focus: Option<u64>,
+    /// The sessions closed last, newest first. They are not saved.
+    recent: Vec<Target>,
     click_input: Vec<(egui::Pos2, Event)>,
     title: String,
     reveal_tab: bool,
+    on_top: bool,
+    enter_down: bool,
     quitting: bool,
     #[cfg(target_os = "macos")]
     menu: Option<menu::Native>,
@@ -235,9 +241,12 @@ impl TerminalApp {
             blink_start: Instant::now(),
             typing: false,
             last_focus: None,
+            recent: Vec::new(),
             click_input: Vec::new(),
             title: String::new(),
             reveal_tab: true,
+            on_top: false,
+            enter_down: false,
             quitting: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -274,8 +283,11 @@ impl TerminalApp {
     fn save(&mut self, ctx: &Context, next: Settings) -> Result<(), String> {
         let lang = next.language;
         let history = self.prepare_history(&next).map_err(|e| e.text(lang))?;
+        let mut next = next;
         if let Some(path) = &self.path {
-            next.save_changes(path, &self.cfg)
+            // Another window may have changed the sessions since.
+            next = next
+                .save_changes(path, &self.cfg)
                 .map_err(|e| e.text(lang))?;
         } else {
             self.notify(lang.pick(
@@ -318,12 +330,24 @@ impl TerminalApp {
     }
 
     fn open(&mut self, ctx: &Context, target: Target, axis: Option<Axis>) {
+        let url = target.url();
+        self.recent.retain(|other| other.url() != url);
         self.desk.open(target, &self.cfg, ctx, axis);
         self.reveal_active();
         self.find = None;
     }
 
     fn close(&mut self, ctx: &Context, id: u64, whole: bool) {
+        let closed = match self.desk.tab_of(id) {
+            Some(tab) if whole => tab.root.ids(),
+            _ => vec![id],
+        };
+        for pane in closed.iter().filter_map(|id| self.desk.panes.get(id)) {
+            let target = pane.target.clone();
+            self.recent.retain(|other| other.url() != target.url());
+            self.recent.insert(0, target);
+        }
+        self.recent.truncate(10);
         self.desk.close(id, whole);
         self.command_bar.retain_panes(ctx, &self.desk);
         if self.desk.active_id().is_none() {
@@ -538,6 +562,18 @@ impl TerminalApp {
     }
 
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        // egui never sees the keys that go to the terminal.
+        let held = self.enter_down;
+        for event in &raw.events {
+            if let Event::Key {
+                key: Key::Enter,
+                pressed,
+                ..
+            } = event
+            {
+                self.enter_down = *pressed;
+            }
+        }
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
@@ -632,10 +668,24 @@ impl TerminalApp {
                         modifiers,
                         ..
                     } => {
-                        if let Some(command) = command::shortcut(*key, *modifiers) {
+                        // Without a selection Shift+Delete is a terminal key.
+                        let command = command::shortcut(*key, *modifiers)
+                            .filter(|_| *key != Key::Delete || self.selected_text().is_some());
+                        if let Some(command) = command {
                             self.run(ctx, command);
                             consume = self.dialog.is_some() || self.find.is_some();
                             local_edit = command == Command::FocusCommandBar;
+                        } else if *key == Key::Enter
+                            && modifiers.is_none()
+                            && let Some(id) = self.desk.active_id()
+                            && !self.desk.panes[&id].live()
+                        {
+                            // Holding the key that ended the session must
+                            // not start it again.
+                            if held {
+                                return false;
+                            }
+                            self.run(ctx, Command::Reconnect(id));
                         } else if self.assistant_key(ctx, *key, *modifiers) {
                             local_edit = true;
                         } else if self.preedit.is_empty() && self.suggestion_key(*key, *modifiers) {
@@ -834,9 +884,13 @@ impl eframe::App for TerminalApp {
         }
         let p = Palette::new(ctx.style().visuals.dark_mode);
         let terminal = p.terminal(self.theme());
-        for pane in self.desk.panes.values_mut() {
+        let active = self.desk.active_id();
+        for (&id, pane) in &mut self.desk.panes {
             if let Ok(s) = &mut pane.session {
                 s.poll(|n| terminal.rgb(n));
+                // The first prompt of a new session is not news.
+                let news = s.take_output() && s.started.elapsed().as_secs() >= 2;
+                pane.unread = active != Some(id) && (pane.unread || news);
             }
         }
         self.update_focus(ctx);

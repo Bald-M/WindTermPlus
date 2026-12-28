@@ -171,8 +171,8 @@ impl Settings {
 
     /// Write only what changed since `previous`. Another window may have saved
     /// something else in the meantime, and another version may have written fields
-    /// that this one does not know.
-    pub(crate) fn save_changes(&self, path: &Path, previous: &Self) -> Result<(), UiError> {
+    /// that this one does not know. Returns these settings with the lists as saved.
+    pub(crate) fn save_changes(&self, path: &Path, previous: &Self) -> Result<Self, UiError> {
         with_write_lock(path, unsaved_settings, || {
             let failed = |e: serde_json::Error| unsaved_settings().with_detail(e);
             let mut next = self.clone();
@@ -202,10 +202,14 @@ impl Settings {
                 }
             };
             let previous = serde_json::to_value(previous).map_err(failed)?;
-            let next = serde_json::to_value(next).map_err(failed)?;
-            merge(&mut file, &previous, next);
+            merge(
+                &mut file,
+                &previous,
+                serde_json::to_value(&next).map_err(failed)?,
+            );
             let bytes = serde_json::to_vec_pretty(&file).map_err(failed)?;
-            save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))
+            save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))?;
+            Ok(next)
         })
     }
 
@@ -215,7 +219,8 @@ impl Settings {
         if path.exists() {
             return Ok(());
         }
-        Self::default().save_changes(path, &Self::default())
+        Self::default().save_changes(path, &Self::default())?;
+        Ok(())
     }
 
     /// Keep the sessions and their defaults, the language, the assistant and the
@@ -472,7 +477,8 @@ mod tests {
             .save_changes(&path, &start)
             .unwrap();
         // The second window deletes the first session and adds another one.
-        with(&["two", "four"]).save_changes(&path, &start).unwrap();
+        let shown = with(&["two", "four"]).save_changes(&path, &start).unwrap();
+        assert_eq!(shown.servers, Settings::read(&path).unwrap().servers);
         let hosts = |settings: Settings| -> Vec<String> {
             settings.servers.into_iter().map(|s| s.host).collect()
         };

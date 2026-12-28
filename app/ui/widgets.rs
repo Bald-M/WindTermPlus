@@ -89,7 +89,8 @@ pub fn elide(name: &str, columns: usize, mode: crate::Elide) -> String {
     let room = columns.saturating_sub(1);
     let (head, tail) = match mode {
         crate::Elide::Left => (0, room),
-        crate::Elide::Middle => (room.div_ceil(2), room / 2),
+        // Qt takes as much from both ends.
+        crate::Elide::Middle => (room / 2, room / 2),
         _ => (room, 0),
     };
     let fit = |chars: &mut dyn Iterator<Item = char>, columns| {
@@ -109,6 +110,12 @@ pub fn elide(name: &str, columns: usize, mode: crate::Elide) -> String {
         .chain(end.into_iter().rev())
         .collect()
 }
+
+/// Lists scroll with the wheel and their bars. Dragging a row does not move them.
+pub const NO_DRAG: egui::scroll_area::ScrollSource = egui::scroll_area::ScrollSource {
+    drag: false,
+    ..egui::scroll_area::ScrollSource::ALL
+};
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
     clipped_label(ui, rect, label, size, color, color);
@@ -154,9 +161,22 @@ pub fn symbol_tool(
     hint: &str,
     size: f32,
 ) -> Response {
+    tinted_tool(ui, p, center, symbol, hint, size, None)
+}
+
+pub fn tinted_tool(
+    ui: &mut Ui,
+    p: Palette,
+    center: Pos2,
+    symbol: icons::Symbol,
+    hint: &str,
+    size: f32,
+    tint: Option<Color32>,
+) -> Response {
     use icons::Symbol::*;
     let (response, hover) = tool_area(ui, p, center, hint, size);
     let ink = match symbol {
+        _ if tint.is_some() => tint.unwrap(),
         _ if hover => p.text,
         CloseTab => Color32::from_gray(if p.dark { 211 } else { 105 }),
         _ => p.tool_ink(),
@@ -376,7 +396,11 @@ pub fn double_click(response: &Response, item: impl std::hash::Hash) -> bool {
 }
 
 pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Response {
-    sensed_row(ui, p, title, selected, Sense::click())
+    sensed_row(ui, p, title, selected, ROW_HEIGHT, Sense::click())
+}
+
+pub fn row_of(ui: &mut Ui, p: Palette, title: &str, selected: bool, height: f32) -> Response {
+    sensed_row(ui, p, title, selected, height, Sense::click())
 }
 
 /// A row of a tree that is a single Tab stop: only the selection takes focus.
@@ -386,11 +410,18 @@ pub fn tree_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Respons
     } else {
         Sense::CLICK
     };
-    sensed_row(ui, p, title, selected, sense)
+    sensed_row(ui, p, title, selected, ROW_HEIGHT, sense)
 }
 
-fn sensed_row(ui: &mut Ui, p: Palette, title: &str, selected: bool, sense: Sense) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
+fn sensed_row(
+    ui: &mut Ui,
+    p: Palette,
+    title: &str,
+    selected: bool,
+    height: f32,
+    sense: Sense,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     // Moving over a tree does not move its selection. Keep the active
     // and inactive highlights separate when the row takes focus.
@@ -403,26 +434,6 @@ fn sensed_row(ui: &mut Ui, p: Palette, title: &str, selected: bool, sense: Sense
         ui.painter().rect_filled(rect, 0., fill);
     }
     response
-}
-
-pub fn menu_items(
-    ui: &mut Ui,
-    pending: &mut Option<super::Command>,
-    items: &[(&str, super::Command)],
-) {
-    ui.set_min_width(195.);
-    for &(label, cmd) in items {
-        let label = super::command::keys(label);
-        let button = if let Some((title, shortcut)) = label.split_once("    ") {
-            egui::Button::new(title).shortcut_text(shortcut)
-        } else {
-            egui::Button::new(&*label)
-        };
-        if ui.add(button).clicked() {
-            *pending = Some(cmd);
-            ui.close();
-        }
-    }
 }
 
 pub fn primary(ui: &mut Ui, p: Palette, label: &str, size: Vec2) -> Response {

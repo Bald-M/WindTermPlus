@@ -407,6 +407,44 @@ pub(super) fn color_symbol_on(
     super::widgets::text(ui, center, egui::Align2::CENTER_CENTER, fallback, 14., tint);
 }
 
+/// Draws a double-width symbol from the system's color font over its cells.
+#[cfg(target_os = "macos")]
+pub(super) fn terminal_emoji(paint: &egui::Painter, cell: Rect, ch: char, size: f32) -> bool {
+    if !matches!(ch as u32, 0x2300..=0x2bff | 0x1f000..=0x1faff) {
+        return false;
+    }
+    let ctx = paint.ctx();
+    let scale = ctx.pixels_per_point().round().clamp(1., 4.) as usize;
+    let id = egui::Id::new(("terminal-emoji", ch, scale));
+    let texture = ctx
+        .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
+        .unwrap_or_else(|| {
+            let texture = super::core_text::emoji(ch, scale)
+                .map(|image| ctx.load_texture("emoji", image, egui::TextureOptions::LINEAR));
+            ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+            texture
+        });
+    let Some(texture) = texture else {
+        return false;
+    };
+    // The bitmap holds a 12-point glyph, 4 points in and 7 above its bottom edge.
+    let zoom = size / 12.;
+    let baseline = cell.center().y + 6. * size / 13.;
+    let min = pos2(cell.left() + 1. - 4. * zoom, baseline - 17. * zoom);
+    paint.image(
+        texture.id(),
+        Rect::from_min_size(min, egui::Vec2::splat(24. * zoom)),
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn terminal_emoji(_: &egui::Painter, _: Rect, _: char, _: f32) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

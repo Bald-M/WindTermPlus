@@ -1,12 +1,94 @@
 //! Header and rows share column widths and horizontal scroll position.
 use super::*;
+use crate::ui::popup::{self, Row, item};
+
+/// A command of the context menu of a file.
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    Refresh,
+    Open,
+    Edit,
+    CopyDirectory,
+    InsertDirectory,
+    CopyName,
+    CopyPath,
+    InsertName,
+    InsertPath,
+}
+
+/// Empty space has no entry of its own. Entries say whether they are directories.
+fn file_rows(l: crate::Language, directory: Option<bool>) -> Vec<Row<Action>> {
+    use Action::*;
+    let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
+    let entry = |action| directory.map(|_| action);
+    let editable = cfg!(target_os = "macos") && directory == Some(false);
+    vec![
+        item(l.pick("Re&fresh", "刷新"), "", Refresh).icon().into(),
+        Row::Rule,
+        item(
+            l.pick("&Open", "打开"),
+            "",
+            (directory == Some(true)).then_some(Open),
+        )
+        .into(),
+        item(
+            l.pick("Open With Default &Editor", "使用默认编辑器打开"),
+            "",
+            editable.then_some(Edit),
+        )
+        .into(),
+        Row::Rule,
+        off("&Remove", "移除", "Del").into(),
+        off("Re&name...", "重命名…", "F2").into(),
+        off("&Move To...", "移动到…", "F6").into(),
+        Row::Rule,
+        off("&Copy To...", "复制到…", "F3").into(),
+        off("Copy &From...", "从…复制", "F4").into(),
+        Row::Rule,
+        item(
+            l.pick("Copy &Directory Path", "复制目录路径"),
+            "",
+            CopyDirectory,
+        )
+        .into(),
+        item(
+            l.pick("Copy &Directory Path To Terminal", "复制目录路径到终端"),
+            "",
+            InsertDirectory,
+        )
+        .room("F7")
+        .into(),
+        Row::Rule,
+        item(l.pick("&Copy Names", "复制名称"), "", entry(CopyName)).into(),
+        item(l.pick("&Copy Paths", "复制路径"), "", entry(CopyPath))
+            .room("Meta+Shift+C")
+            .into(),
+        item(
+            l.pick("&Copy Names To Terminal", "复制名称到终端"),
+            "",
+            entry(InsertName),
+        )
+        .into(),
+        item(
+            l.pick("&Copy Paths To Terminal", "复制路径到终端"),
+            "",
+            entry(InsertPath),
+        )
+        .room("Meta+Shift+P")
+        .into(),
+        Row::Rule,
+        off("&Property...", "属性…", "Alt+Return").into(),
+    ]
+}
 
 // Empty views use uniform sections. With entries, allow 19 monospaced
-// characters for the timestamp and stretch the permissions column last.
+// characters for the timestamp and stretch the last column. The original
+// derives the name column from the width of a list that is not laid out yet.
+// It hides the owner and group of local files.
 fn column_widths(viewport: f32, size_chars: Option<usize>) -> [f32; 5] {
     let mut widths = if let Some(chars) = size_chars {
         let size = (chars as f32 * theme::UI_ADVANCE).ceil() + 10.;
-        [167., 147., 147., size.max(52.), 102.]
+        [167., 147., 147., size.max(52.), 100.]
     } else {
         [100.; 5]
     };
@@ -50,8 +132,10 @@ impl Entry {
                     theme::hex(0x54d2ff),
                 )
             } else {
+                // A link shows no type of its own.
+                let extension = if self.symlink { "" } else { &self.extension };
                 (
-                    icons::ColorSymbol::File(&self.extension, self.executable()),
+                    icons::ColorSymbol::File(extension, self.executable()),
                     ico::FILE,
                     p.muted,
                 )
@@ -101,19 +185,21 @@ impl Files {
         ui: &mut Ui,
         p: Palette,
         mut rect: Rect,
-    ) -> (Option<PathBuf>, Option<PathBuf>) {
+        mut under: egui::Response,
+    ) -> (Option<PathBuf>, Option<PathBuf>, Option<(Action, PathBuf)>) {
         let lang = crate::Language::current(ui.ctx());
         if self.sort.column == Column::Kind && self.sort.language != lang {
             self.resort(lang);
         }
         let mut insert = None;
         let mut enter = None;
+        let mut chosen = None;
         // Leave one point between the list frame and the footer.
         rect.max.y -= 1.;
         let frame = rect;
         let header = top(&mut rect, 21.);
         if rect.height() <= 1. || rect.width() <= 2. {
-            return (None, None);
+            return (None, None, None);
         }
         rect.min.x += 1.;
         rect.max -= vec2(1., 1.);
@@ -143,7 +229,7 @@ impl Files {
         dock_scrollbars(list, p);
         if let Some(error) = &self.error {
             list.colored_label(p.danger, error.text(lang));
-            return (None, None);
+            return (None, None, None);
         }
         // The file-list scrollbar spans the header. Keep the horizontal
         // track clear of it when both axes need to scroll.
@@ -160,6 +246,7 @@ impl Files {
         let bars = Rect::from_min_max(bars.min, bars.max.max(bars.min));
         list.set_clip_rect(frame.shrink(1.).intersect(ui.clip_rect()));
         let (offset, widths) = ScrollArea::both()
+            .scroll_source(widgets::NO_DRAG)
             .id_salt(&self.directory)
             .scroll_bar_rect(bars)
             .auto_shrink([false, false])
@@ -201,22 +288,34 @@ impl Files {
                         }
                     }
                     entry.paint(ui, p, &r, self.selected == Some(index), &label, widths);
-                    r.on_hover_text(entry.path.to_string_lossy())
-                        .context_menu(|ui| {
-                            if ui.button(lang.pick("Copy Path", "复制路径")).clicked() {
-                                ui.ctx()
-                                    .copy_text(entry.path.to_string_lossy().into_owned());
-                                ui.close()
-                            }
-                            if ui.button(lang.pick("Insert Path", "插入路径")).clicked() {
-                                insert = Some(entry.path.clone());
-                                ui.close();
-                            }
-                        });
+                    let menu = egui::Popup::context_menu(&r);
+                    if let Some(action) =
+                        popup::show(menu, p, || file_rows(lang, Some(entry.directory)))
+                    {
+                        chosen = Some((action, entry.path.clone()));
+                    }
+                    if r.secondary_clicked() {
+                        self.selected = Some(index);
+                        r.request_focus();
+                    }
+                    r.on_hover_text(entry.path.to_string_lossy());
                 }
                 (x, widths)
             })
             .inner;
+        if vertical && horizontal {
+            let corner = Rect::from_min_max(bars.max, frame.max - vec2(1., 1.));
+            ui.painter().rect_filled(corner, 0., p.panel);
+            let ink = egui::Color32::from_gray(if p.dark { 22 } else { 188 });
+            for edge in [
+                corner.with_max_y(corner.top() + 0.5),
+                corner.with_max_x(corner.left() + 0.5),
+                corner.with_min_y(corner.bottom() - 0.5),
+                corner.with_min_x(corner.right() - 0.5),
+            ] {
+                ui.painter().rect_filled(edge, 0., ink);
+            }
+        }
         let table_width: f32 = widths.iter().sum();
         let mut x = header.left() - offset;
         let mut split = x;
@@ -267,8 +366,14 @@ impl Files {
                 );
             }
             x += width;
+            under = under.union(button);
         }
-        (enter, insert)
+        // The heading, the footer and the empty space share one menu.
+        let menu = egui::Popup::context_menu(&under);
+        if let Some(action) = popup::show(menu, p, || file_rows(lang, None)) {
+            chosen = Some((action, self.directory.clone()));
+        }
+        (enter, insert, chosen)
     }
 }
 
@@ -289,7 +394,8 @@ fn file_selection_follows_clicks_and_focus_instead_of_pointer_motion() {
         let mut frame = |pos, click| {
             let output = ctx.run(pointer_input(pos, click), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    files.table(ui, p, table);
+                    let under = ui.interact(table, ui.id(), egui::Sense::click());
+                    files.table(ui, p, table, under);
                 });
             });
             output
@@ -325,7 +431,8 @@ fn narrow_modified_header_keeps_the_sort_arrow_clear_of_the_label() {
     let frame = Rect::from_min_size(egui::pos2(16., 16.), vec2(520., 160.));
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            files.table(ui, Palette::new(true), frame);
+            let under = ui.interact(frame, ui.id(), egui::Sense::click());
+            files.table(ui, Palette::new(true), frame, under);
         });
     });
     let clip = output
@@ -344,7 +451,8 @@ fn narrow_modified_header_keeps_the_sort_arrow_clear_of_the_label() {
 #[test]
 fn file_columns_stretch_the_last_section_only_after_the_minimum_width() {
     assert_eq!(column_widths(191., None), [100.; 5]);
-    assert_eq!(column_widths(191., Some(8)), [167., 147., 147., 68., 102.]);
-    assert_eq!(column_widths(699., Some(8)), [167., 147., 147., 68., 170.]);
-    assert_eq!(column_widths(701., Some(7)), [167., 147., 147., 61., 179.]);
+    let fixed = [167., 147., 147., 68., 100.];
+    assert_eq!(column_widths(191., Some(8)), fixed);
+    assert_eq!(column_widths(700., Some(8))[4], 171.);
+    assert_eq!(column_widths(700., Some(7))[3..], [61., 178.]);
 }
