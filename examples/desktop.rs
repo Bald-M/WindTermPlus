@@ -763,6 +763,8 @@ impl eframe::App for Smoke {
         }
         let delay = match (self.scenario.as_str(), self.step) {
             (_, 0) => 500,
+            // Enter is ignored right after a command appears.
+            ("ai" | "ai-light", 10) => 1000,
             ("reference", 3) | ("denied", 2) => 70,
             _ => 215,
         };

@@ -77,8 +77,9 @@ impl AssistantForm {
         Ok(())
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
+    /// Whether the stored key is about to change. Two changes could finish in any order.
+    pub fn is_busy(&self) -> bool {
+        self.saving.is_some() || self.removal.is_some()
     }
 
     /// The settings that may be saved now, or why their key was not stored.

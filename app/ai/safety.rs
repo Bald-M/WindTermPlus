@@ -50,6 +50,10 @@ pub(crate) fn asks_for_privileges(request: &str) -> bool {
         "sudo",
         "doas",
         "as root",
+        "用root",
+        "用 root",
+        "以root",
+        "以 root",
         "root user",
         "root权限",
         "root 权限",
@@ -73,11 +77,11 @@ pub(crate) fn asks_for_privileges(request: &str) -> bool {
 pub(crate) fn without_sudo(command: &str) -> String {
     static SUDO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-                r"(^|[;&|({]\s*|\b(?:time|xargs|nohup|then|do|else)\s+|(?:^|\s)\w+=\S*\s+)(?:(?:sudo|doas)\s+)+([\w./~])",
+                r"(^|[;&|({]\s*)((?:(?:time|xargs|nohup|then|do|else|\w+=\S*)\s+)*)(?:(?:sudo|doas)\s+)+([\w./~])",
             )
             .unwrap()
     });
-    SUDO.replace_all(command, "$1$2").into_owned()
+    SUDO.replace_all(command, "$1$2$3").into_owned()
 }
 
 /// Whether text appears to contain a credential.
@@ -243,8 +247,9 @@ impl Lexer {
                 }
                 '\'' => {
                     self.word.get_or_insert_default();
+                    // Single quotes turn off history expansion, so hide the mark.
                     for c in chars.by_ref().take_while(|c| *c != '\'') {
-                        self.push(c);
+                        self.push(if c == '!' { '\u{1}' } else { c });
                     }
                 }
                 '"' => {
@@ -346,7 +351,7 @@ fn system_path(path: &str) -> bool {
     .any(|root| path.starts_with(root))
 }
 
-fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Risk>) {
+fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut Vec<Risk>) {
     let mut words = words;
     // Look through wrappers that run another command.
     let (name, args) = loop {
@@ -367,41 +372,38 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"]
             }
             "xargs" => &["-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E", "-J", "-R"],
-            "env" => {
-                if let Some(at) = rest.iter().position(|a| a.starts_with("-S")) {
-                    let script = rest[at..].join(" ");
-                    inspect(&script[2..], depth + 1, found);
-                }
-                &["-u", "-C", "-S"]
-            }
+            "env" => &["-u", "-C"],
             "nice" | "ionice" => &["-n", "-c", "-p"],
             "timeout" | "gtimeout" => &["-s", "-k"],
-            "watch" | "trap" => {
-                // These take the command as one quoted word.
-                for arg in rest.iter().filter(|a| a.contains(' ')) {
-                    inspect(arg, depth + 1, found);
-                }
-                &["-n", "--interval"]
-            }
+            "watch" => &["-n", "--interval"],
             "parallel" => &["-j", "-n", "-N", "-I", "--jobs"],
             "flock" => &["-w", "-E"],
             "exec" => &["-a"],
             "nohup" | "command" | "builtin" | "time" | "caffeinate" | "setsid" | "stdbuf"
             | "busybox" | "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!"
-            | "{" | "}" | "noglob" => &[],
+            | "{" | "}" | "noglob" | "trap" => &[],
             _ => break (name, rest),
         };
-        words = rest;
-        while let Some((option, rest)) = words.split_first()
-            && option.starts_with('-')
-        {
-            words = rest;
-            if with_value.contains(&option.as_str()) {
-                words = words.get(1..).unwrap_or_default();
+        let options = |mut words: &'a [String]| {
+            while let Some((option, rest)) = words.split_first()
+                && option.starts_with('-')
+            {
+                words = rest;
+                if with_value.contains(&option.as_str()) {
+                    words = words.get(1..).unwrap_or_default();
+                }
             }
-        }
+            words
+        };
+        words = options(rest);
         if name.ends_with("timeout") || name == "flock" {
-            words = words.get(1..).unwrap_or_default();
+            words = options(words.get(1..).unwrap_or_default());
+        }
+        // `watch`, `trap`, `flock -c` and `env -S` take a command as one quoted word.
+        if let Some(script) = words.first()
+            && script.contains(' ')
+        {
+            return inspect(script, depth + 1, found);
         }
     };
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
@@ -452,7 +454,8 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
                 || (has(&["push"]) && forced)
                 || (has(&["branch", "tag"]) && (short('D') || short('d') || has(&["--delete"])))
                 || (has(&["stash"]) && has(&["drop", "clear"]))
-                || has(&["filter-branch", "filter-repo", "restore"])
+                || has(&["filter-branch", "filter-repo"])
+                || (has(&["restore"]) && (!has(&["--staged", "-S"]) || has(&["--worktree", "-W"])))
                 || (has(&["checkout"]) && has(&["--", "."]))
             {
                 add(Risk::Delete);
@@ -528,7 +531,7 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
         | "mkswap" | "lvremove" | "vgremove" | "pvremove" | "mdadm" | "cryptsetup" | "zpool"
         | "blkdiscard" | "hdparm" | "format" | "resize2fs" | "umount" => add(Risk::Disk),
         _ if name.starts_with("mkfs") || name.starts_with("newfs") => add(Risk::Disk),
-        "mount" if !args.is_empty() => add(Risk::Disk),
+        "mount" if !args.is_empty() && !has(&["-l"]) => add(Risk::Disk),
         "zfs" | "btrfs" if has(&["destroy", "delete"]) => add(Risk::Disk),
         "diskutil" => {
             let verb = first.to_lowercase();
@@ -591,13 +594,13 @@ fn command_risks(words: &[String], piped: bool, depth: usize, found: &mut Vec<Ri
         "source" | "." if first.contains('$') => add(Risk::Script),
         "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "csh" | "tcsh" | "ssh" => {
             if name == "ssh" {
-                let mut rest = args.iter();
-                while let Some(arg) = rest.next() {
+                let mut host = false;
+                let mut rest = args.iter().peekable();
+                while let Some(arg) = rest.next_if(|a| !host || a.starts_with('-')) {
                     if !arg.starts_with('-') {
-                        break;
-                    }
-                    // An option such as `-p 22`, but not `-p22`.
-                    if arg.len() == 2 && "BbcDEeFIiJLlmOopQRSWw".contains(&arg[1..]) {
+                        host = true;
+                    } else if arg.len() == 2 && "BbcDEeFIiJLlmOopQRSWw".contains(&arg[1..]) {
+                        // An option such as `-p 22`, but not `-p22`.
                         rest.next();
                     }
                 }

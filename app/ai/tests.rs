@@ -239,6 +239,12 @@ fn replies_are_checked_before_they_are_shown() {
             .command,
         "FOO=1 ls | xargs cat"
     );
+    for kept in [
+        "apt-get install -y time sudo vim",
+        "echo \"first do sudo ls\"",
+    ] {
+        assert_eq!(steps(&reply(kept), "").unwrap()[0].command, kept);
+    }
     assert!(
         steps(&sudo, "用sudo创建").unwrap()[0]
             .command
@@ -314,6 +320,9 @@ fn risky_commands_are_flagged_through_wrappers_and_nesting() {
         ("!!", Script),
         ("echo !rm", Script),
         ("mount /dev/sda1 x", Disk),
+        ("ssh root@h -p 22 'rm -rf x'", Delete),
+        ("flock lock -c 'rm x'", Delete),
+        ("watch rm 'a b'", Delete),
     ] {
         assert!(
             risks(command).contains(&expected),
@@ -325,6 +334,8 @@ fn risky_commands_are_flagged_through_wrappers_and_nesting() {
     // The cost must not grow with every nested part. This runs on each frame.
     let started = std::time::Instant::now();
     assert!(risks(&format!("{}ls", "find . -exec ".repeat(300))).is_empty());
+    let nested = format!("{}-S ", "env ".repeat(200)).repeat(4);
+    assert!(risks(&format!("{nested}ls")).is_empty());
     assert!(started.elapsed() < std::time::Duration::from_millis(500));
     for safe in [
         "mkdir -p /opt/test1",
@@ -339,6 +350,10 @@ fn risky_commands_are_flagged_through_wrappers_and_nesting() {
         "git status && git log --format='%h'",
         "find . ! -name x -type f",
         "ssh -p 22 host ls",
+        "awk '!seen[$0]++' f",
+        "echo '!dist' >> .gitignore",
+        "git restore --staged a",
+        "mount -l",
         "ps aux &> /dev/null",
         "diskutil list",
         "echo $HOME",

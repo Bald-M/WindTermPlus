@@ -311,8 +311,12 @@ impl TerminalApp {
             return false;
         }
         self.open_assistant(ctx);
-        if let Some(panel) = &mut self.assistant.panel {
-            panel.request.push_str(&request);
+        if let Some(panel) = &mut self.assistant.panel
+            && !request.is_empty()
+        {
+            panel.request = request;
+            panel.stage = Stage::Ask;
+            focus(ctx, request_id());
         }
         true
     }
@@ -554,7 +558,7 @@ impl TerminalApp {
                 "A program is still running in this terminal. Wait for the prompt",
                 "终端中的程序仍在运行，请等待命令提示符",
             )),
-            Console::Line(input) if input.text.is_empty() && input.at_end => None,
+            Console::Line(input) if input.text.is_empty() => None,
             // No key clears the line in every editing mode, so leave that to the user.
             Console::Line(_) | Console::Editing => Some(lang.pick(
                 "Clear the text on the command line first",
@@ -567,8 +571,10 @@ impl TerminalApp {
             return true;
         }
         let guessed = !matches!(&console, Console::Line(input) if input.confirmed);
+        // Text to the right may be a right-hand prompt, or part of a command.
+        let unclear = !matches!(&console, Console::Line(input) if input.at_end);
         let risky = self.cfg.ai.confirm_risky && !safety::risks(&command).is_empty();
-        if (run && (risky || guessed)) || console == Console::Unknown {
+        if (run && (risky || guessed)) || unclear {
             let same = |armed: &&(Instant, String, bool)| armed.1 == command && armed.2 == run;
             let armed = plan.armed.as_ref().filter(same);
             if armed.is_none_or(|(since, ..)| since.elapsed() < CONFIRM_DELAY) {
