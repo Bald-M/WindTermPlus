@@ -521,7 +521,7 @@ impl TerminalApp {
                             && matches!(pane.target, Target::Local(..))
                             && pane.target.terminal_options().icon.is_none()
                         {
-                            icons::draw(ui, at, icons::Symbol::ShellCommand, theme::hex(0xb22222));
+                            icons::session::paint_row(ui, at, icons::session::for_shell("tcsh"));
                         } else {
                             target_icon(ui, at, &pane.target);
                         }

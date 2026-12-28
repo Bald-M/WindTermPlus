@@ -2,7 +2,7 @@
 //! pixel grid and the scalable outlines for other zoom factors.
 use crate::ui::{
     theme::hex,
-    widgets::{shell_icon, text},
+    widgets::{shell_outline, text},
 };
 use ab_glyph_rasterizer::{Rasterizer, point};
 use eframe::egui::{
@@ -40,38 +40,11 @@ fn atlas(side: usize) -> Option<ColorImage> {
         32 => include_bytes!("../../../assets/icons/presets-32.png"),
         _ => return None,
     };
-    let image = eframe::icon_data::from_png_bytes(bytes).ok()?;
-    let size = [image.width as usize, image.height as usize];
-    (size == [side * COLUMNS, side * ROWS])
-        .then(|| ColorImage::from_rgba_unmultiplied(size, &image.rgba))
+    super::sheet(bytes, [side * COLUMNS, side * ROWS])
 }
 
-const POWERSHELL: usize = 12;
-const GIT_BASH: usize = 15;
-
-pub(in crate::ui) fn fitted_shell(ui: &Ui, at: Pos2, shell: &str) -> bool {
-    let index = match shell {
-        "sh" => POWERSHELL,
-        "bash" => GIT_BASH,
-        _ => return false,
-    };
-    if ui.ctx().pixels_per_point() != 1. {
-        return fitted(ui, at, index);
-    }
-    // At 1x the tree and tab strip have a sharper strike than the picker.
-    let key = Id::new(("shell-glyph", index));
-    super::bitmap(ui, Rect::from_center_size(at, vec2(16., 16.)), key, || {
-        small_shell(index)
-    });
-    true
-}
-
-fn small_shell(index: usize) -> ColorImage {
-    const LEN: usize = 16 * 16 * 4;
-    const TILES: &[u8; 2 * LEN] = include_bytes!("../../../assets/icons/shell-16.rgba");
-    let offset = usize::from(index == GIT_BASH) * LEN;
-    ColorImage::from_rgba_premultiplied([16; 2], &TILES[offset..offset + LEN])
-}
+pub(super) const POWERSHELL: usize = 12;
+pub(super) const GIT_BASH: usize = 15;
 
 fn fitted(ui: &Ui, at: Pos2, index: usize) -> bool {
     let side = match ui.ctx().pixels_per_point() {
@@ -606,7 +579,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
             }
             line(-0.3, -2., 1.1, 2., 0.8, white);
         }
-        POWERSHELL => shell_icon(ui, at, "sh"),
+        POWERSHELL => shell_outline(ui, at, false),
         13 => {
             block(-7.5, -6., 15., 12., 0x232e3d);
             text(
@@ -673,7 +646,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 ],
             );
         }
-        GIT_BASH => shell_icon(ui, at, "bash"),
+        GIT_BASH => shell_outline(ui, at, true),
         16 => {
             p.rect_filled(
                 Rect::from_center_size(at, vec2(13., 12.)),
@@ -721,12 +694,6 @@ mod tests {
 
     #[test]
     fn shell_edges_survive_the_selected_row_and_the_dark_panel() {
-        let small = small_shell(POWERSHELL);
-        assert_eq!(small[(1, 8)].to_array(), [1, 10, 17, 24]);
-        assert_eq!(
-            small_shell(GIT_BASH)[(7, 1)].to_array(),
-            [255, 128, 128, 255]
-        );
         let sheet = atlas(32).unwrap();
         let sh = tile(&sheet, 32, POWERSHELL);
         let bash = tile(&sheet, 32, GIT_BASH);

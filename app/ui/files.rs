@@ -268,35 +268,18 @@ impl TerminalApp {
         if local.is_some() {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
-            let input = edit.with_max_x(edit.right() - 24.);
-            // A path that fits starts further in than one scrolled to its end.
-            let fits = files.path.width() as f32 * theme::UI_ADVANCE < input.width();
-            let input = input.translate(match (focused || fits, p.dark) {
-                (true, true) => vec2(2., 2.),
-                (true, false) => vec2(1., 5.),
-                (false, true) => vec2(-0.9, 2.),
-                (false, false) => vec2(-0.65, 5.),
-            });
-            let mut short = String::new();
-            if !focused {
-                let limit = (input.width() / theme::UI_ADVANCE).floor() as usize;
-                let mut used = 0;
-                let tail = files.path.char_indices().rev().take_while(|(_, c)| {
-                    used += c.width().unwrap_or(0);
-                    used < limit
-                });
-                let start = tail.last().map_or(files.path.len(), |(i, _)| i);
-                short.push_str(&files.path[start..]);
-                if !short.ends_with(std::path::is_separator) {
-                    short.push(std::path::MAIN_SEPARATOR);
-                }
+            let mut shown = format!("{}{}", files.path, std::path::MAIN_SEPARATOR);
+            if files.path.ends_with(std::path::is_separator) {
+                shown.pop();
             }
-            let path = if focused { &mut files.path } else { &mut short };
+            let path = if focused { &mut files.path } else { &mut shown };
             let length = path.chars().count();
             let field = egui::TextEdit::singleline(path)
                 .font(egui::FontId::monospace(12.))
                 .char_limit(4096);
-            let area = line_edit::row(ui, input.shrink(2.).x_range(), input.top() + 2.);
+            let (left, top) = if p.dark { (4., 4.) } else { (3., 7.) };
+            let columns = edit.left() + left..=edit.right() - 28.;
+            let area = line_edit::row(ui, columns, edit.top() + top);
             let response = line_edit::show(ui, area, p.panel, id, length, field);
             ui.painter().rect_filled(
                 Rect::from_min_size(edit.left_bottom() - vec2(0., 1.), vec2(edit.width(), 1.)),

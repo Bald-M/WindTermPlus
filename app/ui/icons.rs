@@ -9,7 +9,6 @@ mod engines;
 pub(super) use arrows::{disclosure, order_arrow, recent_arrow, sort_arrow, spin_arrow, triangle};
 pub(super) use choice::{radio, switch};
 mod presets;
-pub(super) use presets::fitted_shell;
 pub(super) mod session;
 pub(super) use engines::Engine;
 mod toolbar;
@@ -270,6 +269,14 @@ pub fn checkbox(ui: &Ui, at: Pos2, checked: bool, ink: Color32, light: bool) {
     }
     let id = egui::Id::new(("checkbox-mask", side, checked, light));
     show(ui, at, id, ink, || checkbox_mask(side, checked, light));
+}
+
+// The PNG samples are already premultiplied. A round trip through straight
+// alpha would lose a level on some edges over the dark panels.
+fn sheet(bytes: &[u8], size: [usize; 2]) -> Option<egui::ColorImage> {
+    let image = eframe::icon_data::from_png_bytes(bytes).ok()?;
+    (size == [image.width as usize, image.height as usize])
+        .then(|| egui::ColorImage::from_rgba_premultiplied(size, &image.rgba))
 }
 
 fn show(ui: &Ui, at: Pos2, id: egui::Id, ink: Color32, image: impl FnOnce() -> egui::ColorImage) {

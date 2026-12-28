@@ -300,79 +300,69 @@ pub fn marker(ui: &Ui, at: Pos2, color: u32) {
 
 pub fn target_icon(ui: &Ui, center: Pos2, target: &Target) {
     if let Some(icon) = target.terminal_options().icon {
-        return icons::session::paint(ui, center, icon);
+        return icons::session::paint_row(ui, center, icon);
     }
     match target {
         Target::Local(shell, ..) => shell_icon(ui, center, &shell.label()),
-        Target::Remote(..) => icons::session::paint(ui, center, crate::SessionIcon::DEFAULT),
+        Target::Remote(..) => icons::session::paint_row(ui, center, crate::SessionIcon::DEFAULT),
     }
 }
 
 pub fn shell_icon(ui: &Ui, center: Pos2, label: &str) {
-    if icons::fitted_shell(ui, center, label) {
-        return;
-    }
+    icons::session::paint_row(ui, center, icons::session::for_shell(label));
+}
+
+/// Scalable form of the sh and bash marks for fractional zoom factors.
+pub fn shell_outline(ui: &Ui, center: Pos2, bash: bool) {
     let paint = ui.painter();
-    let color = match label {
-        "sh" => {
+    if bash {
+        for (x, y, c) in [
+            (0., -4., 0xff8080),
+            (4., 0., 0x8dd25f),
+            (0., 4., 0xffe681),
+            (-4., 0., 0x80b3ff),
+        ] {
+            let at = center + vec2(x, y);
             let points =
-                [(-5., -4.9), (7.5, -4.9), (5.4, 5.), (-7.5, 5.)].map(|(x, y)| center + vec2(x, y));
+                [(-3.6, 0.), (0., -3.6), (3.6, 0.), (0., 3.6)].map(|(x, y)| at + vec2(x, y));
             paint.add(egui::Shape::convex_polygon(
                 points.to_vec(),
-                hex(0x1470b8),
+                hex(c),
                 egui::Stroke::NONE,
             ));
-            let stroke = egui::Stroke::new(1.35_f32, Color32::WHITE);
-            paint.add(egui::Shape::line(
-                vec![
-                    center + vec2(-2.4, -3.5),
-                    center + vec2(1.2, -0.1),
-                    center + vec2(-4.4, 3.5),
-                ],
-                stroke,
-            ));
-            paint.line_segment(
-                [center + vec2(-0.6, 3.15), center + vec2(3.3, 3.15)],
-                stroke,
-            );
-            return;
         }
-        "bash" => {
-            for (x, y, c) in [
-                (0., -4., 0xff8080),
-                (4., 0., 0x8dd25f),
-                (0., 4., 0xffe681),
-                (-4., 0., 0x80b3ff),
-            ] {
-                let at = center + vec2(x, y);
-                let points =
-                    [(-3.6, 0.), (0., -3.6), (3.6, 0.), (0., 3.6)].map(|(x, y)| at + vec2(x, y));
-                paint.add(egui::Shape::convex_polygon(
-                    points.to_vec(),
-                    hex(c),
-                    egui::Stroke::NONE,
-                ));
-            }
-            let branch = hex(0x2d2d2d);
-            let node = center + vec2(0.2, -2.6);
-            let side = center + vec2(3.2, 0.2);
-            let end = center + vec2(0., 3.2);
-            let pen = egui::Stroke::new(1_f32, branch);
-            paint.line_segment([center - vec2(2.8, 5.6), side], pen);
-            paint.line_segment([node, end], pen);
-            for at in [node, end, side] {
-                paint.circle_filled(at, 1.2, branch);
-            }
-            return;
+        let branch = hex(0x2d2d2d);
+        let node = center + vec2(0.2, -2.6);
+        let side = center + vec2(3.2, 0.2);
+        let end = center + vec2(0., 3.2);
+        let pen = egui::Stroke::new(1_f32, branch);
+        paint.line_segment([center - vec2(2.8, 5.6), side], pen);
+        paint.line_segment([node, end], pen);
+        for at in [node, end, side] {
+            paint.circle_filled(at, 1.2, branch);
         }
-        "csh" => hex(0x228b22),
-        "dash" => hex(0xbc8f8f),
-        "ksh" => hex(0xff7f50),
-        "tcsh" => hex(0xb22222),
-        "zsh" => hex(0x00ced1),
-        _ => hex(0xff1493),
-    };
-    icons::draw(ui, center, icons::Symbol::ShellCommand, color);
+    } else {
+        let points =
+            [(-5., -4.9), (7.5, -4.9), (5.4, 5.), (-7.5, 5.)].map(|(x, y)| center + vec2(x, y));
+        paint.add(egui::Shape::convex_polygon(
+            points.to_vec(),
+            hex(0x1470b8),
+            egui::Stroke::NONE,
+        ));
+        let stroke = egui::Stroke::new(1.35_f32, Color32::WHITE);
+        paint.add(egui::Shape::line(
+            vec![
+                center + vec2(-2.4, -3.5),
+                center + vec2(1.2, -0.1),
+                center + vec2(-4.4, 3.5),
+            ],
+            stroke,
+        ));
+        paint.line_segment(
+            [center + vec2(-0.6, 3.15), center + vec2(3.3, 3.15)],
+            stroke,
+        );
+    }
 }
 
 pub fn folder_icon(ui: &Ui, center: Pos2) {
