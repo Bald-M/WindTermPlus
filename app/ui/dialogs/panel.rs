@@ -36,15 +36,14 @@ pub(super) fn backdrop(scale: f32) -> [Color32; 2] {
     }
 }
 
-fn dimmed_tones(p: Palette, scale: f32) -> [u8; 3] {
+// Sample the canvas, adjacent surface, antialiased connector and toolbar text.
+type BackdropTones = [u8; 4];
+
+fn dimmed_tones(p: Palette, scale: f32) -> BackdropTones {
     let [wash, veil] = backdrop(scale);
-    let tones = if p.dark {
-        [p.canvas, p.field, p.text]
-    } else {
-        // The light address field is white, the same as the terminal.
-        // The other tones behind the curve are the panel and tool strokes.
-        [p.canvas, p.panel, Color32::from_gray(96)]
-    };
+    // The light address field is white, the same as the terminal.
+    let (surface, connector) = if p.dark { (p.field, 63) } else { (p.panel, 96) };
+    let tones = [p.canvas, surface, Color32::from_gray(connector), p.text];
     tones.map(|tone| tone.blend(wash).blend(veil).r())
 }
 
@@ -75,8 +74,8 @@ enum Edge {
     Square,
     Plain,
     Title,
-    Dimmed([u8; 3]),
-    Grip(Option<[u8; 3]>),
+    Dimmed(BackdropTones),
+    Grip(Option<BackdropTones>),
     Outlined,
 }
 
@@ -99,9 +98,9 @@ fn composite(ink: u8, alpha: u8, base: u8) -> u16 {
 }
 
 // The GPU rounds the premultiplied foreground and background separately.
-// Find the closest 8-bit coverage that preserves the canvas, then the
-// adjacent surface and any text behind the curve. Only edge texels need it.
-fn dimmed_pixel(ink: Color32, alpha: u8, tones: [u8; 3]) -> Color32 {
+// Preserve the canvas first, then the adjacent surface. For equal total
+// toolbar error, prefer the coverage that keeps the connector edge intact.
+fn dimmed_pixel(ink: Color32, alpha: u8, tones: BackdropTones) -> Color32 {
     if alpha == 0 || alpha == 255 {
         return ink.gamma_multiply_u8(alpha);
     }
@@ -113,7 +112,8 @@ fn dimmed_pixel(ink: Color32, alpha: u8, tones: [u8; 3]) -> Color32 {
         .filter_map(|a| {
             let bg = tones.map(|tone| (background(tone, a) + 127) / 255);
             let value = target[0].checked_sub(bg[0])?;
-            let error = [1, 2].map(|i| (value + bg[i]).abs_diff(target[i]));
+            let [surface, edge, stroke] = [1, 2, 3].map(|i| (value + bg[i]).abs_diff(target[i]));
+            let error = (surface, edge + stroke, edge);
             (value <= u16::from(a)).then_some((error, a.abs_diff(alpha), a, value as u8))
         })
         .min();
@@ -566,6 +566,25 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn preference_curve_keeps_the_disabled_connector_edge() {
+        // Native samples where the toolbar icon crosses the upper left corner.
+        for (dark, side, point, stroke, expected) in [
+            (true, 12, (8, 0), 115, 58),
+            (true, 12, (9, 0), 63, 39),
+            (false, 24, (1, 11), 93, 142),
+        ] {
+            let p = Palette::new(dark);
+            let scale = side as f32 / 12.;
+            let [wash, veil] = backdrop(scale);
+            let edge = Edge::Dimmed(dimmed_tones(p, scale));
+            let cap = corner(side, p.raised, edge, false, false);
+            let base = Color32::from_gray(stroke).blend(wash).blend(veil);
+            assert_eq!(base.blend(cap[point]).r(), expected, "stroke {stroke}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn light_sheet_preserves_toolbar_ink_at_standard_density() {
         let tones = dimmed_tones(Palette::new(false), 1.);
         for (a, tone, expected) in [(68, 140, 166), (192, 156, 216)] {
@@ -592,7 +611,7 @@ mod tests {
     fn preference_corners_mix_once_over_both_canvas_and_address_field() {
         for (side, canvas, field) in [(12, 113, 123), (24, 114, 122)] {
             let tones = dimmed_tones(Palette::new(true), side as f32 / 12.);
-            assert_eq!(tones, [canvas, field, 177]);
+            assert_eq!(tones, [canvas, field, 127, 177]);
             for (right, bottom) in [(false, false), (true, false), (true, true), (false, true)] {
                 let mask = corner(side, Color32::WHITE, Edge::Plain, right, bottom);
                 let cap = corner(
@@ -635,7 +654,9 @@ mod tests {
             (197, 206, 230, 228),
             (197, 252, 236, 235),
         ] {
-            let pixel = dimmed_pixel(Color32::from_gray(236), alpha, [204, panel, 122]);
+            let scale = if panel == 196 { 1. } else { 2. };
+            let tones = dimmed_tones(Palette::new(false), scale);
+            let pixel = dimmed_pixel(Color32::from_gray(236), alpha, tones);
             for (tone, expected) in [(204, canvas_value), (panel, panel_value)] {
                 assert_eq!(
                     Color32::from_gray(tone).blend(pixel).r(),
