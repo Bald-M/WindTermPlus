@@ -105,10 +105,10 @@ impl TerminalApp {
                 let target = Target::Remote(server.protocol, server.clone());
                 let response = list_row(ui, p, server.label(), active == Some(&target));
                 let row = response.rect;
-                target_icon(ui, row.left_center() + vec2(27. + indent, 0.), &target);
+                target_icon(ui, row.left_center() + vec2(28. + indent, 0.), &target);
                 clipped(
                     ui,
-                    row.with_min_x(row.left() + 41. + indent),
+                    row.with_min_x(row.left() + 39. + indent),
                     server.label(),
                     12.,
                     p.tree_ink(),

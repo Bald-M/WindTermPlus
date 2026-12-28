@@ -27,7 +27,6 @@ pub(in crate::ui) enum Symbol {
     Reload,
     Sync,
     Command,
-    ShellCommand,
     New,
     Disconnect,
     Connect,
@@ -301,7 +300,7 @@ impl Pen {
                     }
                 }
             }
-            Command | ShellCommand => {
+            Command => {
                 let mid = vec2(0.22, 0.14);
                 let arm = 2.96;
                 let radius = 1.645;
@@ -406,25 +405,12 @@ impl Pen {
 fn marker(symbol: Symbol, side: usize, ink: Color32) -> Option<egui::ColorImage> {
     const SMALL: &[u8; 10 * 12 * 12 * 32] = include_bytes!("../../../assets/icons/markers-12.a8");
     const RETINA: &[u8; 10 * 24 * 24 * 16] = include_bytes!("../../../assets/icons/markers-24.a8");
-    // The automatic local-shell icon has a distinct 1x strike. Keep the
-    // chosen marker in the picker independent of that compact variant.
-    const SHELL: &[u8; 12 * 12 * 16] = include_bytes!("../../../assets/icons/shell-command.a8");
-    let (atlas, stride, index): (&[u8], usize, usize) =
-        if symbol == Symbol::ShellCommand && side == 24 {
-            (SHELL, 16, 0)
-        } else {
-            let symbol = if symbol == Symbol::ShellCommand {
-                Symbol::Command
-            } else {
-                symbol
-            };
-            let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
-            match side {
-                24 => (SMALL, 32, index),
-                48 => (RETINA, 16, index),
-                _ => return None,
-            }
-        };
+    let index = super::session::SHAPES.iter().position(|m| m.0 == symbol)?;
+    let (atlas, stride): (&[u8], usize) = match side {
+        24 => (SMALL, 32),
+        48 => (RETINA, 16),
+        _ => return None,
+    };
     let width = side / 2;
     let mut result = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
     let glyph = atlas.chunks_exact(width * width * stride).nth(index)?;
@@ -443,7 +429,34 @@ fn marker(symbol: Symbol, side: usize, ink: Color32) -> Option<egui::ColorImage>
     Some(result)
 }
 
-fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<egui::ColorImage> {
+/// The original rasterizes an icon for the first screen that shows it. One
+/// drawn at 2x keeps a reduced strike when its window moves to a 1x screen.
+/// One first drawn at 1x has its own strike with slightly different edges.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Origin {
+    Native,
+    Retina,
+}
+
+impl Origin {
+    /// Record that `icon` is drawn on a canvas of `side` device pixels.
+    pub(super) fn of(ui: &Ui, icon: impl std::hash::Hash, side: usize) -> Self {
+        let id = egui::Id::new(("icon-origin", icon, ui.visuals().dark_mode));
+        ui.data_mut(|data| {
+            let seen = data.get_temp_mut_or_default::<bool>(id);
+            *seen |= side == 48;
+            if *seen { Self::Retina } else { Self::Native }
+        })
+    }
+}
+
+fn tool_mask(
+    symbol: Symbol,
+    side: usize,
+    ink: Color32,
+    dark: bool,
+    origin: Origin,
+) -> Option<egui::ColorImage> {
     use Symbol::*;
     // Each glyph stores a pair of A8 planes interleaved per pixel. The
     // native themes have different pen weights and disabled opacities.
@@ -481,12 +494,13 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     ];
     // On the 1x grid the plus, refresh arrows and connection rings
     // project one extra row above the 16-point glyph box.
-    const SMALL: &[u8; TOOLS.len() * 16 * 17 * 2] =
-        include_bytes!("../../../assets/icons/tools-16.a8");
+    const STRIKE: usize = TOOLS.len() * 16 * 17 * 2;
+    const SMALL: &[u8; 2 * STRIKE] = include_bytes!("../../../assets/icons/tools-16.a8");
     const RETINA: &[u8; TOOLS.len() * 32 * 32 * 2] =
         include_bytes!("../../../assets/icons/tools-32.a8");
     let atlas: &[u8] = match side {
-        24 => SMALL,
+        24 if origin == Origin::Retina => &SMALL[..STRIKE],
+        24 => &SMALL[STRIKE..],
         48 => RETINA,
         _ => return None,
     };
@@ -501,12 +515,12 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     // A single alpha value cannot express all three rounded edge channels.
     if symbol == Tray && !dark && ink == Color32::from_rgb(230, 33, 41) {
         const SMALL_LEN: usize = 16 * 16 * 4;
-        const TRAY: &[u8; SMALL_LEN + 32 * 32 * 4] =
+        const TRAY: &[u8; 2 * SMALL_LEN + 32 * 32 * 4] =
             include_bytes!("../../../assets/icons/tray.rgba");
-        let pixels = if side == 24 {
-            &TRAY[..SMALL_LEN]
-        } else {
-            &TRAY[SMALL_LEN..]
+        let pixels = match side {
+            24 if origin == Origin::Retina => &TRAY[..SMALL_LEN],
+            24 => &TRAY[SMALL_LEN..2 * SMALL_LEN],
+            _ => &TRAY[2 * SMALL_LEN..],
         };
         for (i, &[r, g, b, a]) in pixels.as_chunks::<4>().0.iter().enumerate() {
             image[(side / 6 + i % width, side / 6 + i / width)] =
@@ -542,8 +556,14 @@ pub(in crate::ui) fn grip(ui: &Ui, top_left: Pos2) {
     });
 }
 
-fn image(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> egui::ColorImage {
-    if let Some(image) = tool_mask(symbol, side, ink, dark) {
+fn image(
+    symbol: Symbol,
+    side: usize,
+    ink: Color32,
+    dark: bool,
+    origin: Origin,
+) -> egui::ColorImage {
+    if let Some(image) = tool_mask(symbol, side, ink, dark, origin) {
         return image;
     }
     if let Some(image) = marker(symbol, side, ink) {
@@ -584,7 +604,7 @@ fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::Colo
         return sign;
     }
     // The disabled variant uses the untinted mask in either theme.
-    let mut sign = image(Symbol::Plus, side, ink, dark && !disabled);
+    let mut sign = image(Symbol::Plus, side, ink, dark && !disabled, Origin::Retina);
     if !add {
         // Continue the horizontal stroke through the intersection.
         let mid = side / 2;
@@ -624,12 +644,13 @@ pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
     let center = (at * scale).round() / scale;
     let side = (24. * scale).round().clamp(12., 120.) as usize;
     let dark = ui.visuals().dark_mode;
-    let key = egui::Id::new(("symbol", symbol, side, ink, dark));
+    let origin = Origin::of(ui, symbol, side);
+    let key = egui::Id::new(("symbol", symbol, side, ink, dark, origin));
     super::bitmap(
         ui,
         Rect::from_center_size(center, vec2(24., 24.)),
         key,
-        || image(symbol, side, ink, dark),
+        || image(symbol, side, ink, dark, origin),
     );
 }
 
@@ -654,23 +675,29 @@ fn disabled_table_minus_keeps_a_single_horizontal_stroke_at_both_scales() {
 
 #[test]
 fn session_field_icons_keep_their_diagonal_and_fine_strokes() {
-    let small = image(Symbol::ResetLabel, 24, Color32::BLACK, false);
+    let small = image(
+        Symbol::ResetLabel,
+        24,
+        Color32::BLACK,
+        false,
+        Origin::Retina,
+    );
     assert_eq!(small[(7, 7)].a(), 33);
     assert_eq!(small[(12, 12)].a(), 62);
-    let large = image(Symbol::ResetLabel, 48, Color32::WHITE, true);
+    let large = image(Symbol::ResetLabel, 48, Color32::WHITE, true, Origin::Retina);
     assert_eq!(large[(24, 24)].a(), 255);
-    let gear = image(Symbol::Settings, 48, Color32::BLACK, false);
+    let gear = image(Symbol::Settings, 48, Color32::BLACK, false, Origin::Retina);
     assert_eq!(gear[(24, 24)].a(), 0);
     assert!(gear.pixels.iter().any(|p| (1..255).contains(&p.a())));
 }
 
 #[test]
 fn small_toolbar_strokes_retain_fractional_coverage() {
-    let find = image(Symbol::Find, 48, Color32::WHITE, true);
+    let find = image(Symbol::Find, 48, Color32::WHITE, true, Origin::Retina);
     assert_eq!(find[(27, 21)].a(), 65);
-    let gear = image(Symbol::Settings, 48, Color32::WHITE, true);
+    let gear = image(Symbol::Settings, 48, Color32::WHITE, true, Origin::Retina);
     assert_eq!(gear[(30, 19)].a(), 81);
-    let compact = image(Symbol::Settings, 24, Color32::WHITE, true);
+    let compact = image(Symbol::Settings, 24, Color32::WHITE, true, Origin::Retina);
     assert_eq!(compact[(12, 8)].a(), 165);
 }
 
@@ -687,7 +714,7 @@ fn filer_controls_keep_their_native_stroke_bounds() {
         (Symbol::Overflow, 48, [15, 18, 32, 30]),
     ] {
         for dark in [false, true] {
-            let icon = image(symbol, size, Color32::WHITE, dark);
+            let icon = image(symbol, size, Color32::WHITE, dark, Origin::Retina);
             let mut actual = [size, size, 0, 0];
             for (i, pixel) in icon.pixels.iter().enumerate() {
                 if pixel.a() != 0 {
@@ -711,38 +738,42 @@ fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
         (Symbol::ConnectDim, 16, 162),
         (Symbol::Connect, 16, 115),
     ] {
-        let image = tool_mask(symbol, 24, Color32::BLACK, false).unwrap();
+        let image = tool_mask(symbol, 24, Color32::BLACK, false, Origin::Retina).unwrap();
         assert_eq!(panel.blend(image[(x, 3)]).r(), value);
     }
 }
 
 #[test]
-fn small_shell_marker_matches_the_turquoise_picker_ink() {
-    let ink = Color32::from_rgb(0, 206, 209);
-    let icon = marker(Symbol::ShellCommand, 24, ink).unwrap();
-    assert_eq!(icon[(13, 7)].to_array(), [0, 33, 34, 41]);
-    assert_eq!(icon[(11, 9)].to_array(), [0, 151, 153, 187]);
-}
-
-#[test]
 fn red_quick_icon_preserves_separate_channel_rounding() {
     for (side, x, y, expected) in [(24, 5, 4, [41, 6, 8, 46]), (48, 11, 9, [183, 26, 32, 203])] {
-        let image = image(Symbol::Tray, side, Color32::from_rgb(230, 33, 41), false);
+        let image = image(
+            Symbol::Tray,
+            side,
+            Color32::from_rgb(230, 33, 41),
+            false,
+            Origin::Retina,
+        );
         assert_eq!(image[(x, y)].to_array(), expected);
     }
 }
 
 #[test]
 fn marker_edges_are_fitted_to_each_native_scale() {
-    let square = image(Symbol::Square, 24, Color32::WHITE, true);
+    let square = image(Symbol::Square, 24, Color32::WHITE, true, Origin::Retina);
     assert_eq!(square[(7, 10)].a(), 4);
     assert_eq!(square[(8, 10)].a(), 255);
-    let circle = image(Symbol::Circle, 48, Color32::WHITE, true);
+    let circle = image(Symbol::Circle, 48, Color32::WHITE, true, Origin::Retina);
     assert_eq!(circle[(22, 15)].a(), 86);
     assert_eq!(circle[(24, 15)].a(), 171);
     assert_eq!(circle[(24, 24)].a(), 255);
     assert_eq!(circle[(15, 15)].a(), 0);
-    let rose = image(Symbol::Circle, 48, Color32::from_rgb(188, 143, 143), true);
+    let rose = image(
+        Symbol::Circle,
+        48,
+        Color32::from_rgb(188, 143, 143),
+        true,
+        Origin::Retina,
+    );
     assert_eq!(rose[(27, 16)].to_array(), [187, 143, 143, 255]);
 }
 
@@ -779,7 +810,6 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Reload,
         Sync,
         Command,
-        ShellCommand,
         New,
         Disconnect,
         DisconnectDim,
@@ -793,7 +823,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         ClearPath,
     ] {
         for size in [24, 36, 48, 72] {
-            let pixels = image(icon, size, Color32::WHITE, true);
+            let pixels = image(icon, size, Color32::WHITE, true, Origin::Retina);
             assert!(pixels.pixels.iter().any(|v| v.a() > 130));
             assert!(pixels.pixels[..size].iter().all(|v| v.a() == 0));
             assert!(
@@ -801,6 +831,98 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
                     .iter()
                     .all(|v| v.a() == 0)
             );
+        }
+    }
+}
+
+#[test]
+fn tools_first_drawn_at_one_x_keep_their_own_strike() {
+    // Canvas positions of the folder pixels that differ between the strikes.
+    let tone = |origin, dark, at| {
+        let (ink, panel) = if dark { (161, 28) } else { (0, 236) };
+        let icon = image(
+            Symbol::FolderArrow,
+            24,
+            Color32::from_gray(ink),
+            dark,
+            origin,
+        );
+        Color32::from_gray(panel).blend(icon[at]).r()
+    };
+    let differing = |dark| {
+        let at = |i| (i % 24, i / 24);
+        (0..24_usize * 24)
+            .filter(|&i| tone(Origin::Native, dark, at(i)) != tone(Origin::Retina, dark, at(i)))
+            .count()
+    };
+    assert_eq!((differing(true), differing(false)), (7, 19));
+
+    egui::__run_test_ui(|ui| {
+        for (symbol, side, expected) in [
+            (Symbol::New, 24, Origin::Native),
+            (Symbol::New, 48, Origin::Retina),
+            (Symbol::New, 24, Origin::Retina),
+            (Symbol::Sync, 24, Origin::Native),
+        ] {
+            assert!(Origin::of(ui, symbol, side) == expected);
+        }
+    });
+}
+
+#[test]
+fn both_one_x_strikes_cover_the_same_pixels() {
+    use Symbol::*;
+    let bounds = |symbol, dark, origin| {
+        let icon = image(symbol, 24, Color32::WHITE, dark, origin);
+        let mut area = [24, 24, 0, 0];
+        for (i, _) in icon.pixels.iter().enumerate().filter(|(_, p)| p.a() > 16) {
+            let (x, y) = (i % 24, i / 24);
+            area = [
+                area[0].min(x),
+                area[1].min(y),
+                area[2].max(x),
+                area[3].max(y),
+            ];
+        }
+        area
+    };
+    for symbol in [
+        Find,
+        Tunnels,
+        Focus,
+        Layout,
+        Settings,
+        Close,
+        Plus,
+        Menu,
+        New,
+        DisconnectDim,
+        ConnectDim,
+        Info,
+        Reload,
+        Chevron,
+        Dots,
+        Disconnect,
+        Connect,
+        CloseTab,
+        Tray,
+        ResetLabel,
+        Up,
+        Sync,
+        ClearPath,
+        FolderArrow,
+        Pin,
+        PinBase,
+        Expand,
+        Restore,
+        OpenSession,
+        Overflow,
+    ] {
+        for dark in [false, true] {
+            let [native, reduced] =
+                [Origin::Native, Origin::Retina].map(|origin| bounds(symbol, dark, origin));
+            let shift = native.iter().zip(reduced).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(shift <= Some(1), "{native:?} {reduced:?}");
         }
     }
 }
