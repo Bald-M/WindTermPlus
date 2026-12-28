@@ -12,6 +12,24 @@ pub(in crate::ui) enum Engine {
 }
 
 impl Engine {
+    /// The provider that an address belongs to, if its mark is known.
+    pub(in crate::ui) fn of(url: &str) -> Option<Self> {
+        let host = url.split_once("://")?.1.split(['/', '?', ':']).next()?;
+        [
+            ("google.com", Self::Google),
+            ("bing.com", Self::Bing),
+            ("github.com", Self::Github),
+            ("stackoverflow.com", Self::Stackoverflow),
+            ("wikipedia.org", Self::Wikipedia),
+            ("duckduckgo.com", Self::DuckDuckGo),
+        ]
+        .into_iter()
+        .find_map(|(domain, engine)| {
+            let rest = host.strip_suffix(domain)?;
+            (rest.is_empty() || rest.ends_with('.')).then_some(engine)
+        })
+    }
+
     // Premultiplied RGBA in enum order, followed by the selected variants.
     // The highlight is applied before reducing the SVG. Tinting the final
     // bitmap instead would also recolor the partially covered edge pixels.

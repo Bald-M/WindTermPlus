@@ -377,11 +377,49 @@ impl Smoke {
                 };
                 Some(names[capture])
             }
-            ("settings", 0) => {
+            // The states of Preferences: a menu, the search engine sheet and other sizes.
+            ("states" | "states-light", step) => {
+                let grip = |to: egui::Vec2| egui::pos2(877., 636.) + to;
+                let button = |pos, pressed| Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                let (small, large) = (egui::vec2(-14., 0.), egui::vec2(98., 65.));
+                match step {
+                    0 => events.push(key(Key::Comma, cmd)),
+                    1 => click(events, 368., 117.),
+                    2 => click(events, 728., 160.),
+                    3 => click(events, 700., 500.),
+                    4 => click(events, 368., 165.),
+                    5 => click(events, 504., 345.),
+                    6 => events.push(Event::Text("Example".into())),
+                    7 => events.push(key(Key::Tab, plain)),
+                    8 => events.push(Event::Text("https://example.test/?q={q}".into())),
+                    9 => click(events, 825., 408.),
+                    10 => click(events, 368., 261.),
+                    11 => events.push(Event::PointerMoved(grip(egui::Vec2::ZERO))),
+                    12 => events.push(button(grip(egui::Vec2::ZERO), true)),
+                    13 => events.push(Event::PointerMoved(grip(small))),
+                    14 => events.push(Event::PointerMoved(grip(large))),
+                    _ => events.push(button(grip(large), false)),
+                }
+                match step {
+                    2 => Some("combo-open"),
+                    5 => Some("sheet"),
+                    8 => Some("sheet-filled"),
+                    9 => Some("sheet-added"),
+                    13 => Some("small"),
+                    14 => Some("large"),
+                    _ => None,
+                }
+            }
+            ("settings" | "settings-light" | "settings-zh", 0) => {
                 events.push(key(Key::Comma, cmd));
                 Some("preferences-dark")
             }
-            ("settings", n) => {
+            ("settings" | "settings-light" | "settings-zh", n) => {
                 let name = [
                     "preferences-dark",
                     "appearance-dark",
@@ -924,7 +962,8 @@ impl eframe::App for Smoke {
                 "defaults" => 9,
                 "white" => 17,
                 "mixed" => 3,
-                "settings" => 20,
+                "settings" | "settings-light" | "settings-zh" => 20,
+                "states" | "states-light" => 16,
                 "engines" | "engines-light" => 9,
                 "advanced" => 21,
                 "edit" => 10,
@@ -1081,6 +1120,10 @@ fn main() -> eframe::Result {
     if matches!(
         scenario.as_str(),
         "settings"
+            | "settings-light"
+            | "settings-zh"
+            | "states"
+            | "states-light"
             | "engines"
             | "engines-light"
             | "buttons"
@@ -1103,11 +1146,19 @@ fn main() -> eframe::Result {
         }
         if matches!(
             scenario.as_str(),
-            "white" | "buttons-light" | "engines-light" | "protocols-light"
+            "white"
+                | "buttons-light"
+                | "engines-light"
+                | "protocols-light"
+                | "settings-light"
+                | "states-light"
         ) {
             cfg.theme = Theme::Light;
         } else if scenario == "mixed" {
             cfg.theme = Theme::BlackAndWhite;
+        }
+        if scenario == "settings-zh" {
+            cfg.language = windterm_plus::Language::SimplifiedChinese;
         }
         if scenario != "reference" {
             cfg.start_dir.clear();
@@ -1144,6 +1195,10 @@ fn main() -> eframe::Result {
     } else if matches!(
         scenario.as_str(),
         "settings"
+            | "settings-light"
+            | "settings-zh"
+            | "states"
+            | "states-light"
             | "engines"
             | "engines-light"
             | "buttons"

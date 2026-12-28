@@ -112,7 +112,7 @@ impl TerminalApp {
             .desk
             .active()
             .and_then(|pane| pane.session.as_ref().ok())
-            && (changed || enter || prev || next || all)
+            && ((changed && self.cfg.interface.incremental_search) || enter || prev || next || all)
         {
             let mut pattern = if search.regex {
                 search.query.clone()

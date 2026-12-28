@@ -95,7 +95,15 @@ pub(super) fn draw(
             .filter(|n| *n > 0 && *n <= m.cols)
         {
             let x = m.area.left() + column as f32 * m.cell.x;
-            paint.vline(x, rect.y_range(), Stroke::new(0.5_f32, p.line));
+            match display.preferences.marker_style {
+                crate::MarkerStyle::Line => {
+                    paint.vline(x, rect.y_range(), Stroke::new(0.5_f32, p.line));
+                }
+                crate::MarkerStyle::Background => {
+                    let column = Rect::from_x_y_ranges(x..=x + m.cell.x, rect.y_range());
+                    paint.rect_filled(column, 0., p.canvas.lerp_to_gamma(p.text, 0.12));
+                }
+            }
         }
     }
     let mut skip_to = 0;

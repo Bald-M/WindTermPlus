@@ -57,6 +57,8 @@ pub(super) enum Command {
     SelectAll,
     Clear,
     Zoom(i8),
+    /// Open the selected text in one of the search engines from Preferences.
+    SearchOnline(usize),
     Quit,
 }
 
@@ -136,8 +138,10 @@ fn other_keys(label: &str) -> String {
     })
 }
 
+pub(super) const LARGE_PASTE: usize = 4096;
+
 pub(super) fn review_paste(text: &str) -> bool {
-    text.contains(['\r', '\n']) || text.len() > 4096
+    text.contains(['\r', '\n']) || text.len() > LARGE_PASTE
 }
 impl TerminalApp {
     pub(super) fn run(&mut self, ctx: &Context, cmd: Command) {
@@ -411,10 +415,11 @@ impl TerminalApp {
             }
             Help => self.dialog = Some(Dialog::Help),
             Settings => {
+                dialogs::reset_engines(ctx);
                 self.dialog = Some(Dialog::Preferences {
                     page: Default::default(),
                     window: dialogs::PanelSize::preferences(self.cfg.language),
-                    draft: self.cfg.clone(),
+                    draft: Box::new(self.cfg.clone()),
                     error: String::new(),
                     assistant: Box::new(dialogs::AssistantForm::new(self.assistant.vault.clone())),
                 })
@@ -448,12 +453,20 @@ impl TerminalApp {
                     s.clear_history();
                 }
             }
+            SearchOnline(index) => {
+                if let Some(text) = self.active().and_then(Session::copy)
+                    && let Some(engine) = self.cfg.search_engines.get(index)
+                    && let Some(url) = engine.query(&text)
+                {
+                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
             Zoom(delta) => {
                 let mut cfg = self.cfg.clone();
                 cfg.font_size = if delta == 0 {
-                    crate::settings::Settings::default().font_size
+                    cfg.interface.font_base()
                 } else {
-                    (cfg.font_size + delta as f32).clamp(10., 32.)
+                    (cfg.font_size + delta as f32).clamp(6., 72.)
                 };
                 if let Err(e) = self.save(ctx, cfg) {
                     self.notify(e);
@@ -467,8 +480,35 @@ impl TerminalApp {
         ctx.request_repaint();
     }
 
+    /// Keep the local shells of this window for the next start.
+    fn remember_shells(&self) {
+        let Some(path) = &self.path else { return };
+        if !self.cfg.interface.restore_shells {
+            return;
+        }
+        let mut next = self.cfg.clone();
+        next.interface.last_shells = self
+            .desk
+            .tabs
+            .iter()
+            .filter(|tab| tab.group == Group::Main)
+            .flat_map(|tab| tab.root.ids())
+            .filter_map(|id| match self.desk.panes[&id].target {
+                Target::Local(shell, ..) => Some(shell),
+                Target::Remote(..) => None,
+            })
+            .take(crate::Interface::MAX_LAST_SHELLS)
+            .collect();
+        if next != self.cfg
+            && let Err(e) = Settings::create(path).and_then(|()| next.save_changes(path, &self.cfg))
+        {
+            eprintln!("{}", e.text(self.cfg.language));
+        }
+    }
+
     pub(super) fn quit(&mut self, ctx: &Context) {
         self.quitting = true;
+        self.remember_shells();
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 }

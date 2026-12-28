@@ -266,5 +266,6 @@ mod session;
 mod terminal;
 mod transport;
 pub(in crate::ui) use assistant::AssistantForm;
-pub(super) use preferences::preferences;
+pub(in crate::ui) use preferences::reset_engines;
+pub(super) use preferences::{Commands, editing_engine, preferences};
 pub(super) use session::connection;

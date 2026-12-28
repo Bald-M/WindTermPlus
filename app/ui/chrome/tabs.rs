@@ -40,6 +40,35 @@ fn selected_tab(ui: &Ui, p: Palette, r: Rect, dock: bool, dimmed: bool) {
     );
 }
 
+#[test]
+fn tab_names_are_shortened_where_preferences_say() {
+    use crate::Elide::*;
+    for (mode, expected) in [
+        (None, "1.production-server"),
+        (Left, "…n-server"),
+        (Middle, "1.pr…rver"),
+        (Right, "1.produc…"),
+    ] {
+        assert_eq!(elide("1.production-server", 9, mode), expected, "{mode:?}");
+    }
+    assert_eq!(elide("会话名称", 6, Middle), "会…称");
+    assert_eq!(elide("short", 5, Middle), "short");
+}
+
+/// The tab under the pointer, and since when it waits to be activated.
+#[derive(Clone)]
+struct Hover {
+    pane: u64,
+    since: Option<f64>,
+}
+
+impl Hover {
+    fn new(pane: u64, now: f64, moved: bool) -> Self {
+        let since = moved.then_some(now);
+        Self { pane, since }
+    }
+}
+
 impl TerminalApp {
     pub(super) fn session_items(&self, ui: &mut Ui, pending: &mut Option<Command>) {
         let lang = self.cfg.language;
@@ -142,7 +171,9 @@ impl TerminalApp {
         };
         if !self.docks.layout.toolbar
             || rect.height()
-                < toolbar_height + footer_height + screen::row_height(self.cfg.font_size)
+                < toolbar_height
+                    + footer_height
+                    + screen::row_height(self.cfg.font_size, self.cfg.interface.line_spacing)
             || rect.width() < 210.
         {
             return;
@@ -391,25 +422,34 @@ impl TerminalApp {
                         } else {
                             target_icon(ui, at, &pane.target);
                         }
-                        clipped(
-                            ui,
-                            Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.))
-                                .translate(vec2(0., label_y)),
-                            &label,
-                            12.,
-                            if !pane.live() {
-                                p.amber
-                            } else if hover {
-                                p.accent
-                            } else {
-                                p.text
-                            },
-                        );
+                        let columns = ((r.width() - 50.) / theme::UI_ADVANCE) as usize;
+                        let area = Rect::from_min_max(r.min + vec2(27., 0.), r.max - vec2(23., 0.))
+                            .translate(vec2(0., label_y));
+                        let ink = if !pane.live() {
+                            p.amber
+                        } else if hover {
+                            p.accent
+                        } else {
+                            p.text
+                        };
+                        let mode = self.cfg.interface.elide;
+                        if mode == crate::Elide::None {
+                            ui.painter_at(area).text(
+                                area.left_center(),
+                                egui::Align2::LEFT_CENTER,
+                                &label,
+                                egui::FontId::proportional(12.),
+                                ink,
+                            );
+                        } else {
+                            clipped(ui, area, &elide(&label, columns, mode), 12., ink);
+                        }
                         let main = hit(ui, r.with_max_x(r.right() - 22.), &label);
 
                         let tab_action = |action| match action {
                             crate::TabAction::Rename => Some(Command::Rename(id)),
                             crate::TabAction::Close => Some(Command::Close(id, close_tab)),
+                            crate::TabAction::Duplicate => Some(Command::Duplicate(id)),
                             crate::TabAction::None => None,
                         };
                         if double_click(&main, id) {
@@ -418,18 +458,27 @@ impl TerminalApp {
                             *pending = Some(Command::Focus(id));
                         } else if main.middle_clicked() {
                             *pending = tab_action(self.cfg.interface.middle_click);
+                        } else if main.secondary_clicked() {
+                            *pending = tab_action(self.cfg.interface.right_click);
+                        } else if self.hover_opens(ui, &main, id, selected) {
+                            *pending = Some(Command::Focus(id));
                         }
                         let title = pane
                             .session
                             .as_ref()
                             .map(|s| s.title.as_str())
                             .unwrap_or_default();
-                        main.on_hover_text(crate::language::local_format!(
-                            lang,
-                            "{name}  {title}\nRight-click for more options.",
-                            "{name}  {title}\n右键查看更多"
-                        ))
-                        .context_menu(|ui| {
+                        let menu_opens = self.cfg.interface.right_click == crate::TabAction::None;
+                        let main = main.on_hover_text(if menu_opens {
+                            crate::language::local_format!(
+                                lang,
+                                "{name}  {title}\nRight-click for more options.",
+                                "{name}  {title}\n右键查看更多"
+                            )
+                        } else {
+                            format!("{name}  {title}")
+                        });
+                        let menu = |ui: &mut Ui| {
                             menu_items(
                                 ui,
                                 pending,
@@ -445,7 +494,10 @@ impl TerminalApp {
                                     ),
                                 ],
                             );
-                        });
+                        };
+                        if menu_opens {
+                            main.context_menu(menu);
+                        }
                         if (selected || hover)
                             && tool(
                                 ui,
@@ -470,6 +522,45 @@ impl TerminalApp {
                     }
                 });
             });
+    }
+
+    /// A pointer that moved onto a tab and rests there activates it once, but not
+    /// while something else is open. A tab that comes under a still pointer, or that
+    /// was left by the keyboard, stays as it is until the pointer returns.
+    fn hover_opens(&self, ui: &Ui, tab: &egui::Response, pane: u64, selected: bool) -> bool {
+        let delay = self.cfg.interface.hover_tab;
+        let id = egui::Id::new("tab-hover");
+        let ctx = ui.ctx();
+        if delay <= 0. || !tab.hovered() || self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
+            ctx.data_mut(|d| {
+                if d.get_temp::<Hover>(id).is_some_and(|h| h.pane == pane) {
+                    d.remove::<Hover>(id);
+                }
+            });
+            return false;
+        }
+        let (now, moved) = ui.input(|i| {
+            let moves = |e: &egui::Event| matches!(e, egui::Event::PointerMoved(_));
+            (i.time, i.events.iter().any(moves))
+        });
+        let left = ctx.data_mut(|d| {
+            let hover = d.get_temp_mut_or_insert_with(id, || Hover::new(pane, now, moved));
+            if hover.pane != pane {
+                *hover = Hover::new(pane, now, moved);
+            }
+            if selected {
+                hover.since = None;
+            }
+            let left = hover.since.map(|since| f64::from(delay) - (now - since))?;
+            if left <= 0. {
+                hover.since = None;
+            }
+            Some(left)
+        });
+        if let Some(left) = left.filter(|left| *left > 0.) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(0.1)));
+        }
+        left.is_some_and(|left| left <= 0.)
     }
 
     fn toolbar(

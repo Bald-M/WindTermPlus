@@ -234,7 +234,7 @@ impl AssistantForm {
                 cfg.model.clear();
             }
         }
-        s.caption(12., 111.5, l.pick("&Base URL:", "Base URL:"));
+        s.caption(12., 111.5, l.pick("&Base URL:", "接口地址:"));
         s.edit(
             s.pref(left, 100.),
             &mut cfg.base_url,
@@ -527,7 +527,7 @@ fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {
         974.,
         l.pick(
             "Load shell integration in new local tabs",
-            "新建本地终端时加载 Shell Integration",
+            "新建本地终端时加载 Shell 集成",
         ),
         &mut cfg.shell_integration,
     );

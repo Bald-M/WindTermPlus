@@ -11,7 +11,7 @@ use egui::{
     Align, Align2, Button, Frame, Layout, Margin, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as ico;
-pub(super) use forms::{AssistantForm, ConnectionForm, Page};
+pub(super) use forms::{AssistantForm, ConnectionForm, Page, reset_engines};
 pub(super) use panel::PanelSize;
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
@@ -381,7 +381,12 @@ impl TerminalApp {
                         mode: SessionEdit::New,
                         ..
                     } => form.window.resize(ui, bounds),
-                    Dialog::Preferences { window, .. } => window.resize(ui, bounds),
+                    Dialog::Preferences { window, .. } => {
+                        window.resize(ui, bounds);
+                        if forms::editing_engine(ctx) {
+                            panel::dim(ui, bounds);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -451,6 +456,7 @@ impl TerminalApp {
                 protocol: template.protocol,
                 description: template.description,
                 local: form.local_options.clone(),
+                other: std::mem::take(&mut cfg.session_defaults.other),
             };
             return self.save(ctx, cfg);
         }
@@ -591,16 +597,20 @@ impl TerminalApp {
                         draft.ai.clone(),
                     )
                 });
+                let mut commands = forms::Commands {
+                    saved: self.saved_commands(),
+                    clear: false,
+                };
                 forms::preferences(
                     ui,
-                    p,
                     draft,
                     page,
                     error,
                     assistant,
+                    &mut commands,
                     window.visible(ctx.content_rect().size()),
                 );
-                let changed = *draft != self.cfg || assistant.has_key();
+                let changed = **draft != self.cfg || assistant.has_key();
                 if failed.is_some_and(|(dir, alias, cols, ai)| {
                     !changed
                         || dir != draft.start_dir
@@ -610,6 +620,11 @@ impl TerminalApp {
                 }) {
                     error.clear();
                     ctx.request_repaint();
+                }
+                if commands.clear
+                    && let Err(e) = self.clear_saved_commands()
+                {
+                    *error = e.text(lang);
                 }
                 warning(ui, p, error);
                 let (footer, _) =
@@ -643,6 +658,26 @@ impl TerminalApp {
                         lang.pick("Local Shell...", "本地终端…")
                     };
                     let local = footer.with_max_x(footer.left() + 116.);
+                    let defaults_button = egui::Rect::from_min_size(
+                        local.right_top() + vec2(6., 0.),
+                        vec2(130., 24.),
+                    );
+                    if controls::button(
+                        ui,
+                        p,
+                        defaults_button,
+                        lang.pick("Restore Defaults", "恢复默认设置"),
+                        false,
+                        true,
+                    )
+                    .on_hover_text(lang.pick(
+                        "Sessions and their defaults, including the proxy and the wrap mode, the language and the AI assistant keep their settings. Nothing changes until you apply.",
+                        "会话及其默认设置（包括代理和换行模式）、语言和 AI 助手的设置保持不变。应用设置后才会生效。",
+                    ))
+                    .clicked()
+                    {
+                        draft.restore_defaults();
+                    }
                     if controls::button(ui, p, local, title, false, true).clicked() {
                         *page = if defaults {
                             Page::General
@@ -668,7 +703,7 @@ impl TerminalApp {
                 match assistant.saved() {
                     Some(Ok(settings)) => {
                         // Keep the window open for edits made in the meantime.
-                        let current = settings == *draft;
+                        let current = settings == **draft;
                         match self.save(ctx, settings) {
                             Ok(()) if current => ui.close(),
                             Ok(()) => (),
@@ -731,7 +766,7 @@ impl TerminalApp {
                     if assistant.is_busy() {
                         return;
                     }
-                    match self.save(ctx, draft.clone()) {
+                    match self.save(ctx, Settings::clone(draft)) {
                         Ok(()) => ui.close(),
                         Err(e) => *error = e,
                     }

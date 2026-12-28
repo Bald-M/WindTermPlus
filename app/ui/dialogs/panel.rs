@@ -8,6 +8,8 @@ const RADIUS: f32 = 12.;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Style {
     Preferences,
+    /// A sheet over another panel, which cannot be resized.
+    Nested,
     Window,
     Sheet,
     Outlined,
@@ -60,7 +62,7 @@ impl Style {
         match self {
             Self::Window => Edge::Plain,
             Self::Outlined => Edge::Outlined,
-            Self::Preferences | Self::Sheet => {
+            Self::Preferences | Self::Nested | Self::Sheet => {
                 let p = Palette::new(ui.visuals().dark_mode);
                 Edge::Dimmed(dimmed_tones(p, ui.ctx().pixels_per_point()))
             }
@@ -337,7 +339,7 @@ fn strip(ui: &Ui, rect: Rect, fill: Color32, edges: [Edge; 2], bottom: bool) -> 
 // frame underneath the translucent boundary.
 pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Shape {
     let edge = style.edge(ui);
-    let top = if style == Style::Preferences {
+    let top = if matches!(style, Style::Preferences | Style::Nested) {
         edge
     } else {
         Edge::Open
@@ -446,6 +448,13 @@ impl PanelSize {
             self.expanded = false;
             ui.ctx().request_repaint();
         }
+    }
+}
+
+/// Dim a panel in the same way as the window behind it.
+pub(super) fn dim(ui: &Ui, rect: Rect) {
+    for color in backdrop(ui.ctx().pixels_per_point()) {
+        ui.painter().rect_filled(rect, 8.5, color);
     }
 }
 

@@ -738,7 +738,7 @@ fn undo_cannot_copy_an_identity_path_from_a_different_platform() {
 #[test]
 fn light_order_list_distinguishes_hover_from_selection() {
     let (ctx, mut app) = desk_without_shell(crate::Language::English);
-    theme::setup(&ctx, crate::Theme::Light);
+    app.cfg.theme = crate::Theme::Light;
     app.run(&ctx, Command::Connect);
     click_label(&ctx, &mut app, "Ciphers");
     let frame = window_frame(&ctx, &mut app, vec![]);

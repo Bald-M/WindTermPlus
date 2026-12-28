@@ -394,11 +394,29 @@ impl<'a> Sheet<'a> {
         } else {
             r
         };
-        self.ui.painter().rect_filled(r, 0., self.p.inactive_tab);
+        self.disabled_background(r);
         if arrow {
             self.arrow(r);
         }
-        clipped(self.ui, r.shrink2(vec2(5., 0.)), contents, 12., self.p.text);
+        let (inset, ink) = if self.p.dark {
+            (5., self.p.text)
+        } else {
+            (3., disabled_text(self.p))
+        };
+        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
+        self.explain(r, tip);
+    }
+    pub fn inactive_number(&mut self, r: Rect, contents: &str, tip: &str) {
+        let (inset, ink) = if self.p.dark {
+            self.disabled_background(r.shrink2(vec2(0., 1.)));
+            self.arrows(r.with_max_x(r.right() + 1.));
+            (4., self.p.text)
+        } else {
+            self.disabled_background(r);
+            self.arrows(r);
+            (5., disabled_text(self.p))
+        };
+        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
         self.explain(r, tip);
     }
     fn disabled_background(&self, r: Rect) {
@@ -481,16 +499,17 @@ impl<'a> Sheet<'a> {
         step: f32,
         suffix: &str,
     ) {
-        self.number_box(r, value, range, step, suffix, false);
+        self.number_or(r, value, range, step, suffix, "");
     }
-    pub fn number_box(
+    /// A number whose smallest value is shown as a word, if `special` is not empty.
+    pub fn number_or(
         &mut self,
         r: Rect,
         value: &mut f32,
         range: std::ops::RangeInclusive<f32>,
         step: f32,
         suffix: &str,
-        filled: bool,
+        special: &'static str,
     ) {
         let digits = if step < 0.1 {
             2
@@ -499,36 +518,37 @@ impl<'a> Sheet<'a> {
         } else {
             0
         };
-        let inset = if filled {
-            self.ui
-                .painter()
-                .rect_filled(r.shrink2(vec2(0., 1.)), 0., self.p.inactive_tab);
-            4.
-        } else {
-            self.field_background(r);
-            outline(self.ui, r, self.p.line);
-            5.
-        };
-        let field = r.with_max_x(r.right() - 16.).shrink2(vec2(inset, 1.));
+        self.field_background(r);
+        outline(self.ui, r, self.p.line);
+        let field = r.with_max_x(r.right() - 16.).shrink2(vec2(5., 1.));
+        let least = *range.start();
+        let is_special = !special.is_empty() && *value <= least;
         self.ui
             .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                 ui.spacing_mut().button_padding = egui::Vec2::ZERO;
                 ui.spacing_mut().interact_size = vec2(0., field.height());
-                ui.add(
-                    egui::DragValue::new(value)
-                        .range(range.clone())
-                        .speed(step * 0.5)
-                        .fixed_decimals(digits)
-                        .suffix(suffix),
-                );
+                let mut number = egui::DragValue::new(value)
+                    .range(range.clone())
+                    .speed(step * 0.5)
+                    .fixed_decimals(digits);
+                if is_special {
+                    number = number
+                        .custom_formatter(|_, _| special.into())
+                        .custom_parser(move |typed| {
+                            typed
+                                .trim()
+                                .parse()
+                                .ok()
+                                .or_else(|| (typed == special).then_some(f64::from(least)))
+                        });
+                } else {
+                    number = number.suffix(suffix);
+                }
+                ui.add(number);
             });
-        self.arrows(if filled {
-            r.with_max_x(r.right() + 1.)
-        } else {
-            r
-        });
+        self.arrows(r);
         for (i, d) in [step, -step].into_iter().enumerate() {
             let hitbox =
                 Rect::from_min_size(r.right_top() + vec2(-17., i as f32 * 12.), vec2(16., 12.));
@@ -574,9 +594,14 @@ impl Sheet<'_> {
         let height = row_height * names.len() as f32 + 2.;
         let top = (r.top() - current as f32 * row_height)
             .clamp(screen.top(), (screen.bottom() - height).max(screen.top()));
-        let frame = Frame::NONE
-            .fill(self.p.canvas)
-            .stroke(Stroke::new(1_f32, self.p.line));
+        let frame = Frame::NONE.fill(self.p.canvas).stroke(Stroke::new(
+            1_f32,
+            if self.p.dark {
+                self.p.line
+            } else {
+                Color32::from_gray(137)
+            },
+        ));
         egui::Popup::menu(&response)
             .anchor(pos2(r.left(), top))
             .align(egui::RectAlign::BOTTOM_START)
@@ -586,27 +611,34 @@ impl Sheet<'_> {
             .show(|ui| {
                 ui.set_width((r.width() - 2.).max(30.));
                 ui.spacing_mut().item_spacing.y = 0.;
+                // Only one row is highlighted. The pointer takes over from the choice.
+                let list = Rect::from_min_size(
+                    ui.next_widget_position(),
+                    vec2(ui.available_width(), height - 2.),
+                );
+                let pointed = ui.rect_contains_pointer(list);
                 for (i, name) in names.iter().enumerate() {
                     let (row, _) = ui.allocate_exact_size(
                         vec2(ui.available_width(), row_height),
                         Sense::hover(),
                     );
                     let item = hit(ui, row, name);
-                    let hot = item.hovered() || item.has_focus();
-                    if hot || i == current {
-                        ui.painter().rect_filled(
-                            row,
-                            0.,
-                            if hot { self.p.accent } else { self.p.selected },
-                        );
+                    let fill = if item.hovered() {
+                        Some(self.p.selected)
+                    } else if item.has_focus() || (i == current && !pointed) {
+                        Some(self.p.focused_selection())
+                    } else {
+                        None
+                    };
+                    if let Some(fill) = fill {
+                        ui.painter().rect_filled(row, 0., fill);
                     }
-                    clipped(
-                        ui,
-                        row.shrink2(vec2(5., 0.)),
-                        name,
-                        12.,
-                        if hot { self.p.on_accent } else { self.p.text },
-                    );
+                    let ink = if fill.is_some() {
+                        self.p.tree_ink()
+                    } else {
+                        self.p.text
+                    };
+                    clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., ink);
                     if item.clicked() {
                         selection = Some(i);
                         ui.close();
