@@ -231,14 +231,12 @@ fn columns(
                         selected,
                     );
                 }
-                text(
-                    ui,
-                    item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.),
-                    Align2::LEFT_CENTER,
-                    label,
-                    12.,
-                    if p.dark { p.text } else { theme::hex(0x444444) },
-                );
+                let at = item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.);
+                if !p.dark && (item.hovered() || (selected && !in_fields)) {
+                    highlighted_label(ui, item.rect.with_min_x(at.x), label, p.tree_ink());
+                } else {
+                    text(ui, at, Align2::LEFT_CENTER, label, 12., p.tree_ink());
+                }
                 if item.clicked() {
                     *page = id;
                 }

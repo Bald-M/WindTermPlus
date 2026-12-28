@@ -326,6 +326,7 @@ pub(super) struct NativeText {
     pub(super) terminal_size: f32,
     atlases: Vec<(usize, Option<TextureHandle>)>,
     label_alpha: Vec<u8>,
+    highlight: Option<TextureHandle>,
 }
 
 impl NativeText {
@@ -358,17 +359,24 @@ impl NativeText {
         {
             return None;
         }
-        let color = t
-            .override_text_color
-            .unwrap_or(if format.color == Color32::PLACEHOLDER {
-                t.fallback_color
-            } else {
-                format.color
-            });
-        let tints = tints(px);
-        let tone = tints.iter().position(|&v| color == v).unwrap_or(0);
-        let rows = (ROWS * tints.len()) as f32;
-        let color = if tone != 0 { Color32::WHITE } else { color };
+        let uncolored = format.color == Color32::PLACEHOLDER && t.override_text_color.is_none();
+        let color = if uncolored {
+            t.fallback_color
+        } else {
+            t.override_text_color.unwrap_or(format.color)
+        };
+        let (atlas, tone, rows, color) = if uncolored
+            && size == 12.
+            && color == super::theme::Palette::new(false).tree_ink()
+            && let Some(highlight) = &self.highlight
+        {
+            (highlight, 0, ROWS as f32, Color32::WHITE)
+        } else {
+            let tints = tints(px);
+            let tone = tints.iter().position(|&v| color == v).unwrap_or(0);
+            let color = if tone != 0 { Color32::WHITE } else { color };
+            (atlas, tone, (ROWS * tints.len()) as f32, color)
+        };
         let mut mesh = Mesh::with_texture(atlas.id());
         mesh.reserve_vertices(row.glyphs.len() * 4);
         mesh.reserve_triangles(row.glyphs.len() * 2);
@@ -451,11 +459,13 @@ impl egui::Plugin for NativeText {
             self.dark = dark;
             self.atlases.clear();
             self.label_alpha.clear();
+            self.highlight = None;
         }
         if ctx.input(|i| i.viewport().native_pixels_per_point.is_none())
             || !matches!(self.scale, 1. | 2.)
         {
             self.atlases.clear();
+            self.highlight = None;
             return;
         }
         let sizes = [12., 13., self.terminal_size].map(|size| (size * self.scale).round() as usize);
@@ -465,6 +475,23 @@ impl egui::Plugin for NativeText {
                 let texture = rasterize(px, dark).map(|pixels| {
                     if px == sizes[0] {
                         self.label_alpha = label_alpha(&pixels, px);
+                        if !dark {
+                            // The active row has a different rounding boundary
+                            // from the panel. Premultiply before the GPU blend.
+                            // A ninth plane in the 2× atlas would exceed 2048 px.
+                            let ink = super::theme::Palette::new(false).tree_ink();
+                            let glyphs = self
+                                .label_alpha
+                                .iter()
+                                .map(|&a| ink.gamma_multiply_u8(a))
+                                .collect();
+                            let size = [pixels.width(), ROWS * px * 3 / 2];
+                            self.highlight = Some(ctx.load_texture(
+                                "Roboto Mono selection",
+                                ColorImage::new(size, glyphs),
+                                TextureOptions::NEAREST,
+                            ));
+                        }
                     }
                     ctx.load_texture("Roboto Mono", pixels, TextureOptions::NEAREST)
                 });
@@ -546,6 +573,54 @@ fn the_log_size_and_elided_labels_have_their_own_glyphs() {
         }
     }
     assert_ne!(glyph_index('…'), glyph_index('∞'));
+}
+
+#[test]
+fn highlighted_text_preserves_the_glyph_mask_for_the_row_color() {
+    use egui::{RawInput, ViewportId};
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Light);
+    for px in [24, 12] {
+        let mut raw = RawInput::default();
+        raw.viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(px as f32 / 12.);
+        let ink = super::theme::Palette::new(false).tree_ink();
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let rect = Rect::from_min_size(pos2(22., 34.), vec2(180., 24.));
+                super::widgets::highlighted_label(ui, rect, "Authentication", ink);
+            });
+        });
+        let mesh = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.vertices.len() == "Authentication".len() * 4 => Some(m),
+                _ => None,
+            })
+            .expect("native selection text");
+        let (_, texture) = out
+            .textures_delta
+            .set
+            .iter()
+            .find(|(id, _)| *id == mesh.texture_id)
+            .expect("selection atlas");
+        let egui::ImageData::Color(image) = &texture.image;
+        // Alpha 47 must yield 170 on a focused row. Reusing the panel's
+        // preblended ink gives 169, and tinting a white mask loses precision.
+        assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
+        assert_eq!(image.size, [px * COLS, px * 3 / 2 * ROWS]);
+        let glyphs = rasterize(px, false).unwrap();
+        for (mask, pixel) in glyphs.pixels.iter().zip(&image.pixels) {
+            for bg in [192, 207, 217] {
+                let expected = super::theme::attenuate(68, mask.a())
+                    + super::theme::attenuate(bg, 255 - mask.a());
+                assert_eq!(Color32::from_gray(bg).blend(*pixel).r(), expected);
+            }
+        }
+    }
 }
 
 #[test]

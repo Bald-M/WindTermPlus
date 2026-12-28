@@ -77,18 +77,17 @@ fn engines(s: &mut Sheet<'_>) {
             rule,
         );
         provider.paint(s.ui, row.left_center() + vec2(13., 0.), i == selected);
-        let ink = if !s.p.dark && i == selected {
-            egui::Color32::from_gray(68)
-        } else {
-            s.p.text
+        let cell_label = |cell, value: &str| {
+            if !s.p.dark && i == selected {
+                highlighted_label(s.ui, cell, value, s.p.tree_ink());
+            } else {
+                clipped(s.ui, cell, value, 12., s.p.text);
+            }
         };
-        clipped(
-            s.ui,
+        cell_label(
             row.with_min_x(row.left() + 27.)
                 .with_max_x(table.left() + edge),
             name,
-            12.,
-            ink,
         );
         let query = row
             .with_min_x(table.left() + edge + 6.)
@@ -103,7 +102,7 @@ fn engines(s: &mut Sheet<'_>) {
         } else {
             url
         };
-        clipped(s.ui, query, label, 12., ink);
+        cell_label(query, label);
     }
     for x in [edge, s.width() - 2.] {
         let line = Rect::from_min_size(s.at(x, 52.), vec2(hairline, 20. * rows - 1. + hairline));

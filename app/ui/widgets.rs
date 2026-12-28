@@ -62,6 +62,16 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
 }
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
+    clipped_label(ui, rect, label, size, color, color);
+}
+
+/// Keep the glyph coverage independent of the surrounding panel's ink
+/// when drawing a label on an active selection.
+pub(super) fn highlighted_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) {
+    clipped_label(ui, rect, label, 12., Color32::PLACEHOLDER, ink);
+}
+
+fn clipped_label(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32, fallback: Color32) {
     let mut job =
         egui::text::LayoutJob::simple_singleline(label.into(), FontId::proportional(size), color);
     job.wrap.max_width = rect.width().max(0.);
@@ -71,7 +81,7 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
     ui.painter_at(rect).galley(
         pos2(rect.left(), rect.center().y - galley.size().y / 2.),
         galley,
-        color,
+        fallback,
     );
 }
 
