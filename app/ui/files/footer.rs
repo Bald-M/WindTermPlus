@@ -138,6 +138,53 @@ mod tests {
     }
 
     #[test]
+    fn narrow_filer_keeps_both_hidden_actions_in_the_overflow_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("example"), "data").unwrap();
+        let files = Files {
+            entries: list(dir.path(), false).unwrap(),
+            selected: Some(0),
+            total_size: 4,
+            ..Default::default()
+        };
+        let foot = Rect::from_min_size(egui::pos2(10., 10.), vec2(193., 30.));
+        for (name, expected) in [
+            ("Copy Directory Path", Action::Copy),
+            ("Go to Session Directory", Action::Home),
+        ] {
+            let ctx = egui::Context::default();
+            let frame = |click: Option<egui::Pos2>| {
+                let raw = click
+                    .map(|pos| pointer_input(pos, true))
+                    .unwrap_or_default();
+                let mut action = None;
+                let out = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = files.footer(ui, Palette::new(true), foot);
+                    });
+                });
+                (out, action)
+            };
+            frame(None);
+            frame(Some(foot.right_center() - vec2(8., 1.)));
+            frame(None);
+            let (menu, _) = frame(None);
+            let at = menu
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect(name);
+            assert!(frame(Some(at)).1 == Some(expected), "{name}");
+            assert!(!egui::Popup::is_any_open(&ctx));
+        }
+    }
+
+    #[test]
     fn the_overflow_menu_reserves_space_for_the_first_tool_and_the_file_count() {
         let width = theme::ui_width("1/16 items 4 Bytes/64 Bytes");
         assert_eq!(toolbar(193., theme::ui_width("0 items")), (125., 3));

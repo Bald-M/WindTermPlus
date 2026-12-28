@@ -274,7 +274,7 @@ impl Files {
 
 #[test]
 fn file_selection_follows_clicks_and_focus_instead_of_pointer_motion() {
-    use egui::{Event, Modifiers, PointerButton, pos2};
+    use egui::pos2;
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("sample.txt"), "test").unwrap();
     for dark in [true, false] {
@@ -287,19 +287,7 @@ fn file_selection_follows_clicks_and_focus_instead_of_pointer_motion() {
         let table = Rect::from_min_size(pos2(16., 16.), vec2(712., 160.));
         let at = pos2(124., 49.);
         let mut frame = |pos, click| {
-            let mut raw = egui::RawInput::default();
-            raw.events.push(Event::PointerMoved(pos));
-            if click {
-                for pressed in [true, false] {
-                    raw.events.push(Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    });
-                }
-            }
-            let output = ctx.run(raw, |ctx| {
+            let output = ctx.run(pointer_input(pos, click), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     files.table(ui, p, table);
                 });

@@ -449,6 +449,23 @@ impl TerminalApp {
 }
 
 #[cfg(test)]
+fn pointer_input(pos: egui::Pos2, click: bool) -> egui::RawInput {
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::PointerMoved(pos));
+    if click {
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+    raw
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
