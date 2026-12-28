@@ -124,6 +124,12 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
 
 /// The contents of a field. Like the original's, it never joins ligatures.
 pub fn field_text(ui: &Ui, rect: Rect, contents: &str, color: Color32) {
+    // egui rounds advances to whole pixels, which fits an extra letter at 1x.
+    let short = (theme::ui_width(contents) > rect.width()).then(|| {
+        let columns = (rect.width() / theme::UI_ADVANCE) as usize;
+        elide(contents, columns, crate::Elide::Right)
+    });
+    let contents = short.as_deref().unwrap_or(contents);
     clipped_label(ui, rect, contents, FontId::monospace(12.), color, color);
 }
 

@@ -513,9 +513,9 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
     );
     let extra = if s.p.dark { 0. } else { 3. };
     let tabs = [
-        ("&X Modem", 0., 9.3125),
-        ("&Y Modem", 69., 8.3125),
-        ("&Z Modem", 137., 8.3125),
+        ("&X Modem", 0., 9.35),
+        ("&Y Modem", 69., 8.35),
+        ("&Z Modem", 137., 8.35),
     ];
     authentication::tab_panel(s, tabs, 205., tab, 195., bottom);
     s.caption(10., 237. + extra, l.pick("&Upload command:", "上传命令:"));

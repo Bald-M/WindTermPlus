@@ -409,7 +409,7 @@ impl<'a> Sheet<'a> {
     }
     pub fn display_path(&mut self, r: Rect, value: &str, inactive: bool, tip: &str) {
         let divider = r.right() - 32.;
-        let field = r.with_max_x(divider).shrink2(vec2(5., 0.));
+        let field = r.with_min_x(r.left() + 5.).with_max_x(divider - 7.);
         let ink = if inactive {
             self.disabled_background(r);
             if self.p.dark {
