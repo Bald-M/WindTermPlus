@@ -1,6 +1,7 @@
 //! Symbols use one 24-point canvas. Small native strikes retain thin strokes
 //! at 1x and 2x. Other scales are rasterized directly from the outlines.
 use super::*;
+use crate::ui::theme::attenuate;
 use egui::Vec2;
 use std::f32::consts::{PI, TAU};
 
@@ -376,13 +377,6 @@ impl Pen {
             }
         }
     }
-}
-
-// Use the native rasterizer's division by 255 at each compositing step.
-// Deferring rounding until after downsampling discolors the outline.
-fn attenuate(value: u8, coverage: u8) -> u8 {
-    let product = u32::from(value) * u32::from(coverage);
-    ((product + (product >> 8) + 128) >> 8) as u8
 }
 
 // The two strikes store ten glyphs in SHAPES order, then row-major

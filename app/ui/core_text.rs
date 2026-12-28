@@ -38,17 +38,81 @@ fn glyph_index(ch: char) -> Option<usize> {
 fn rasterize(px: usize) -> Option<ColorImage> {
     let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(FONT)))?;
     let face = CGFont::with_data_provider(&provider)?;
-    // SAFETY: The font is retained, no transform is passed, and both named
-    // color constants are exported for the lifetime of the process.
-    let (font, space, black) = unsafe {
+    // SAFETY: The face is retained and no transform is passed.
+    let font = unsafe { CTFont::with_graphics_font(&face, px as f64, null(), None) };
+    let cell_height = px * 3 / 2;
+    let (width, height) = (px * COLS, cell_height * ROWS);
+    let bgra = glyph_bitmap(width, height, |bitmap| {
+        for ch in (' '..='~').chain(['…']) {
+            let mut letter = ch as u16;
+            let mut glyph = 0;
+            // SAFETY: Both non-null pointers refer to one initialized element.
+            if !unsafe {
+                font.glyphs_for_characters(NonNull::from(&mut letter), NonNull::from(&mut glyph), 1)
+            } {
+                return None;
+            }
+            for phase in 0..2 {
+                let index = glyph_index(ch)? * 2 + phase;
+                let x = index % COLS * px + px / 6;
+                let baseline = index / COLS * cell_height + px;
+                CGContext::set_text_position(
+                    Some(bitmap),
+                    x as f64 + phase as f64 * 0.5,
+                    (height - baseline) as f64,
+                );
+                let mut origin = CGPoint::ZERO;
+                // SAFETY: The one glyph and position stay live for this call.
+                unsafe {
+                    font.draw_glyphs(
+                        NonNull::from(&mut glyph),
+                        NonNull::from(&mut origin),
+                        1,
+                        bitmap,
+                    )
+                };
+            }
+        }
+        Some(())
+    })?;
+    // Pre-multiply the standard UI inks before compositing. Rounding each
+    // component to 8 bits here keeps subpixel edges consistent with Core Text.
+    let mut pixels = Vec::with_capacity(width * height * tints(px).len());
+    let paper = super::theme::Palette::new(false);
+    for &tint in tints(px) {
+        for pixel in bgra.as_chunks::<4>().0 {
+            let mut a = 255 - pixel[0];
+            let mut v = ((u16::from(a) * u16::from(tint) + 127) / 255) as u8;
+            if tint == paper.text.r() {
+                // Compensate for the panel's background rounding. Moving
+                // alpha and premultiplied ink equally preserves the result
+                // when this glyph is drawn over a white input or tree.
+                let base = paper.raised.r();
+                let gpu = ((u16::from(255 - a) * u16::from(base) + 127) / 255) as u8;
+                let delta = gpu
+                    .saturating_sub(super::theme::attenuate(base, 255 - a))
+                    .min(v);
+                a -= delta;
+                v -= delta;
+            }
+            pixels.push(Color32::from_rgba_premultiplied(v, v, v, a));
+        }
+    }
+    Some(ColorImage::new([width, height * tints(px).len()], pixels))
+}
+
+fn glyph_bitmap(
+    width: usize,
+    height: usize,
+    draw: impl FnOnce(&CGContext) -> Option<()>,
+) -> Option<Vec<u8>> {
+    // SAFETY: Both named constants are exported for the life of the process.
+    let (space, black) = unsafe {
         (
-            CTFont::with_graphics_font(&face, px as f64, null(), None),
             CGColorSpace::with_name(Some(kCGColorSpaceSRGB))?,
             CGColor::constant_color(Some(kCGColorBlack))?,
         )
     };
-    let cell_height = px * 3 / 2;
-    let (width, height) = (px * COLS, cell_height * ROWS);
     let mut bgra = vec![255_u8; width * height * 4];
     let info = CGImageAlphaInfo::NoneSkipFirst.0 | CGImageByteOrderInfo::Order32Little.0;
     {
@@ -68,48 +132,47 @@ fn rasterize(px: usize) -> Option<ColorImage> {
         CGContext::set_should_antialias(Some(&bitmap), true);
         CGContext::set_should_smooth_fonts(Some(&bitmap), true);
         CGContext::set_fill_color_with_color(Some(&bitmap), Some(&black));
-        for ch in (' '..='~').chain(['…']) {
-            let mut letter = ch as u16;
-            let mut glyph = 0;
-            // SAFETY: Both non-null pointers refer to one initialized element.
-            if !unsafe {
-                font.glyphs_for_characters(NonNull::from(&mut letter), NonNull::from(&mut glyph), 1)
-            } {
-                return None;
-            }
-            for phase in 0..2 {
-                let index = glyph_index(ch)? * 2 + phase;
-                let x = index % COLS * px + px / 6;
-                let baseline = index / COLS * cell_height + px;
-                CGContext::set_text_position(
-                    Some(&bitmap),
-                    x as f64 + phase as f64 * 0.5,
-                    (height - baseline) as f64,
-                );
-                let mut origin = CGPoint::ZERO;
-                // SAFETY: The one glyph and position stay live for this call.
-                unsafe {
-                    font.draw_glyphs(
-                        NonNull::from(&mut glyph),
-                        NonNull::from(&mut origin),
-                        1,
-                        &bitmap,
-                    )
-                };
-            }
-        }
+        draw(&bitmap)?;
     }
-    // Pre-multiply the standard UI inks before compositing. Rounding each
-    // component to 8 bits here keeps subpixel edges consistent with Core Text.
-    let mut pixels = Vec::with_capacity(width * height * tints(px).len());
-    for &tint in tints(px) {
-        for pixel in bgra.as_chunks::<4>().0 {
-            let a = 255 - pixel[0];
-            let v = ((u16::from(a) * u16::from(tint) + 127) / 255) as u8;
-            pixels.push(Color32::from_rgba_premultiplied(v, v, v, a));
-        }
-    }
-    Some(ColorImage::new([width, height * tints(px).len()], pixels))
+    Some(bgra)
+}
+
+// Window titles use the system title font and native shaping, including
+// Core Text's fallback for localized titles and its own kerning rules.
+pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
+    use objc2_core_foundation::{CFAttributedString, CFDictionary, CFString};
+    use objc2_core_text::{CTFontUIFontType, CTLine, kCTFontAttributeName};
+    use std::ptr::null_mut;
+
+    let text = CFString::from_str(label);
+    // SAFETY: Core Text retains the attributed string, its font and the
+    // system constants. The three optional metrics can be null.
+    let (line, advance) = unsafe {
+        let font = CTFont::new_ui_font_for_language(CTFontUIFontType::WindowTitle, 13., None)?;
+        let attrs = CFDictionary::from_slices(&[kCTFontAttributeName], &[&*font]);
+        let title = CFAttributedString::new(None, Some(&text), Some(attrs.as_opaque()))?;
+        let line = CTLine::with_attributed_string(&title);
+        let advance = line.typographic_bounds(null_mut(), null_mut(), null_mut());
+        (line, advance)
+    };
+    let width = ((advance / 2.).ceil() as usize + 2) * 2;
+    let size = [width * scale, 28 * scale];
+    let bgra = glyph_bitmap(size[0], size[1], |bitmap| {
+        let x = ((width as f64 - advance) / 2.).floor();
+        CGContext::scale_ctm(Some(bitmap), scale as f64, scale as f64);
+        CGContext::set_should_subpixel_position_fonts(Some(bitmap), true);
+        CGContext::set_text_position(Some(bitmap), x, 10.);
+        // SAFETY: Both the retained line and the bitmap are live until draw returns.
+        unsafe { line.draw(bitmap) };
+        Some(())
+    })?;
+    let mask = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| Color32::from_white_alpha(255 - pixel[0]))
+        .collect();
+    Some(ColorImage::new(size, mask))
 }
 
 // Retain just the coverage plane for labels which must be composited
@@ -122,18 +185,38 @@ fn label_alpha(atlas: &ColorImage, px: usize) -> Vec<u8> {
 }
 
 fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
+    if !matches!(height, 24 | 48) {
+        return None;
+    }
+    let shortcut = label.starts_with('&');
+    let label = label.strip_prefix('&').unwrap_or(label);
     let px = height / 2;
     let cell_height = px * 3 / 2;
-    let advance = 7.1875 * px as f32 / 12.;
+    let advance = super::theme::UI_ADVANCE * px as f32 / 12.;
     let start = (width as f32 - label.len() as f32 * advance) / 2.;
-    if !label.is_ascii() || start < (px / 6) as f32 || alpha.len() != COLS * px * cell_height * ROWS
+    if !label.is_ascii()
+        || label.is_empty()
+        || label.contains('&')
+        || start < (px / 6) as f32
+        || alpha.len() != COLS * px * cell_height * ROWS
     {
         return None;
     }
     let mut result = vec![0; width * height];
     let top = (px as f32 * 0.375).round() as usize;
     for (i, ch) in label.chars().enumerate() {
-        let phase = ((start + i as f32 * advance) * 2.).floor() as usize;
+        let mut phase = ((start + i as f32 * advance) * 2.).floor() as usize;
+        if shortcut && i == 0 {
+            phase &= !1;
+            let scale = height / 24;
+            let x = (phase / 2) / scale * scale;
+            let y = 19 * scale;
+            result[y * width + x..y * width + x + 7 * scale].fill(if scale == 1 {
+                147
+            } else {
+                255
+            });
+        }
         let slot = glyph_index(ch)? * 2 + phase % 2;
         let left = phase / 2 - px / 6;
         let src = (slot / COLS * cell_height * COLS + slot % COLS) * px;
@@ -162,7 +245,7 @@ pub(super) struct NativeText {
 
 impl NativeText {
     pub(super) fn button_mask(&self, label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
-        if !matches!(height, 24 | 48) || height as f32 != self.scale * 24. {
+        if height as f32 != self.scale * 24. {
             return None;
         }
         centered_mask(&self.label_alpha, label, height, width)
@@ -286,6 +369,19 @@ impl egui::Plugin for NativeText {
 }
 
 #[test]
+fn light_ink_rounds_correctly_on_the_panel_and_on_white_paper() {
+    let image = rasterize(24).unwrap();
+    let plane = COLS * ROWS * 24 * 36;
+    let i = image.pixels[..plane]
+        .iter()
+        .position(|p| p.a() == 47)
+        .unwrap();
+    let ink = image.pixels[2 * plane + i];
+    assert_eq!(Color32::from_gray(236).blend(ink).r(), 201);
+    assert_eq!(Color32::WHITE.blend(ink).r(), 217);
+}
+
+#[test]
 fn centered_label_uses_the_native_half_pixel_phase() {
     let atlas = rasterize(24).unwrap();
     let alpha = label_alpha(&atlas, 24);
@@ -296,6 +392,28 @@ fn centered_label_uses_the_native_half_pixel_phase() {
     assert!(mask[34 * 80..].iter().all(|&a| a == 0));
     assert!(centered_mask(&alpha, "保存", 48, 80).is_none());
     assert!(centered_mask(&alpha, "too wide", 48, 8).is_none());
+    let view = centered_mask(&alpha, "&View", 48, 80).unwrap();
+    assert_eq!(
+        view[38 * 80..39 * 80].iter().filter(|&&a| a == 255).count(),
+        14
+    );
+}
+
+#[test]
+fn native_title_keeps_its_bold_weight_and_supports_both_languages() {
+    for scale in [1, 2] {
+        for label in ["New Session", "新建会话"] {
+            let mask = window_title(label, scale).unwrap();
+            assert_eq!(mask.height(), 28 * scale);
+            let ink = mask.pixels.iter().filter(|p| p.a() > 100).count();
+            assert!(ink > 100 * scale * scale);
+            assert!(
+                mask.pixels[..4 * scale * mask.width()]
+                    .iter()
+                    .all(|p| p.a() == 0)
+            );
+        }
+    }
 }
 
 #[test]

@@ -13,6 +13,61 @@ pub(super) use engines::Engine;
 mod toolbar;
 pub(super) use toolbar::{Symbol, draw};
 
+#[derive(Clone, Copy, Hash)]
+pub(super) enum WindowControl {
+    Close,
+    Minimize,
+    Zoom,
+}
+
+impl WindowControl {
+    fn image(self, side: usize, dark: bool) -> egui::ColorImage {
+        // Three 12-point glyphs per strike, in premultiplied sRGBA.
+        // The disabled control and the translucent outline pick up the
+        // title bar tint, so Retina has a separate strike for each theme.
+        const SMALL: usize = 3 * 12 * 12 * 4;
+        const LARGE: usize = 3 * 24 * 24 * 4;
+        const DATA: &[u8; SMALL + 2 * LARGE] = include_bytes!("../../assets/icons/window.rgba");
+        let base = if side == 12 {
+            0
+        } else {
+            SMALL + usize::from(!dark) * LARGE
+        };
+        let len = side * side * 4;
+        let offset = base + self as usize * len;
+        egui::ColorImage::from_rgba_premultiplied([side; 2], &DATA[offset..offset + len])
+    }
+
+    pub(super) fn paint(self, ui: &Ui, center: Pos2) {
+        let scale = ui.ctx().pixels_per_point();
+        let dark = ui.visuals().dark_mode;
+        let side = if scale <= 1. { 12 } else { 24 };
+        let id = egui::Id::new(("window-control", self, side, dark));
+        let rect = Rect::from_center_size(center, vec2(12., 12.));
+        bitmap(ui, rect, id, || self.image(side, dark));
+    }
+}
+
+#[test]
+fn window_symbols_have_transparent_corners_and_a_fine_outline() {
+    for side in [12, 24] {
+        for dark in [true, false] {
+            for button in [
+                WindowControl::Close,
+                WindowControl::Minimize,
+                WindowControl::Zoom,
+            ] {
+                let icon = button.image(side, dark);
+                assert_eq!(icon[(0, 0)], Color32::TRANSPARENT);
+                let middle = icon[(side / 2, side / 2)];
+                assert_eq!(middle.a(), 255);
+                assert!(icon[(side / 2, 0)].g() < middle.g());
+                assert!(icon.pixels.iter().any(|p| (1..255).contains(&p.a())));
+            }
+        }
+    }
+}
+
 pub(super) fn badge(ui: &Ui, at: Pos2, ink: Color32) {
     let scale = ui.ctx().pixels_per_point();
     if !matches!(scale, 1. | 2.) {
@@ -44,8 +99,8 @@ pub(super) fn badge(ui: &Ui, at: Pos2, ink: Color32) {
     });
 }
 
-fn checkbox_mask(side: usize, checked: bool) -> egui::ColorImage {
-    if let Some(image) = fitted_checkbox(side, checked) {
+fn checkbox_mask(side: usize, checked: bool, light: bool) -> egui::ColorImage {
+    if let Some(image) = fitted_checkbox(side, checked, light) {
         return image;
     }
     let mut path = Rasterizer::new(side, side);
@@ -87,12 +142,13 @@ fn checkbox_mask(side: usize, checked: bool) -> egui::ColorImage {
 // The small checkbox strikes store the frame and tick as independent
 // coverage channels. The 1x pen is narrower than one device pixel, so
 // downsampling the 2x outline would make the inner edge too dark.
-fn fitted_checkbox(side: usize, checked: bool) -> Option<egui::ColorImage> {
+fn fitted_checkbox(side: usize, checked: bool, light: bool) -> Option<egui::ColorImage> {
     const SMALL: usize = 16 * 16 * 2;
-    const GLYPHS: &[u8; SMALL + 32 * 32 * 2] = include_bytes!("../../assets/icons/checkbox.a8");
+    const GLYPHS: &[u8; 2 * SMALL + 32 * 32 * 2] = include_bytes!("../../assets/icons/checkbox.a8");
     let samples = match side {
+        24 if light => &GLYPHS[SMALL..2 * SMALL],
         24 => &GLYPHS[..SMALL],
-        48 => &GLYPHS[SMALL..],
+        48 => &GLYPHS[2 * SMALL..],
         _ => return None,
     };
     let scale = side / 24;
@@ -139,8 +195,8 @@ pub fn checkbox(ui: &Ui, at: Pos2, checked: bool, ink: Color32, light: bool) {
             mask(path, side)
         });
     }
-    let id = egui::Id::new(("checkbox-mask", side, checked));
-    show(ui, at, id, ink, || checkbox_mask(side, checked));
+    let id = egui::Id::new(("checkbox-mask", side, checked, light));
+    show(ui, at, id, ink, || checkbox_mask(side, checked, light));
 }
 
 fn show(ui: &Ui, at: Pos2, id: egui::Id, ink: Color32, image: impl FnOnce() -> egui::ColorImage) {
@@ -222,18 +278,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn light_checkbox_preserves_fractional_coverage_inside_the_pen() {
+        let mask = checkbox_mask(24, true, true);
+        assert_eq!(mask[(8, 5)].a(), 137);
+        assert_eq!(mask[(8, 12)].a(), 27);
+        assert_eq!(mask[(8, 18)].a(), 120);
+    }
+
+    #[test]
     fn checkmark_preserves_the_thin_border_and_two_different_slopes() {
-        let unchecked = checkbox_mask(48, false);
-        let checked = checkbox_mask(48, true);
+        let unchecked = checkbox_mask(48, false, false);
+        let checked = checkbox_mask(48, true, false);
         assert_eq!(unchecked[(16, 15)].a(), 4);
         assert_eq!(unchecked[(14, 15)].a(), 120);
         assert_eq!(unchecked[(20, 9)].a(), 96);
         assert_eq!(unchecked[(25, 26)].a(), 0);
         assert_eq!(checked[(20, 26)].a(), 197);
         assert_eq!(checked[(33, 26)].a(), 38);
-        assert_eq!(checkbox_mask(24, true)[(12, 13)].a(), 201);
+        assert_eq!(checkbox_mask(24, true, false)[(12, 13)].a(), 201);
         for side in [24, 36, 48, 72] {
-            let mark = checkbox_mask(side, true);
+            let mark = checkbox_mask(side, true, false);
             assert_eq!(mark[(0, 0)], Color32::TRANSPARENT);
             assert!(mark[(side / 2, side * 9 / 16)].a() > 128);
         }

@@ -7,8 +7,19 @@ use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
 };
 
+/// Roboto Mono at 12 pt, quantized to Qt's 1/64 pt text layout grid.
+/// Round only after positioning the run, including its mnemonic underline.
+pub(super) const UI_ADVANCE: f32 = 7.1875;
+
 pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// Qt's eight-bit coverage multiplication. Its two shifts round a few
+/// products differently from the GPU blend unit's division by 255.
+pub(super) fn attenuate(value: u8, coverage: u8) -> u8 {
+    let product = u32::from(value) * u32::from(coverage);
+    ((product + (product >> 8) + 128) >> 8) as u8
 }
 
 #[derive(Clone, Copy)]

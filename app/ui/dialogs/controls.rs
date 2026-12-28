@@ -67,24 +67,24 @@ fn styled_button(
         Color32::from_gray(128)
     };
     #[cfg(target_os = "macos")]
-    if style == bevel::Style::Default
-        && p.dark
-        && name == plain
-        && !response.is_pointer_button_down_on()
-        && bevel::accent_label(ui, r, &plain, color)
-    {
+    if !response.is_pointer_button_down_on() && bevel::label(ui, r, name, color, style, p.dark) {
         return response;
     }
     if plain.is_ascii() {
-        let x = r.center().x - (plain.len() as f32 * 7.1875) / 2.;
+        let x = r.center().x - (plain.len() as f32 * theme::UI_ADVANCE) / 2.;
         let start = pos2(x, r.center().y);
-        if name.starts_with('&') && name.len() >= 2 {
+        let scale = ui.ctx().pixels_per_point();
+        if cfg!(target_os = "macos")
+            && matches!(scale, 1. | 2.)
+            && name.starts_with('&')
+            && name.len() >= 2
+            && ui.input(|input| input.viewport().native_pixels_per_point.is_some())
+        {
             // Centered push buttons align the leading shortcut separately.
-            // The rest of the run keeps the unrounded fixed-point advance.
-            let scale = ui.ctx().pixels_per_point();
+            // Only split the run when Core Text will position its glyphs.
             let aligned = pos2((x * scale).floor() / scale, start.y);
             label(ui, aligned, &name[..2], color);
-            label(ui, start + vec2(7.1875, 0.), &name[2..], color);
+            label(ui, start + vec2(theme::UI_ADVANCE, 0.), &name[2..], color);
         } else {
             label(ui, start, name, color);
         }
@@ -260,7 +260,10 @@ impl<'a> Sheet<'a> {
         let response = hit(self.ui, browse, self.lang.pick("Browse...", "浏览…"));
         text(
             self.ui,
-            pos2(browse.center().x - 3. * 7.1875 / 2., r.center().y),
+            pos2(
+                browse.center().x - 3. * theme::UI_ADVANCE / 2.,
+                r.center().y,
+            ),
             Align2::LEFT_CENTER,
             "...",
             12.,

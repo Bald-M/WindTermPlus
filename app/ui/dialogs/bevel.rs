@@ -177,20 +177,34 @@ pub(super) fn draw(ui: &Ui, rect: Rect, style: Style, dark: bool) {
     }
 }
 
-// Compositing a gray glyph on the already converted blue face rounds
-// differently. Reuse the Core Text mask and convert the blended pixels
-// together, leaving the ordinary label path available for complex scripts.
+// Blend the native glyphs with each gradient row before the last color
+// conversion. Other scales and complex scripts use the ordinary text path.
 #[cfg(target_os = "macos")]
-pub(super) fn accent_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) -> bool {
-    use crate::ui::core_text::NativeText;
+pub(super) fn label(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    ink: Color32,
+    style: Style,
+    dark: bool,
+) -> bool {
+    use crate::ui::{core_text::NativeText, theme::attenuate};
     let scale = ui.ctx().pixels_per_point();
-    let points = (label.len() as f32 * 7.1875 / 2.).ceil() * 2. + 8.;
-    if scale != 2. || points + 6. > rect.width() || rect.height() != 24. || !label.is_ascii() {
+    let advance = label.trim_start_matches('&').len() as f32 * crate::ui::theme::UI_ADVANCE;
+    if (dark && (style != Style::Default || scale != 2.))
+        || !matches!(scale, 1. | 2.)
+        || advance + 6. > rect.width()
+        || rect.height() != 24.
+        || !label.is_ascii()
+    {
         return false;
     }
-    let width = (points * scale) as usize;
+    // Match the center phase while sharing the texture across button widths.
+    let natural = ((advance + 8.) * scale).ceil() as usize;
+    let width = natural + ((natural ^ (rect.width() * scale).round() as usize) & 1);
+    let points = width as f32 / scale;
     let height = (rect.height() * scale) as usize;
-    let id = egui::Id::new(("sheet-label", label, ink, height));
+    let id = egui::Id::new(("sheet-label", label, ink, style, dark, height, width));
     let handle = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let handle = if let Some(handle) = handle {
         handle
@@ -204,10 +218,16 @@ pub(super) fn accent_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) -> bo
         };
         let mut image = ColorImage::filled([width, height], Color32::TRANSPARENT);
         for (row, coverage) in mask.chunks_exact(width).enumerate() {
-            let face = Style::Default.face((row * 48 / height) as f32, true);
+            let face = style.face((row * 48 / height) as f32, dark);
             for (col, &a) in coverage.iter().enumerate() {
                 if a != 0 {
-                    image[(col, row)] = sheet_accent(face.blend(ink.gamma_multiply_u8(a)));
+                    let mix = |fg, bg| attenuate(fg, a) + attenuate(bg, 255 - a);
+                    let color = Color32::from_rgb(
+                        mix(ink.r(), face.r()),
+                        mix(ink.g(), face.g()),
+                        mix(ink.b(), face.b()),
+                    );
+                    image[(col, row)] = if dark { sheet_accent(color) } else { color };
                 }
             }
         }

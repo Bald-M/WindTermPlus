@@ -9,7 +9,7 @@ impl Sheet<'_> {
         // A centered caption in the integral-width rectangle provided by the group box.
         let phase = if name.is_ascii() {
             let n = name.len() as f32;
-            ((n * 7.2).floor() - n * 7.1875) * 0.5
+            ((n * 7.2).floor() - n * theme::UI_ADVANCE) * 0.5
         } else {
             0.
         };
@@ -59,7 +59,7 @@ fn appearance(s: &mut Sheet<'_>, cfg: &mut Settings) {
         (l.pick("&Window opacity:", "窗口不透明度:(W)"), 98.),
     ] {
         if name.is_ascii() {
-            let width = (name.len() - 1) as f32 * 7.1875;
+            let width = (name.len() - 1) as f32 * theme::UI_ADVANCE;
             controls::label(
                 s.ui,
                 s.at(

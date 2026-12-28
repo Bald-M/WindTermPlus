@@ -395,10 +395,11 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, panel as usize);
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
-        let title_width = match panel {
-            Panel::Explorer | Panel::Files => 106.,
-            Panel::Sessions => 71.,
-            Panel::History => 94.,
+        let title = panel.label(lang);
+        let title_width = if title.is_ascii() {
+            48. + (title.len() as f32 * theme::UI_ADVANCE).ceil()
+        } else {
+            48. + (title.chars().count() as f32 * 11.5).round()
         };
         ui.painter().rect_filled(
             Rect::from_min_size(bar.min, vec2(title_width, bar.height())),
@@ -410,7 +411,7 @@ impl TerminalApp {
             ui,
             bar.left_center() + vec2(27., 0.),
             Align2::LEFT_CENTER,
-            panel.label(lang),
+            title,
             12.,
             p.text,
         );

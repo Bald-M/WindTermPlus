@@ -169,6 +169,8 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使
 
 ![新建会话窗口中的 SSH 参数、分组、描述和 SFTP 开关](images/connection.png)
 
+拖动 **New Session** 右下角可以调整大小。点击左上角的绿色按钮可放大或还原。进入默认设置再返回时保留当前草稿和窗口大小，关闭后再次新建会话会恢复初始大小。
+
 ### 高级设置
 
 在右侧会话树中右键点击已保存的连接，选择 **Property** 或按 `⌥Return` 编辑配置。点击 **Label** 右侧的图标可选择颜色、形状或系统标志。点击 **Save** 写入，**Cancel** 放弃。**Session → Preferences → Session Settings...** 仅在当前连接能唯一匹配已保存的配置时可用。
@@ -240,7 +242,16 @@ done
 
 `ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings` 遍历 20 个偏好设置页面。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
-应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。中文、组合字符、输入法预编辑和其他缩放倍率由 egui 处理。不同系统版本的原生图标、字形和窗口合成可能有细微差异。
+### 界面像素核对
+
+在 1× 和 2× 的显示器上分别运行桌面示例，按截图的原始尺寸逐通道比较。先对齐主题、活动标签和焦点，再核对圆角。原生窗口单独截取时，边缘含透明像素，整窗实拍则包含后方界面的颜色。比较这两类截图时要单独记录透明区域。身份文件一律使用示例路径。
+
+- `edit-auth.png` 和 `edit-auth-active.png` 分别在主区为空和打开本地标签时展示同一张属性页。检查按钮边框、渐变、快捷键下划线以及四个角的透色。
+- `icon-picker.png` 展示完整图标面板。核对彩色标记、预设图标和选中状态。`white-resized.png` 展示拖动右下角后的浅色新建窗口。
+
+应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。新建窗口标题使用系统标题字体。正文中的中文、组合字符和输入法预编辑由 egui 处理。
+
+[图标资源](../assets/icons/)和[圆角资源](../assets/ui/)按原版在隔离测试环境中的渲染结果校准。文件名中的尺寸为设备像素。`.a8` 按行保存覆盖率，复选框、工具栏和标记的多通道排列见 [icons.rs](../app/ui/icons.rs) 和 [toolbar.rs](../app/ui/icons/toolbar.rs)。预设图标使用透明 PNG，窗口按钮使用预乘透明度的 RGBA。圆角的四个方向分别采样，标题高光和深色属性页外沿单独合成。按钮根据宽度拉伸渐变中段，两端保持原有曲线。不同系统版本、缩放倍率和背后窗口内容仍可能影响最终颜色。
 
 ## 源码入口
 

@@ -4975,6 +4975,7 @@ dependencies = [
  "eframe",
  "egui-phosphor",
  "embed-resource",
+ "half",
  "image",
  "keyring",
  "muda",

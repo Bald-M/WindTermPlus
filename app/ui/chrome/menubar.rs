@@ -131,7 +131,7 @@ impl TerminalApp {
         let mut x = r.left() + 4.;
         for (n, (label, actions)) in menus.iter().enumerate() {
             let width = if english {
-                (label.len() as f32 * 7.1875).ceil() + 14.
+                (label.len() as f32 * theme::UI_ADVANCE).ceil() + 14.
             } else {
                 37.
             };

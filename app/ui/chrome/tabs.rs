@@ -314,7 +314,7 @@ impl TerminalApp {
                             name.clone()
                         };
                         let close_tab = !(selected && split);
-                        let width = (label.chars().count() as f32 * 7.1875 + 72.)
+                        let width = (label.chars().count() as f32 * theme::UI_ADVANCE + 72.)
                             .round()
                             .clamp(100., 196.);
                         let (r, _) =

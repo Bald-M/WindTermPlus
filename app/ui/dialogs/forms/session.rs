@@ -77,7 +77,7 @@ fn protocols(
                 fill,
                 n == 0,
                 n == 4,
-                p.dark && scale > 1. && matches!(mode, SessionEdit::Saved(_)),
+                panel::Style::session(mode, p.dark, scale),
             );
         } else {
             ui.painter().rect_filled(rect, 0., fill);
@@ -92,7 +92,7 @@ fn protocols(
         };
         let mnemonic = ["S&hell", "&SSH", "&Telnet", "T&cp", "S&erial"][n];
         let start = bar.left() + (n as f32 + 0.5) * width + if p.dark { 0.5 } else { -0.5 }
-            - label.len() as f32 * 7.1875 / 2.;
+            - label.len() as f32 * theme::UI_ADVANCE / 2.;
         controls::label(
             ui,
             egui::pos2(start, bar.center().y - if p.dark { 0. } else { 0.5 }),

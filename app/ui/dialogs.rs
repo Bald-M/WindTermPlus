@@ -29,32 +29,62 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
     });
 }
 
-fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
-    let lang = crate::Language::current(ui.ctx());
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
-    panel::header(
-        ui,
-        r.expand2(vec2(9., 0.)),
-        theme::hex(0xf0f0f0),
-        true,
-        true,
-        false,
-    );
+fn title_text(ui: &Ui, center: egui::Pos2, label: &str) {
+    #[cfg(target_os = "macos")]
+    if ui.input(|input| input.viewport().native_pixels_per_point.is_some()) {
+        let scale = if ui.ctx().pixels_per_point() <= 1. {
+            1
+        } else {
+            2
+        };
+        let dark = ui.visuals().dark_mode;
+        let id = egui::Id::new(("session-title", scale, label, dark));
+        let texture = ui
+            .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
+            .unwrap_or_else(|| {
+                let texture = panel::title_image(label, scale, dark).map(|image| {
+                    ui.ctx()
+                        .load_texture("session title", image, egui::TextureOptions::LINEAR)
+                });
+                ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+                texture
+            });
+        if let Some(texture) = texture {
+            let size = texture.size_vec2() / scale as f32;
+            ui.painter().image(
+                texture.id(),
+                egui::Rect::from_center_size(center, size),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+            return;
+        }
+    }
     text(
         ui,
-        r.center(),
+        center,
         Align2::CENTER_CENTER,
         label,
         13.,
-        theme::hex(0x333333),
+        theme::hex(0x474747),
     );
-    let close = r.left_center() + vec2(4., 0.);
+}
+
+fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
+    use icons::WindowControl;
+    let lang = crate::Language::current(ui.ctx());
+    let (r, heading) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
+    heading.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    panel::title_bar(ui, r.expand2(vec2(9., 0.)));
+    title_text(ui, r.center(), label);
+    let close = r.left_center() + vec2(5., 0.);
     let button = hit(
         ui,
         egui::Rect::from_center_size(close, vec2(16., 16.)),
         lang.pick("Close", "关闭"),
     );
-    ui.painter().circle_filled(close, 6., theme::hex(0xff6058));
+    WindowControl::Close.paint(ui, close);
     if button.hovered() {
         text(
             ui,
@@ -71,15 +101,14 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     {
         ui.close();
     }
-    ui.painter()
-        .circle_filled(close + vec2(20., 0.), 6., theme::hex(0xd8d8d8));
+    WindowControl::Minimize.paint(ui, close + vec2(20., 0.));
     let zoom = close + vec2(40., 0.);
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
         lang.pick("Zoom", "缩放"),
     );
-    ui.painter().circle_filled(zoom, 6., theme::hex(0x27c840));
+    WindowControl::Zoom.paint(ui, zoom);
     if button.hovered() {
         text(
             ui,
@@ -281,14 +310,11 @@ impl TerminalApp {
             egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let mut modal = egui::Modal::new(id);
         let custom = session || preferences;
-        let panel = if !session {
-            panel::Style::Preferences
-        } else if !editing {
-            panel::Style::Window
-        } else if !nested && p.dark && ctx.pixels_per_point() > 1. {
-            panel::Style::Outlined
-        } else {
-            panel::Style::Sheet
+        let panel = match &dialog {
+            Dialog::Server { mode, .. } => {
+                panel::Style::session(mode, p.dark, ctx.pixels_per_point())
+            }
+            _ => panel::Style::Preferences,
         };
         if custom {
             frame = frame
@@ -300,18 +326,7 @@ impl TerminalApp {
             let height = if editing { 608. } else { 570. };
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
-            if p.dark {
-                let alpha = if ctx.pixels_per_point() == 1. {
-                    152
-                } else {
-                    153
-                };
-                modal = modal
-                    .backdrop_color(egui::Color32::from_rgba_unmultiplied(171, 171, 171, alpha));
-            } else {
-                modal =
-                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(180, 180, 180, 172));
-            }
+            modal = modal.backdrop_color(panel::backdrop(p.dark, ctx.pixels_per_point()));
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
             let background = custom.then(|| ui.painter().add(egui::Shape::Noop));

@@ -199,7 +199,7 @@ impl TerminalApp {
             let input = edit.with_max_x(edit.right() - 24.);
             let mut short = String::new();
             if !focused {
-                let limit = (input.width() / 7.1875).floor() as usize;
+                let limit = (input.width() / theme::UI_ADVANCE).floor() as usize;
                 let suffix = files
                     .path
                     .chars()

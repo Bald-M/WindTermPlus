@@ -16,7 +16,7 @@ fn aligned_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool, start: f32) -> Re
         controls::label(
             s.ui,
             s.at(
-                start - 6. - (label.len() as f32 * 7.1875).ceil(),
+                start - 6. - (label.len() as f32 * theme::UI_ADVANCE).ceil(),
                 y + if name == "OneKey:" {
                     11.
                 } else if combo {
