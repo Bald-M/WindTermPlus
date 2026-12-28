@@ -32,6 +32,152 @@ fn click(events: &mut Vec<Event>, x: f32, y: f32) {
     events.push(Event::PointerGone);
 }
 
+/// Every page of the session dialog, as (protocol tab, navigation row, name).
+fn session_pages(mode: &str) -> Vec<(usize, usize, String)> {
+    let common = "session terminal bell mode keyboard security logging window selection";
+    let tail = "x-y-z-modem";
+    let net = "connection proxy";
+    let mut list = Vec::new();
+    for (tab, (name, own)) in [
+        ("shell", "shell process".to_owned()),
+        (
+            "ssh",
+            format!("ssh {net} authentication agent ciphers key-exchange mac-hashes public-keys sftp x11"),
+        ),
+        ("telnet", format!("telnet {net}")),
+        ("tcp", format!("tcp {net}")),
+        ("serial", "serial protocol".to_owned()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Only SSH sessions can be saved and edited.
+        if mode == "edit" && name != "ssh" {
+            continue;
+        }
+        let pages = format!("{common} {own} {tail}");
+        list.extend(
+            pages
+                .split(' ')
+                .enumerate()
+                .map(|(row, page)| (tab, row, format!("{mode}-{name}-{page}"))),
+        );
+    }
+    list
+}
+
+/// Clicks in the new-session window, and the captures taken after some of
+/// them. Returning to the tree gives it the focus before a capture.
+fn session_states() -> Vec<(f32, f32, &'static str)> {
+    let page = |row: usize| 46. + 24. * row as f32;
+    let (proxy, auth, agent, modem) = (page(11), page(12), page(13), page(20));
+    let mut list = vec![
+        // A negative position captures without a click.
+        (-1., -1., "open"),
+        (64., 12., "click-shell"),
+        (320., 12., "click-telnet"),
+        (448., 12., "click-tcp"),
+        (576., 12., "click-serial"),
+        (192., 12., "click-ssh"),
+        (111., page(2), ""),
+        (240., 76., "blurred"),
+        (19., page(1), "collapsed"),
+        (19., page(1), ""),
+        (111., proxy, ""),
+        (400., 75., "popup-proxy"),
+        (400., 195., ""),
+        (111., proxy, "proxy-jump-servers"),
+    ];
+    for (row, spots) in [
+        (
+            0,
+            &[
+                (470., 203., "hover-combo"),
+                (470., 144., "hover-edit"),
+                (470., 86., "hover-port"),
+                (582., 144., "hover-color"),
+                (616., 144., "hover-icon"),
+                (111., 94., "hover-tree"),
+                (320., 12., "hover-tab"),
+                (418., 588., "hover-cancel"),
+            ][..],
+        ),
+        (
+            3,
+            &[(300., 76., "hover-check"), (300., 178., "hover-radio")],
+        ),
+        (
+            12,
+            &[
+                (616., 305., "hover-browse"),
+                (308., 249., "hover-subtab"),
+                (320., 434., "hover-view"),
+            ],
+        ),
+    ] {
+        list.push((111., page(row), ""));
+        list.extend(spots);
+    }
+    for (row, y, tabs) in [
+        (
+            modem,
+            241.,
+            [
+                (330., "x-y-z-modem-y-modem"),
+                (398., "x-y-z-modem-z-modem"),
+                (262., "x-y-z-modem-x-modem"),
+            ],
+        ),
+        (
+            agent,
+            137.,
+            [
+                (308., "agent-linux"),
+                (365., "agent-windows"),
+                (255., "agent-macos"),
+            ],
+        ),
+        (
+            auth,
+            249.,
+            [
+                (308., "authentication-linux"),
+                (365., "authentication-windows"),
+                (255., "authentication-macos"),
+            ],
+        ),
+    ] {
+        list.push((111., row, ""));
+        for (x, name) in tabs {
+            list.extend([(x, y, ""), (111., row, name)]);
+        }
+    }
+    list.extend([(111., page(0), ""), (470., 201., "popup-term")]);
+    list.push((111., page(3), ""));
+    // Dragging the corner grows a centered window on every side.
+    list.extend([
+        (635., 603., "press"),
+        (695., 643., "move"),
+        (695., 643., "release"),
+    ]);
+    for (row, name) in [
+        (3, "resized-mode"),
+        (9, "resized-ssh"),
+        (14, "resized-ciphers"),
+        (4, "resized-keyboard"),
+        (5, "resized-security"),
+        (7, "resized-window"),
+        (12, "resized-authentication"),
+        (15, "resized-exchange"),
+        (13, "resized-agent"),
+        (20, "resized-modem"),
+        (0, "resized-session"),
+    ] {
+        list.push((51., page(row) - 40., name));
+    }
+    list
+}
+
 struct Smoke {
     app: TerminalApp,
     started: Instant,
@@ -44,6 +190,60 @@ struct Smoke {
 }
 
 impl Smoke {
+    /// The `pages-<mode>[-light]` scenarios visit each page of the session dialog.
+    fn page_events(&self, mode: &str, events: &mut Vec<Event>) -> Option<String> {
+        let top = if mode == "new" { 92. } else { 64. };
+        match (mode, self.step) {
+            ("edit", 0) => {
+                click(events, 1035., 124.);
+                events.pop();
+                for event in events {
+                    if let Event::PointerButton { button, .. } = event {
+                        *button = egui::PointerButton::Secondary;
+                    }
+                }
+            }
+            ("edit", 1) => click(events, 972., 309.),
+            (_, 0) => events.push(key(Key::N, Modifiers::MAC_CMD)),
+            ("default", 1) => click(events, 347., 667.),
+            (_, 1) => {}
+            ("states", step) => {
+                let (x, y, name) = session_states()[step - 2];
+                let at = egui::pos2(260. + x, 80. + y);
+                if let "press" | "move" | "release" = name {
+                    events.push(Event::PointerMoved(at));
+                    if name != "move" {
+                        events.push(Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed: name == "press",
+                            modifiers: Modifiers::NONE,
+                        });
+                    }
+                    return None;
+                }
+                if name.starts_with("hover") {
+                    events.push(Event::PointerMoved(at));
+                } else if x >= 0. {
+                    click(events, at.x, at.y);
+                }
+                return (!name.is_empty()).then(|| format!("var-{name}"));
+            }
+            (_, step) => {
+                // Two steps per page: the protocol tab, then the navigation row.
+                let (tab, row, name) = session_pages(mode).swap_remove(step / 2 - 1);
+                if step % 2 == 1 {
+                    click(events, 371., top + 34. + row as f32 * 24.);
+                    return Some(name);
+                }
+                if row == 0 && mode != "edit" {
+                    click(events, 324. + 128. * tab as f32, top);
+                }
+            }
+        }
+        None
+    }
+
     fn events(&mut self, ctx: &egui::Context, events: &mut Vec<Event>) -> Option<&'static str> {
         let cmd = Modifiers::MAC_CMD;
         let plain = Modifiers::NONE;
@@ -1033,10 +1233,19 @@ impl eframe::App for Smoke {
             // Enter is ignored right after a command appears.
             ("ai" | "ai-light", 10) => 1000,
             ("reference", 3) | ("denied", 2) => 70,
+            (name, 2..) if name.starts_with("pages-") => 40,
             _ => 215,
         };
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
+                name if name.starts_with("pages-") => {
+                    let mode = name["pages-".len()..].trim_end_matches("-light");
+                    2 + if mode == "states" {
+                        session_states().len()
+                    } else {
+                        2 * session_pages(mode).len()
+                    }
+                }
                 "ai" | "ai-light" => 16,
                 "chrome" | "chrome-light" => 20,
                 "buttons" | "buttons-light" => 16,
@@ -1065,9 +1274,13 @@ impl eframe::App for Smoke {
                 self.step = usize::MAX;
                 return;
             }
-            if let Some(name) = self.events(ctx, &mut raw.events) {
+            let name = match self.scenario.strip_prefix("pages-") {
+                Some(mode) => self.page_events(mode.trim_end_matches("-light"), &mut raw.events),
+                None => self.events(ctx, &mut raw.events).map(str::to_owned),
+            };
+            if let Some(name) = name {
                 self.waiting = true;
-                ctx.data_mut(|d| d.insert_temp("capture".into(), name.to_string()));
+                ctx.data_mut(|d| d.insert_temp("capture".into(), name));
             }
             self.since = Instant::now();
             self.step += 1;
@@ -1084,9 +1297,17 @@ impl eframe::App for Smoke {
             self.started.elapsed() < Duration::from_secs(90),
             "window test timed out"
         );
+        if self.scenario.starts_with("pages-") {
+            ctx.style_mut(|style| style.visuals.text_cursor.blink = false);
+        }
         self.app.update(ctx, frame);
         if self.waiting
-            && self.since.elapsed() > Duration::from_millis(220)
+            && self.since.elapsed()
+                > Duration::from_millis(if self.scenario.starts_with("pages-") {
+                    90
+                } else {
+                    220
+                })
             && let Some(name) = ctx.data_mut(|d| d.remove_temp::<String>("capture".into()))
         {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(name)));
@@ -1193,6 +1414,25 @@ fn main() -> eframe::Result {
             cfg.theme = Theme::Light;
         }
     }
+    if scenario.starts_with("pages-") {
+        cfg.shell = Shell::Bash;
+        cfg.start_dir.clear();
+        // Set DESKTOP_LANG=zh to capture the same pages in Chinese.
+        if env::var("DESKTOP_LANG").is_ok_and(|v| v == "zh") {
+            cfg.language = windterm_plus::Language::SimplifiedChinese;
+        }
+        if scenario.ends_with("-light") {
+            cfg.theme = Theme::Light;
+        }
+        cfg.servers.push(Server {
+            name: "sample-ssh".into(),
+            host: "ssh.example.test".into(),
+            user: "demo".into(),
+            port: "22".into(),
+            group: "Samples".into(),
+            ..Default::default()
+        });
+    }
     if scenario == "edit" {
         cfg.servers.push(Server {
             name: "Example".into(),
@@ -1274,32 +1514,34 @@ fn main() -> eframe::Result {
     }
     let size = if scenario == "compact" {
         [650., 440.]
-    } else if matches!(
-        scenario.as_str(),
-        "settings"
-            | "engines"
-            | "engines-light"
-            | "chrome"
-            | "chrome-light"
-            | "buttons"
-            | "buttons-light"
-            | "advanced"
-            | "reference"
-            | "auth"
-            | "fonts"
-            | "fonts-light"
-            | "light"
-            | "edit"
-            | "protocols"
-            | "protocols-light"
-            | "localized"
-            | "defaults"
-            | "white"
-            | "mixed"
-            | "commands"
-            | "ai"
-            | "ai-light"
-    ) {
+    } else if scenario.starts_with("pages-")
+        || matches!(
+            scenario.as_str(),
+            "settings"
+                | "engines"
+                | "engines-light"
+                | "chrome"
+                | "chrome-light"
+                | "buttons"
+                | "buttons-light"
+                | "advanced"
+                | "reference"
+                | "auth"
+                | "fonts"
+                | "fonts-light"
+                | "light"
+                | "edit"
+                | "protocols"
+                | "protocols-light"
+                | "localized"
+                | "defaults"
+                | "white"
+                | "mixed"
+                | "commands"
+                | "ai"
+                | "ai-light"
+        )
+    {
         [1160., 740.]
     } else if scenario == "demo" {
         [1280., 725.]

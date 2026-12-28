@@ -297,7 +297,10 @@ pub(super) fn show(s: &mut Sheet<'_>, cfg: &mut Settings, page: Page) {
     let l = s.lang;
     use Page::*;
     match page {
-        AppProxy => transport::proxy(s, &mut cfg.session_defaults.ssh.jump_host, true),
+        AppProxy => {
+            let hosts = jump_hosts(cfg);
+            transport::proxy(s, &mut cfg.session_defaults.ssh.jump_host, &hosts, true)
+        }
         SearchEngines => engines(s),
         Safety => security(s),
         Terminal => terminal(s),

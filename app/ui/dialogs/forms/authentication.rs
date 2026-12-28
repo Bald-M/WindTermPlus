@@ -3,18 +3,35 @@ use crate::connection::Platform;
 use controls::Sheet;
 
 pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, bottom: f32) {
+    let all = [Platform::Mac, Platform::Linux, Platform::Windows];
+    let tabs = [
+        ("&macOS", 0., 9.),
+        ("&Linux", 54., 8.),
+        ("&Windows", 107., 8.34375),
+    ];
+    let mut current = all.iter().position(|v| v == platform).unwrap_or(0);
+    tab_panel(sheet, tabs, 175., &mut current, y, bottom);
+    *platform = all[current];
+}
+
+/// Three tabs above a framed page, as (name, left edge, text inset).
+/// The shelf below them is `end` points wide.
+pub(super) fn tab_panel(
+    sheet: &mut Sheet<'_>,
+    tabs: [(&str, f32, f32); 3],
+    end: f32,
+    current: &mut usize,
+    y: f32,
+    bottom: f32,
+) {
     let p = sheet.p;
     let h = if p.dark { 24. } else { 27. };
     sheet.frame(y + h, bottom - y - h);
-    let shelf = Rect::from_min_size(sheet.at(0., y), vec2(175., h));
+    let shelf = Rect::from_min_size(sheet.at(0., y), vec2(end, h));
     if p.dark {
         // Only an active outside tab continues the panel's upright edge.
-        let left = if *platform == Platform::Mac { 1. } else { 0. };
-        let right = if *platform == Platform::Windows {
-            174.
-        } else {
-            175.
-        };
+        let left = if *current == 0 { 1. } else { 0. };
+        let right = if *current == 2 { end - 1. } else { end };
         sheet.ui.painter().rect_filled(
             Rect::from_min_max(sheet.at(left, y + h), sheet.at(right, y + h + 1.)),
             0.,
@@ -23,23 +40,20 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
     } else {
         sheet.ui.painter().rect_filled(shelf, 0., p.line);
     }
-    for (choice, name, start, width) in [
-        (Platform::Mac, "&macOS", 0., 53.),
-        (Platform::Linux, "&Linux", 54., 52.),
-        (
-            Platform::Windows,
-            "&Windows",
-            107.,
-            if p.dark { 68. } else { 67. },
-        ),
-    ] {
-        let r = Rect::from_min_size(sheet.at(start, y), vec2(width, h));
-        if hit(sheet.ui, r, &name[1..]).clicked() {
-            *platform = choice;
+    for (i, (name, start, inset)) in tabs.into_iter().enumerate() {
+        let (first, last) = (i == 0, i == 2);
+        let stop = match tabs.get(i + 1) {
+            Some(next) => next.1 - 1.,
+            None if p.dark => end,
+            None => end - 1.,
+        };
+        let r = Rect::from_min_size(sheet.at(start, y), vec2(stop - start, h));
+        let response = hit(sheet.ui, r, &name.replace('&', ""));
+        if response.clicked() {
+            *current = i;
         }
-        let selected = *platform == choice;
-        let first = choice == Platform::Mac;
-        let last = choice == Platform::Windows;
+        let hot = response.hovered();
+        let selected = *current == i;
         let brush = sheet.ui.painter();
         if p.dark {
             // The selected tab owns the separator immediately before it.
@@ -48,7 +62,8 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
             } else {
                 r
             };
-            brush.rect_filled(tab, 0., p.inactive_tab);
+            let fill = if hot { p.line } else { p.inactive_tab };
+            brush.rect_filled(tab, 0., fill);
             if selected {
                 let left = tab.left() + if first { 1. } else { 0. };
                 let right = tab.right() - if last { 1. } else { 0. };
@@ -67,7 +82,8 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
                 r
             };
             if !selected {
-                brush.rect_filled(tab.with_max_y(tab.bottom() - 1.), 0., theme::hex(0xdcdcdc));
+                let fill = if hot { p.tab() } else { theme::hex(0xdcdcdc) };
+                brush.rect_filled(tab.with_max_y(tab.bottom() - 1.), 0., fill);
             } else if last {
                 let tab = tab.with_max_x(shelf.right());
                 brush.rect_filled(tab, 0., p.raised);
@@ -77,12 +93,7 @@ pub(super) fn platforms(sheet: &mut Sheet<'_>, platform: &mut Platform, y: f32, 
             }
         }
         // The trailing light tab expands to the right instead of dropping a point.
-        let inset = match choice {
-            Platform::Mac => 9.,
-            Platform::Linux => 8.,
-            Platform::Windows if selected && !p.dark => 8.84375,
-            Platform::Windows => 8.34375,
-        };
+        let inset = inset + if last && selected && !p.dark { 0.5 } else { 0. };
         let offset = if selected && (p.dark || !last) {
             1.
         } else {
@@ -106,8 +117,12 @@ pub(super) fn authentication(
     p: Palette,
     draft: &mut Server,
     form: &mut ConnectionForm,
+    bottom: f32,
 ) {
-    let sheet = &mut Sheet::new(ui, p, 414.);
+    // Half of any height beyond the regular window goes to the framed area.
+    let regular = if p.dark { 524. } else { 521. };
+    let grown = ((bottom - regular) / 2.).floor().max(0.);
+    let sheet = &mut Sheet::new(ui, p, 414. + grown);
     let lang = sheet.lang;
     sheet.caption(
         0.,
@@ -159,7 +174,7 @@ pub(super) fn authentication(
         ),
     );
     let extra = if p.dark { 0. } else { 3. };
-    let after = if p.dark { 0. } else { -2. };
+    let after = grown + if p.dark { 0. } else { -2. };
     let before = form.platform;
     let previous = sheet.ui.make_persistent_id(("identity", before as usize));
     let focused = sheet

@@ -5,7 +5,7 @@ use crate::{
     Language, SessionIcon, Shell,
     ui::{
         theme::{Palette, hex},
-        widgets::{hit, shell_icon},
+        widgets::{hit, raise_side_button, shell_icon},
     },
 };
 use eframe::egui::{self, Frame, Pos2, Rect, Sense, Ui, vec2};
@@ -83,7 +83,7 @@ pub(in crate::ui) fn picker(
     let button = hit(ui, Rect::from_center_size(at, vec2(28., 22.)), hint);
     let popup = egui::Popup::menu(&button);
     if button.hovered() || popup.is_open() {
-        ui.painter().rect_filled(button.rect, 0., p.hover);
+        raise_side_button(ui, p, button.rect);
     }
     button.on_hover_text(hint);
     if let Some(marker) = *icon {

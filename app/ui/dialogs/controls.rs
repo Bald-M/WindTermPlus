@@ -131,6 +131,8 @@ pub(super) struct Sheet<'a> {
     pub ui: &'a mut Ui,
     pub p: Palette,
     pub lang: crate::Language,
+    /// Give the keyboard to the next drop-down.
+    pub focus_combo: bool,
     rect: Rect,
 }
 impl<'a> Sheet<'a> {
@@ -139,6 +141,7 @@ impl<'a> Sheet<'a> {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         Self {
             lang: crate::Language::current(ui.ctx()),
+            focus_combo: false,
             ui,
             p,
             rect,
@@ -221,7 +224,7 @@ impl<'a> Sheet<'a> {
         };
         let stroke = if !enabled {
             None
-        } else if response.hovered() || response.has_focus() {
+        } else if response.has_focus() {
             Some(self.p.accent)
         } else {
             Some(self.p.tool_ink())
@@ -241,6 +244,10 @@ impl<'a> Sheet<'a> {
     pub fn edit(&mut self, r: Rect, val: &mut String, hint: &str, focus: bool) -> Response {
         self.edit_with_id(r, val, hint, focus, None)
     }
+    /// An empty field stands for `value`, so show it like entered text.
+    pub fn edit_or(&mut self, r: Rect, val: &mut String, value: &str) -> Response {
+        self.edit_hinted(r, val, value, self.p.text, false, None)
+    }
     pub fn edit_with_id(
         &mut self,
         r: Rect,
@@ -249,11 +256,22 @@ impl<'a> Sheet<'a> {
         focus: bool,
         id: Option<egui::Id>,
     ) -> Response {
+        self.edit_hinted(r, val, hint, self.p.line, focus, id)
+    }
+    fn edit_hinted(
+        &mut self,
+        r: Rect,
+        val: &mut String,
+        hint: &str,
+        ink: Color32,
+        focus: bool,
+        id: Option<egui::Id>,
+    ) -> Response {
         self.field_background(r);
         let id = id.unwrap_or_else(|| self.ui.next_auto_id());
         self.ui.skip_ahead_auto_ids(1);
         let length = val.chars().count();
-        let hint = RichText::new(hint).monospace().size(12.).color(self.p.line);
+        let hint = RichText::new(hint).monospace().size(12.).color(ink);
         let field = field(val, "").hint_text(hint).text_color(self.p.text);
         let area = r.shrink2(vec2(5., 0.));
         let edit = line_edit::show(self.ui, area, self.p.canvas, id, length, field);
@@ -302,6 +320,11 @@ impl<'a> Sheet<'a> {
         self.divider(r, divider);
         let browse = r.with_min_x(divider + 2.);
         let response = hit(self.ui, browse, self.lang.pick("Browse...", "浏览…"));
+        if response.hovered() {
+            let face =
+                Rect::from_min_max(pos2(r.right() - 29., r.top() + 3.), r.max - vec2(1., 3.));
+            crate::ui::widgets::raise_side_button(self.ui, self.p, face);
+        }
         text(
             self.ui,
             pos2(
@@ -311,11 +334,7 @@ impl<'a> Sheet<'a> {
             Align2::LEFT_CENTER,
             "...",
             12.,
-            if response.hovered() {
-                self.p.accent
-            } else {
-                self.p.text
-            },
+            self.p.text,
         );
         if response.clicked() {
             let dialog = rfd::FileDialog::new();
@@ -364,6 +383,19 @@ impl<'a> Sheet<'a> {
             self.arrow(r);
         }
         clipped(self.ui, r.shrink2(vec2(5., 0.)), contents, 12., self.p.text);
+        self.explain(r, tip);
+    }
+    /// A drop-down that another setting switches off.
+    pub fn disabled_combo(&mut self, r: Rect, contents: &str, tip: &str) {
+        let r = r.with_max_y(r.top() + 23.);
+        self.disabled_background(r);
+        self.arrow(r);
+        let (inset, ink) = if self.p.dark {
+            (5., self.p.text)
+        } else {
+            (3., disabled_text(self.p))
+        };
+        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
         self.explain(r, tip);
     }
     fn disabled_background(&self, r: Rect) {
@@ -457,6 +489,19 @@ impl<'a> Sheet<'a> {
         suffix: &str,
         filled: bool,
     ) {
+        self.number_field(r, value, range, step, suffix, filled, None);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn number_field(
+        &mut self,
+        r: Rect,
+        value: &mut f32,
+        range: std::ops::RangeInclusive<f32>,
+        step: f32,
+        suffix: &str,
+        filled: bool,
+        zero: Option<&str>,
+    ) {
         let digits = if step < 0.1 {
             2
         } else if step < 1. {
@@ -481,13 +526,16 @@ impl<'a> Sheet<'a> {
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                 ui.spacing_mut().button_padding = egui::Vec2::ZERO;
                 ui.spacing_mut().interact_size = vec2(0., field.height());
-                ui.add(
-                    egui::DragValue::new(value)
-                        .range(range.clone())
-                        .speed(step * 0.5)
-                        .fixed_decimals(digits)
-                        .suffix(suffix),
-                );
+                let mut drag = egui::DragValue::new(value)
+                    .range(range.clone())
+                    .speed(step * 0.5)
+                    .fixed_decimals(digits);
+                if let Some(name) = zero {
+                    drag = drag.custom_formatter(move |_, _| name.into());
+                } else {
+                    drag = drag.suffix(suffix);
+                }
+                ui.add(drag);
             });
         self.arrows(if filled {
             r.with_max_x(r.right() + 1.)
@@ -509,14 +557,27 @@ impl<'a> Sheet<'a> {
         range: std::ops::RangeInclusive<u16>,
         suffix: &str,
     ) -> bool {
+        self.spin_or(r, value, range, suffix, None)
+    }
+    /// Like `spin`, with a word such as "off" in place of a zero.
+    pub fn spin_or(
+        &mut self,
+        r: Rect,
+        value: &mut u16,
+        range: std::ops::RangeInclusive<u16>,
+        suffix: &str,
+        zero: Option<&str>,
+    ) -> bool {
         let old = *value;
         let mut number = f32::from(*value);
-        self.number(
+        self.number_field(
             r,
             &mut number,
             f32::from(*range.start())..=f32::from(*range.end()),
             1.,
             suffix,
+            false,
+            zero.filter(|_| old == 0),
         );
         *value = number.round() as u16;
         old != *value
@@ -525,60 +586,157 @@ impl<'a> Sheet<'a> {
 
 impl Sheet<'_> {
     pub fn combo(&mut self, r: Rect, names: &[&str], current: usize) -> Option<usize> {
+        self.combo_with(r, names, current, |_| true)
+    }
+
+    /// Open the original's list of values without offering the ones that
+    /// have no effect here. Rows outside `available` explain themselves.
+    pub fn combo_with(
+        &mut self,
+        r: Rect,
+        names: &[&str],
+        current: usize,
+        available: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let p = self.p;
+        let note = self.note();
         let label = names.get(current).copied().unwrap_or("");
         self.readout(r, label, true);
+        // An open list owns the arrow keys and Enter: neither may reach the
+        // fields behind it or submit the form.
+        let id = self.ui.next_auto_id();
+        let row = id.with("row");
+        let open = egui::Popup::is_id_open(self.ui.ctx(), id.with("popup"));
+        let mut marked = if open {
+            self.ui.data(|d| d.get_temp(row)).unwrap_or(current)
+        } else {
+            current
+        };
+        let mut moved = false;
+        let mut chosen = false;
+        if open {
+            self.ui.input_mut(|i| {
+                let none = egui::Modifiers::NONE;
+                let down = i.count_and_consume_key(none, Key::ArrowDown);
+                let up = i.count_and_consume_key(none, Key::ArrowUp);
+                moved = down != up;
+                marked = (marked + down)
+                    .saturating_sub(up)
+                    .min(names.len().saturating_sub(1));
+                chosen = i.consume_key(none, Key::Enter);
+            });
+        }
         let response = hit(self.ui, r, label);
-        if response.hovered() || response.has_focus() {
-            outline(self.ui, r, self.p.muted);
+        if std::mem::take(&mut self.focus_combo) || response.clicked() {
+            response.request_focus();
+        }
+        let arrows = egui::EventFilter {
+            vertical_arrows: open,
+            ..Default::default()
+        };
+        self.ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
+        if response.has_focus() {
+            outline(self.ui, r.with_max_y(r.top() + 23.), p.accent);
         }
         // Place the current choice over its field and keep all the rows on
         // screen. egui retains popup dismissal and keyboard navigation.
-        let mut selection = None;
+        let mut selection = (chosen && available(marked)).then_some(marked);
         let screen = self.ui.ctx().content_rect();
         let row_height = 20.;
         let height = row_height * names.len() as f32 + 2.;
         let top = (r.top() - current as f32 * row_height)
             .clamp(screen.top(), (screen.bottom() - height).max(screen.top()));
-        let frame = Frame::NONE
-            .fill(self.p.canvas)
-            .stroke(Stroke::new(1_f32, self.p.line));
-        egui::Popup::menu(&response)
+        let edge = if p.dark { p.line } else { theme::hex(0x898989) };
+        let frame = Frame::NONE.fill(p.canvas).inner_margin(Margin::same(1));
+        let popup = egui::Popup::menu(&response)
             .anchor(pos2(r.left(), top))
             .align(egui::RectAlign::BOTTOM_START)
             .align_alternatives(&[])
             .frame(frame)
             .width(r.width())
+            // A click on an unavailable row leaves the list open.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width((r.width() - 2.).max(30.));
                 ui.spacing_mut().item_spacing.y = 0.;
-                for (i, name) in names.iter().enumerate() {
-                    let (row, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), row_height),
-                        Sense::hover(),
-                    );
-                    let item = hit(ui, row, name);
-                    let hot = item.hovered() || item.has_focus();
-                    if hot || i == current {
-                        ui.painter().rect_filled(
-                            row,
-                            0.,
-                            if hot { self.p.accent } else { self.p.selected },
-                        );
+                let rows = |ui: &mut Ui| {
+                    // The highlight follows whichever moved last: pointer or keys.
+                    let pointer = ui.input(|i| {
+                        (i.pointer.delta() != egui::Vec2::ZERO)
+                            .then_some(i.pointer.hover_pos())
+                            .flatten()
+                    });
+                    if let Some(at) = pointer.filter(|&at| ui.clip_rect().contains(at)) {
+                        let row = ((at.y - ui.min_rect().top()) / row_height).floor();
+                        if row >= 0. && row < names.len() as f32 {
+                            marked = row as usize;
+                        }
                     }
-                    clipped(
-                        ui,
-                        row.shrink2(vec2(5., 0.)),
-                        name,
-                        12.,
-                        if hot { self.p.on_accent } else { self.p.text },
-                    );
-                    if item.clicked() {
-                        selection = Some(i);
+                    if chosen && available(marked) {
                         ui.close();
                     }
-                }
+                    for (i, name) in names.iter().enumerate() {
+                        let (row, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), row_height),
+                            Sense::hover(),
+                        );
+                        let id = ui.next_auto_id();
+                        ui.skip_ahead_auto_ids(1);
+                        let item = if available(i) {
+                            ui.interact(row, id, Sense::CLICK)
+                        } else {
+                            ui.interact(row, id, Sense::hover()).on_hover_text(note)
+                        };
+                        item.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, available(i), *name)
+                        });
+                        let hot = i == marked;
+                        if hot {
+                            let fill = if p.dark { p.inactive_tab } else { p.line };
+                            ui.painter().rect_filled(row, 0., fill);
+                        }
+                        let ink = if !available(i) && i != current {
+                            disabled_text(p)
+                        } else if hot && !p.dark {
+                            theme::hex(0x444444)
+                        } else {
+                            p.text
+                        };
+                        clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., ink);
+                        if response.clicked() && i == current {
+                            item.scroll_to_me(Some(Align::Center));
+                        } else if moved && hot {
+                            item.scroll_to_me(None);
+                        }
+                        if item.clicked() {
+                            selection = Some(i);
+                            ui.close();
+                        }
+                    }
+                };
+                ScrollArea::vertical()
+                    .max_height((screen.height() - 2.).max(row_height))
+                    .show(ui, rows);
             });
+        if let Some(popup) = popup {
+            self.ui.data_mut(|d| d.insert_temp(row, marked));
+            let painter = self.ui.ctx().layer_painter(popup.response.layer_id);
+            painter.rect_stroke(
+                popup.response.rect,
+                0.,
+                Stroke::new(1_f32, edge),
+                StrokeKind::Inside,
+            );
+        } else {
+            self.ui.data_mut(|d| d.remove_temp::<usize>(row));
+        }
         selection
+    }
+
+    /// A read-only drop-down: every value stays visible, none can be chosen.
+    pub fn fixed_combo(&mut self, r: Rect, names: &[&str], current: usize) {
+        self.combo_with(r, names, current, |_| false);
+        self.explain(r, self.note());
     }
 
     pub fn choices(&mut self, y: f32, names: &[&str], current: usize) -> Option<usize> {

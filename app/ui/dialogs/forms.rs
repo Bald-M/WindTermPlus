@@ -65,6 +65,8 @@ pub(in crate::ui) struct ConnectionForm {
     modem: usize,
     selected_algorithm: [usize; 4],
     groups: Vec<String>,
+    /// Saved hosts that can serve as a jump server.
+    pub hosts: Vec<String>,
     pub local_options: crate::TerminalOptions,
     pub shell: Shell,
     pub directory: String,
@@ -94,9 +96,10 @@ impl ConnectionForm {
         groups.dedup();
         Self {
             groups,
+            hosts: jump_hosts(cfg),
             local_options: cfg.session_defaults.local.clone(),
             page: Page::General,
-            fields_active: false,
+            fields_active: true,
             tab: ProtocolTab::Ssh,
             cursor: cfg.cursor,
             scrollback: cfg.scrollback,
@@ -110,6 +113,80 @@ impl ConnectionForm {
             platform: crate::connection::Platform::HOST,
             identity_visited: [false; 3],
         }
+    }
+}
+
+fn jump_hosts(cfg: &Settings) -> Vec<String> {
+    let mut hosts: Vec<_> = cfg
+        .servers
+        .iter()
+        // The jump server gets a bare alias: a session that names a user or
+        // port would be reached with other settings than its own.
+        .filter(|server| server.user.is_empty() && matches!(&*server.port, "" | "22"))
+        .map(|server| server.host.clone())
+        .filter(|host| crate::SessionOptions::validate_jump_host(host).is_ok())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+struct TreeRow {
+    item: egui::Response,
+    page: Page,
+    selected: bool,
+    root: bool,
+    /// Whether a group shows its children.
+    open: Option<bool>,
+}
+
+fn fold_key(ui: &Ui, page: Page) -> egui::Id {
+    ui.make_persistent_id(("fold-section", page as usize))
+}
+
+/// Up and Down wrap around the visible rows. Left folds a group or returns
+/// to it, and Right opens a group or enters it.
+fn tree_keys(ui: &Ui, rows: &[TreeRow], page: &mut Page) {
+    let Some(at) = rows.iter().position(|row| row.selected) else {
+        return;
+    };
+    let row = &rows[at];
+    if !row.item.has_focus() {
+        return;
+    }
+    let arrows = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(row.item.id, arrows));
+    let pressed = |key| ui.input(|i| i.key_pressed(key));
+    let fold = |fold: bool| ui.data_mut(|d| d.insert_temp(fold_key(ui, row.page), fold));
+    let next = if pressed(egui::Key::ArrowDown) {
+        (at + 1) % rows.len()
+    } else if pressed(egui::Key::ArrowUp) {
+        (at + rows.len() - 1) % rows.len()
+    } else if pressed(egui::Key::ArrowLeft) {
+        if row.open == Some(true) {
+            fold(true);
+        }
+        match rows[..at].iter().rposition(|row| row.root) {
+            Some(parent) if !row.root => parent,
+            _ => at,
+        }
+    } else if pressed(egui::Key::ArrowRight) {
+        if row.open == Some(false) {
+            fold(false);
+        }
+        at + usize::from(row.open == Some(true))
+    } else {
+        return;
+    };
+    ui.ctx().request_repaint();
+    if let Some(target) = rows.get(next).filter(|_| next != at) {
+        *page = target.page;
+        target.item.request_focus();
+        target.item.scroll_to_me(None);
     }
 }
 
@@ -195,6 +272,7 @@ fn columns(
         .id_salt(("pages", lang))
         .show(tree, |ui| {
             let mut collapsed = false;
+            let mut rows = Vec::new();
             for &(id, label) in links {
                 let group = matches!(
                     id,
@@ -216,12 +294,12 @@ fn columns(
                     continue;
                 }
                 let selected = id == *page || (id == Page::General && *page == Page::LocalDefaults);
-                let item = list_row(ui, tree_colors, label, selected);
+                let item = tree_row(ui, tree_colors, label, selected);
                 if root {
                     collapsed = false;
                 }
                 if group {
-                    let key = ui.make_persistent_id(("fold-section", id as usize));
+                    let key = fold_key(ui, id);
                     collapsed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
                     if item.clicked()
                         && item
@@ -246,8 +324,17 @@ fn columns(
                 }
                 if item.clicked() {
                     *page = id;
+                    item.request_focus();
                 }
+                rows.push(TreeRow {
+                    item,
+                    page: id,
+                    selected,
+                    root,
+                    open: group.then_some(!collapsed),
+                });
             }
+            tree_keys(ui, &rows, page);
         });
     let body = &mut sub_ui(ui, right, ("fields", *page as usize));
     body.spacing_mut().item_spacing.y = 6.;
