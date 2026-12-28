@@ -3,6 +3,7 @@ use crate::ui::popup;
 use crate::workspace::Tab;
 use alacritty_terminal::grid::Dimensions;
 use egui::{ScrollArea, Sense, Stroke, StrokeKind};
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 struct View {
@@ -59,7 +60,7 @@ fn breadcrumbs(ui: &Ui, p: Palette, field: Rect, target: &Target) {
     );
     let parent = if p.dark { p.text } else { egui::Color32::BLACK };
     let mut x = field.left() + if p.dark { 45.5 } else { 46.5 };
-    let step = |part: &str| (theme::ui_width(part) + 0.02).ceil() + 32.15;
+    let step = |part: &str| (label_width(ui, part) + 0.02).ceil() + 32.15;
     let last = parts.len() - 1;
     let room = field.right() - 50. - x;
     // Without enough room, the parents keep two letters each and the
@@ -382,7 +383,7 @@ impl TerminalApp {
                 name.clone()
             };
             // Only the selected tab keeps room for its close button.
-            let text = label.chars().count() as f32 * theme::UI_ADVANCE;
+            let text = label.width() as f32 * theme::UI_ADVANCE;
             let width = if selected {
                 // A light tab ends in a rule unless it is the last one.
                 let rule = if p.dark || (!dock && n + 1 < count) {

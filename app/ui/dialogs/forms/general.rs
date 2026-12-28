@@ -483,11 +483,18 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
     );
     s.caption(0., 69., l.pick("&Working directory:", "工作目录:"));
     let hint = if defaults { "" } else { "${HomeDir}" };
-    s.edit_or(s.row(0., 83., s.width()), &mut form.directory, hint)
+    let field = s
+        .edit_or(s.row(0., 83., s.width()), &mut form.directory, hint)
         .on_hover_text(l.pick(
-            "Leave blank to start in the home directory.",
-            "留空时从主目录启动。",
+            "Leave blank to start in the home directory. Right-click to choose a folder.",
+            "留空时从主目录启动。右键点击可选择文件夹。",
         ));
+    let browse = || vec![popup::item(l.pick("Browse...", "浏览…"), "", ()).into()];
+    if popup::show(egui::Popup::context_menu(&field), s.p, browse).is_some()
+        && let Some(path) = rfd::FileDialog::new().pick_folder()
+    {
+        form.directory = path.to_string_lossy().into_owned();
+    }
     s.caption(
         0.,
         121.,

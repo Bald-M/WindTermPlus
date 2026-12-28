@@ -114,7 +114,7 @@ pub(crate) struct Annotation {
     pub selected: bool,
     /// Drawn by a full-screen program, not by a shell.
     pub plain: bool,
-    /// Belongs to the output of a prompt above the view.
+    /// Not a prompt, in a session that has shown one.
     pub inside: bool,
     /// Nothing was ever written below this line.
     pub last: bool,

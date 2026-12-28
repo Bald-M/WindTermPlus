@@ -299,8 +299,8 @@ impl TerminalApp {
         let engines = self.cfg.search_engines.iter().enumerate();
         engines
             .map(|(i, engine)| {
-                // A name may contain the mark of a mnemonic.
-                let name = engine.name.replace('&', "&&");
+                // Menu labels mark a mnemonic with this character.
+                let name = engine.name.replace('&', "＆");
                 item(name, "", Command::SearchOnline(i)).icon().into()
             })
             .collect()
@@ -1013,7 +1013,6 @@ impl TerminalApp {
         rows
     }
 
-    /// The context menu of a tab, and of its row in the explorer.
     /// The menu of a tab, or of the row of one pane in the Explorer. `whole`
     /// closes every pane of a split together.
     pub(in crate::ui) fn view_menu(&self, id: u64, explorer: bool, whole: bool) -> Rows {

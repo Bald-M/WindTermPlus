@@ -372,24 +372,6 @@ impl<'a> Sheet<'a> {
     pub fn arrow(&self, r: Rect) {
         crate::ui::icons::spin_arrow(self.ui, r.right_center() - vec2(9., 0.5), true);
     }
-    pub fn inactive_field(&mut self, r: Rect, contents: &str, arrow: bool, tip: &str) {
-        let r = if arrow {
-            r.with_max_y(r.top() + 23.)
-        } else {
-            r
-        };
-        self.disabled_background(r);
-        if arrow {
-            self.arrow(r);
-        }
-        let (inset, ink) = if self.p.dark {
-            (5., self.p.text)
-        } else {
-            (3., disabled_text(self.p))
-        };
-        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
-        self.explain(r, tip);
-    }
     pub fn inactive_number(&mut self, r: Rect, contents: &str, tip: &str) {
         let (inset, ink) = if self.p.dark {
             self.disabled_background(r.shrink2(vec2(0., 1.)));
@@ -426,7 +408,7 @@ impl<'a> Sheet<'a> {
     }
     pub fn disabled_hint(&mut self, r: Rect, hint: &str, tip: &str) {
         self.disabled_background(r);
-        clipped(self.ui, r.shrink2(vec2(5., 0.)), hint, 12., self.p.line);
+        field_text(self.ui, r.shrink2(vec2(5., 0.)), hint, self.p.line);
         self.explain(r, tip);
     }
     pub fn display_path(&mut self, r: Rect, value: &str, inactive: bool, tip: &str) {
@@ -444,7 +426,7 @@ impl<'a> Sheet<'a> {
             outline(self.ui, r, self.p.line);
             self.p.line
         };
-        clipped(self.ui, field, value, 12., ink);
+        field_text(self.ui, field, value, ink);
         self.divider(r, divider);
         let color = if inactive {
             disabled_text(self.p)
@@ -474,13 +456,12 @@ impl<'a> Sheet<'a> {
         }
         let inset = if arrow && !self.p.dark { 3. } else { 5. };
         let field = r.shrink2(vec2(inset, 0.));
-        clipped(
-            self.ui,
-            field.with_max_x(field.right() - if arrow { 14. } else { 0. }),
-            contents,
-            12.,
-            self.p.text,
-        );
+        if arrow {
+            let label = field.with_max_x(field.right() - 14.);
+            clipped(self.ui, label, contents, 12., self.p.text);
+        } else {
+            field_text(self.ui, field, contents, self.p.text);
+        }
     }
     pub fn arrows(&self, r: Rect) {
         for sign in [-1., 1.] {

@@ -481,3 +481,17 @@ fn arrows_beside_crowded_tabs_scroll_without_switching() {
     assert!(first(&out));
     assert_eq!(app.desk.active_id(), active);
 }
+
+#[test]
+fn renaming_reaches_the_tab_from_every_pane_of_a_split() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    let first = app.desk.active_id().unwrap();
+    app.run(&ctx, Command::Split(Axis::Across));
+    assert_ne!(app.desk.active_id(), Some(first));
+    app.run(&ctx, Command::Rename(first));
+    modal_frame(&ctx, &mut app, vec![]);
+    modal_frame(&ctx, &mut app, vec![Event::Text("renamed".into())]);
+    activate(&ctx, &mut app, "确定");
+    let tab = app.desk.tab_of(first).unwrap();
+    assert!(tab.custom_title.contains("renamed"));
+}

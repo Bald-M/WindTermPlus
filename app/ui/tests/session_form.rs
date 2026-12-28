@@ -1143,6 +1143,15 @@ fn unavailable_choices_are_listed_but_cannot_be_selected() {
 }
 
 #[test]
+fn the_caret_page_offers_every_shape_that_preferences_have() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.cfg.cursor = crate::Cursor::Rectangle;
+    app.run(&ctx, Command::Connect);
+    choose(&ctx, &mut app, "Window");
+    assert!(shows(&ctx, &mut app, "rectangle"));
+}
+
+#[test]
 fn switching_protocols_keeps_each_draft() {
     let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
     window_frame(&ctx, &mut app, vec![Event::Text("demo@keep.test".into())]);

@@ -261,3 +261,53 @@ fn window_shortcuts_work_while_the_command_bar_has_focus() {
     assert_eq!(app.desk.panes.len(), panes + 1);
     assert_eq!(raw.events, [press(Key::A)]);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_shortcut_to_paste_the_selection_is_not_a_copy() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &["-c", "echo READY; read -r text; echo GOT:$text"],
+        std::env::temp_dir(),
+    );
+    wait_for_text(&app, "READY");
+    app.active().unwrap().find("READY", false, false);
+    let mut raw = RawInput {
+        modifiers: Modifiers::MAC_CMD | Modifiers::SHIFT,
+        events: vec![Event::Cut, enter()],
+        ..Default::default()
+    };
+    app.keyboard(&ctx, &mut raw);
+    wait_for_text(&app, "GOT:READY");
+    let output = ctx.run(Default::default(), |_| {});
+    let copies = |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::CopyText(_));
+    assert!(!output.platform_output.commands.iter().any(copies));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn shortcuts_missing_from_the_native_menu_work_beside_the_find_bar() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::Find);
+    let press = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    // The native menu serves the second one, and the editor the third.
+    let rest = [
+        press(Key::B, command),
+        press(Key::ArrowLeft, command | Modifiers::SHIFT),
+    ];
+    let mut events = vec![press(Key::F3, command)];
+    events.extend(rest.clone());
+    let mut raw = RawInput {
+        events,
+        ..Default::default()
+    };
+    app.keyboard(&ctx, &mut raw);
+    assert_eq!(raw.events, rest);
+}

@@ -92,7 +92,7 @@ pub(super) fn session_info(popup: egui::Popup<'_>, p: Palette, lang: Language, p
         }
         let value = rows
             .iter()
-            .map(|(_, value, _)| theme::ui_width(value))
+            .map(|(_, value, _)| label_width(ui, value))
             .fold(150., f32::max)
             .ceil();
         let height = if rows.len() > 1 { 180. } else { 62. };
@@ -177,7 +177,7 @@ impl TerminalApp {
             }
             let width = rows
                 .iter()
-                .map(|(_, name)| (theme::ui_width(name) + 40.).ceil())
+                .map(|(_, name)| (label_width(ui, name) + 40.).ceil())
                 .fold(129., f32::max);
             let key = ui.id().with("filter");
             let mut filter: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();

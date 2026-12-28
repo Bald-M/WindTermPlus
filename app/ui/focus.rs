@@ -194,7 +194,7 @@ impl Mode {
 impl TerminalApp {
     pub(super) fn toggle_focus(&mut self, ctx: &Context) {
         if let Some((layout, fullscreen)) = self.focus_mode.saved.take() {
-            self.apply_layout(ctx, layout, fullscreen, false);
+            self.apply_layout(ctx, layout, fullscreen, self.on_top);
         } else if self.focus_mode.profile.ask {
             self.dialog = Some(Dialog::Focus(self.focus_mode.profile));
         } else {
@@ -214,7 +214,7 @@ impl TerminalApp {
             ctx,
             profile.layout(layout),
             profile.full.apply(fullscreen),
-            profile.top.apply(false),
+            profile.top.apply(self.on_top),
         );
     }
 
@@ -233,8 +233,8 @@ impl TerminalApp {
         ctx.request_repaint();
     }
 
-    pub(super) fn apply_window_level(&self, ctx: &Context, focus: bool) {
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if focus || self.on_top {
+    pub(super) fn apply_window_level(&self, ctx: &Context, top: bool) {
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if top {
             WindowLevel::AlwaysOnTop
         } else {
             WindowLevel::Normal

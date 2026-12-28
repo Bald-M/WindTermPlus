@@ -515,7 +515,8 @@ impl TerminalApp {
         self.type_key(key, egui::Modifiers::CTRL, vec![byte]);
     }
 
-    // The native macOS menu serves these shortcuts even while an editor has focus.
+    /// Shortcuts that work while an editor has the focus. The native macOS menu
+    /// serves most of them itself.
     fn editor_shortcuts(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         use Command::*;
         raw.events.retain(|event| {
@@ -536,6 +537,12 @@ impl TerminalApp {
                     | FocusCommandBar,
                 ) => true,
                 Some(Find) if self.find.is_some() => true,
+                Some(command)
+                    if cfg!(target_os = "macos")
+                        && !matches!(command, Recent(_) | NewWindow | FindSelection(_)) =>
+                {
+                    true
+                }
                 Some(command) => {
                     if self.dialog.is_none() {
                         self.run(ctx, command);
@@ -577,7 +584,7 @@ impl TerminalApp {
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        if !cfg!(target_os = "macos") && (self.find.is_some() || Self::editing(ctx)) {
+        if self.find.is_some() || Self::editing(ctx) {
             self.editor_shortcuts(ctx, raw);
             if self.dialog.is_some() {
                 return;
@@ -728,6 +735,13 @@ impl TerminalApp {
                             && !insert_pressed() =>
                     {
                         self.control_copy(ctx, *event == Event::Cut)
+                    }
+                    // The shortcut to paste the selection arrives as a cut too.
+                    Event::Cut
+                        if mods.shift && (cfg!(target_os = "macos") || mods.ctrl && mods.alt) =>
+                    {
+                        self.run(ctx, Command::PasteSelection);
+                        consume = self.dialog.is_some();
                     }
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {

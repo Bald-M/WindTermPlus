@@ -48,7 +48,7 @@ impl TerminalApp {
     ) -> f32 {
         let lang = self.cfg.language;
         let mut width = 0_f32;
-        let row_width = |left, label: &str| left + theme::ui_width(label) + 10.;
+        let row_width = |ui: &Ui, left, label: &str| left + label_width(ui, label) + 10.;
         let active = self
             .desk
             .current(Group::Main)
@@ -92,14 +92,14 @@ impl TerminalApp {
                     12.,
                     p.tree_ink(),
                 );
-                width = width.max(row_width(39., group));
+                width = width.max(row_width(ui, 39., group));
                 if !open {
                     continue;
                 }
             }
             let indent = if grouped { 20. } else { 0. };
             for (index, server) in servers {
-                width = width.max(row_width(41. + indent, server.label()));
+                width = width.max(row_width(ui, 41. + indent, server.label()));
                 let target = Target::Remote(server.protocol, server.clone());
                 let response = list_row(ui, p, server.label(), active == Some(&target));
                 let row = response.rect;
@@ -147,7 +147,7 @@ impl TerminalApp {
             12.,
             p.tree_ink(),
         );
-        width = width.max(row_width(39., group_name));
+        width = width.max(row_width(ui, 39., group_name));
         if !open {
             return width;
         }
@@ -167,7 +167,7 @@ impl TerminalApp {
                 12.,
                 p.tree_ink(),
             );
-            width = width.max(row_width(59., &name));
+            width = width.max(row_width(ui, 59., &name));
             if double_click(&item, &name) {
                 *pending = Some(Command::NewShell(shell));
             }

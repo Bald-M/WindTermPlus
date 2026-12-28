@@ -298,7 +298,7 @@ impl TerminalApp {
             ToggleStatus => self.docks.layout.status ^= true,
             ToggleOnTop => {
                 self.on_top ^= true;
-                self.apply_window_level(ctx, false);
+                self.apply_window_level(ctx, self.on_top);
             }
             NewWindow => {
                 let started = std::env::current_exe()

@@ -65,7 +65,7 @@ impl TerminalApp {
                     lang.pick("Remote Mode", "远程模式").into(),
                 ]
             });
-        let field_width = |field: &String| (theme::ui_width(field) + 22.).ceil();
+        let field_width = |ui: &Ui, field: &String| (label_width(ui, field) + 22.).ceil();
         let date = chrono::Local::now().format("%Y/%-m/%-d %H:%M").to_string();
         let english = lang == crate::Language::English;
         // In a narrow window the margin, the date and the link give way
@@ -75,7 +75,7 @@ impl TerminalApp {
             && r.width() > 735.
         {
             let right = if english { 306. } else { 249. };
-            let fields: f32 = fields.iter().map(|f| field_width(f) + 6.).sum();
+            let fields: f32 = fields.iter().map(|f| field_width(ui, f) + 6.).sum();
             let left = r.right() - right - theme::ui_width(&date) - 13. - fields;
             lack = (r.left() + 66. - left).clamp(0., 90.);
         }
@@ -173,14 +173,14 @@ impl TerminalApp {
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         if let Some(fields) = fields {
             for (n, field) in fields.into_iter().enumerate() {
-                let width = field_width(&field);
+                let width = field_width(ui, &field);
                 if x - width < 65. {
                     break;
                 }
                 let button = Rect::from_min_max(pos2(x - width, y - 11.5), pos2(x, y + 11.5));
                 text(
                     ui,
-                    pos2(button.left() + (width - theme::ui_width(&field)) / 2., y),
+                    pos2(button.left() + (width - label_width(ui, &field)) / 2., y),
                     Align2::LEFT_CENTER,
                     field.trim_end(),
                     12.,

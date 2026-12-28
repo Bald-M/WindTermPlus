@@ -250,7 +250,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
     caption(
         ui,
         p,
-        lang.pick("Double-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "双击标签重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
+        lang.pick("Right-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "右键点击标签可重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
     );
 }
 
@@ -810,7 +810,12 @@ impl TerminalApp {
                 if actions(ui, p, lang.pick("OK", "确定"))
                     || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                 {
-                    if let Some(tab) = self.desk.tabs.iter_mut().find(|t| t.active == *id) {
+                    if let Some(tab) = self
+                        .desk
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.root.ids().contains(id))
+                    {
                         tab.custom_title = name.trim().into();
                     }
                     ui.close();

@@ -36,14 +36,7 @@ impl Files {
         let ui = &mut sub_ui(ui, foot, "file-footer");
         let lang = Language::current(ui.ctx());
         let mut status = self.status(lang);
-        let width = if status.is_ascii() {
-            theme::ui_width(&status)
-        } else {
-            ui.painter()
-                .layout_no_wrap(status.clone(), egui::FontId::proportional(12.), p.text)
-                .size()
-                .x
-        };
+        let width = label_width(ui, &status);
         let (offset, visible) = toolbar(foot.width(), width);
         let first = foot.left_center() + vec2(offset, -1.);
         let label = foot.with_max_x(first.x - 16.).translate(vec2(0., -0.5));

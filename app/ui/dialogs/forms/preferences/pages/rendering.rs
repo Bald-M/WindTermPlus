@@ -179,7 +179,7 @@ fn font(s: &mut Sheet<'_>, cfg: &mut Settings) {
     {
         let y = 62. + i as f32 * 29.;
         s.caption(12., y + 11.5, name);
-        s.inactive_field(s.pref(l.at(119., 93.), y), value, true, bundled);
+        s.disabled_combo(s.pref(l.at(119., 93.), y), value, bundled);
     }
     s.caption(
         12.,

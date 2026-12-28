@@ -310,6 +310,7 @@ pub(super) fn window(
         crate::Cursor::Block,
         crate::Cursor::Bar,
         crate::Cursor::Underline,
+        crate::Cursor::Rectangle,
     ];
     let current = variants
         .iter()

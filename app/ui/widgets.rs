@@ -118,18 +118,31 @@ pub const NO_DRAG: egui::scroll_area::ScrollSource = egui::scroll_area::ScrollSo
 };
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
-    clipped_label(ui, rect, label, size, color, color);
+    let font = FontId::proportional(size);
+    clipped_label(ui, rect, label, font, color, color);
+}
+
+/// The contents of a field. Like the original's, it never joins ligatures.
+pub fn field_text(ui: &Ui, rect: Rect, contents: &str, color: Color32) {
+    clipped_label(ui, rect, contents, FontId::monospace(12.), color, color);
 }
 
 /// Keep the glyph coverage independent of the surrounding panel's ink
 /// when drawing a label on an active or hovered row.
 pub(super) fn highlighted_label(ui: &Ui, rect: Rect, label: &str, ink: Color32) {
-    clipped_label(ui, rect, label, 12., Color32::PLACEHOLDER, ink);
+    let font = FontId::proportional(12.);
+    clipped_label(ui, rect, label, font, Color32::PLACEHOLDER, ink);
 }
 
-fn clipped_label(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32, fallback: Color32) {
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(label.into(), FontId::proportional(size), color);
+fn clipped_label(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    font: FontId,
+    color: Color32,
+    fallback: Color32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(label.into(), font, color);
     job.wrap.max_width = rect.width().max(0.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;

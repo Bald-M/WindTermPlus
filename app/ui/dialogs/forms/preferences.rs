@@ -196,10 +196,9 @@ fn application(s: &mut Sheet<'_>, cfg: &mut Settings) {
                 *slot = n.checked_sub(1).map(|index| shells[index]);
             }
         } else {
-            s.inactive_field(
+            s.disabled_combo(
                 r,
                 "",
-                true,
                 l.pick(
                     "Select a specific session to open local shells at startup.",
                     "选择指定会话后，可设置启动时打开的本地终端。",

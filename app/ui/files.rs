@@ -3,6 +3,7 @@ use crate::language::UiError;
 use egui::{Align2, Rect, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod attributes;
 mod footer;
@@ -269,7 +270,7 @@ impl TerminalApp {
             let focused = ui.memory(|m| m.has_focus(id));
             let input = edit.with_max_x(edit.right() - 24.);
             // A path that fits starts further in than one scrolled to its end.
-            let fits = files.path.chars().count() as f32 * theme::UI_ADVANCE < input.width();
+            let fits = files.path.width() as f32 * theme::UI_ADVANCE < input.width();
             let cut = if ui.ctx().pixels_per_point() == 1. {
                 1.
             } else {
@@ -284,12 +285,13 @@ impl TerminalApp {
             let mut short = String::new();
             if !focused {
                 let limit = (input.width() / theme::UI_ADVANCE).floor() as usize;
-                let suffix = files
-                    .path
-                    .chars()
-                    .count()
-                    .saturating_sub(limit.saturating_sub(1));
-                short.extend(files.path.chars().skip(suffix));
+                let mut used = 0;
+                let tail = files.path.char_indices().rev().take_while(|(_, c)| {
+                    used += c.width().unwrap_or(0);
+                    used < limit
+                });
+                let start = tail.last().map_or(files.path.len(), |(i, _)| i);
+                short.push_str(&files.path[start..]);
                 if !short.ends_with(std::path::is_separator) {
                     short.push(std::path::MAIN_SEPARATOR);
                 }
@@ -366,11 +368,8 @@ impl TerminalApp {
                 .recent
                 .iter()
                 .map(|dir| {
-                    {
-                        let label = dir.to_string_lossy().replace('&', "＆");
-                        popup::item(label, "", dir.clone())
-                    }
-                    .into()
+                    let label = dir.to_string_lossy().replace('&', "＆");
+                    popup::item(label, "", dir.clone()).into()
                 })
                 .collect()
         };

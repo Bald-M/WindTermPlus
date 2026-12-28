@@ -171,7 +171,7 @@ impl Settings {
 
     /// Write only what changed since `previous`. Another window may have saved
     /// something else in the meantime, and another version may have written fields
-    /// that this one does not know. Returns these settings with the lists as saved.
+    /// that this one does not know. A list changed here is returned as saved.
     pub(crate) fn save_changes(&self, path: &Path, previous: &Self) -> Result<Self, UiError> {
         with_write_lock(path, unsaved_settings, || {
             let failed = |e: serde_json::Error| unsaved_settings().with_detail(e);
@@ -233,6 +233,7 @@ impl Settings {
         self.ai = old.ai;
         self.private_commands = old.private_commands;
         self.paste_to_command_bar = old.paste_to_command_bar;
+        self.save_command_history = old.save_command_history;
         self.interface.last_shells = old.interface.last_shells;
     }
 }
@@ -534,6 +535,7 @@ mod tests {
             theme: Theme::Light,
             font_size: 20.,
             private_commands: true,
+            save_command_history: true,
             servers: vec![Server {
                 host: "kept.invalid".into(),
                 ..Default::default()
@@ -548,7 +550,7 @@ mod tests {
         assert_eq!(settings.language, old.language);
         assert_eq!(settings.servers, old.servers);
         assert_eq!(settings.ai, old.ai);
-        assert!(settings.private_commands);
+        assert!(settings.private_commands && settings.save_command_history);
         assert_eq!(settings.interface, Interface::default());
         assert_eq!((settings.theme, settings.font_size), (Theme::Dark, 13.));
         assert_eq!(settings.search_engines, SearchEngine::defaults());

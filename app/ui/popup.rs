@@ -120,21 +120,6 @@ impl<T> From<Item<T>> for Row<T> {
     }
 }
 
-fn width_of(ui: &Ui, label: &str) -> f32 {
-    if label.is_ascii() {
-        theme::ui_width(label)
-    } else {
-        ui.painter()
-            .layout_no_wrap(
-                label.into(),
-                egui::FontId::proportional(12.),
-                egui::Color32::PLACEHOLDER,
-            )
-            .size()
-            .x
-    }
-}
-
 fn has_icons<T>(rows: &[Row<T>]) -> bool {
     rows.iter()
         .any(|row| matches!(row, Row::Item(item) if item.icon))
@@ -152,8 +137,8 @@ fn measure<T>(ui: &Ui, rows: &[Row<T>]) -> (f32, f32) {
             } else {
                 item.keys
             };
-            keys = keys.max(width_of(ui, &command::keys(shortcut)));
-            let mut width = width_of(ui, &item.plain()).ceil();
+            keys = keys.max(label_width(ui, &command::keys(shortcut)));
+            let mut width = label_width(ui, &item.plain()).ceil();
             if !shortcut.is_empty() {
                 width += 12.;
             }
