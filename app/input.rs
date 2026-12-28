@@ -122,6 +122,7 @@ pub enum Quoting {
     Posix,
     PowerShell,
     Cmd,
+    Wsl,
 }
 
 pub fn file_arg(file: &str, quoting: Quoting, lang: crate::Language) -> Result<String, String> {
@@ -137,6 +138,7 @@ pub fn file_arg(file: &str, quoting: Quoting, lang: crate::Language) -> Result<S
         Quoting::Sftp => format!("\"{}\"", file.replace('\\', "\\\\").replace('"', "\\\"")),
         Quoting::Posix => format!("'{}'", file.replace('\'', "'\\''")),
         Quoting::PowerShell => format!("'{}'", file.replace('\'', "''")),
+        Quoting::Wsl => format!("\"$(wslpath '{}')\"", file.replace('\'', "'\\''")),
         // Windows file names cannot contain a double quote.
         Quoting::Cmd => format!("\"{file}\""),
     })
@@ -191,6 +193,10 @@ mod tests {
         assert_eq!(
             file_arg(r"C:\a b", Quoting::Cmd, Default::default()).unwrap(),
             r#""C:\a b""#
+        );
+        assert_eq!(
+            file_arg(r"C:\a b", Quoting::Wsl, Default::default()).unwrap(),
+            r#""$(wslpath 'C:\a b')""#
         );
         assert!(file_arg("/tmp/a\nb", Quoting::Posix, crate::Language::default()).is_err());
     }

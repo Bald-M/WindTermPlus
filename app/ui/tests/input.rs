@@ -236,3 +236,28 @@ fn control_c_interrupts_and_alt_is_meta_outside_macos() {
     }
     wait_for_text(&app, "03 18 1b 62");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn window_shortcuts_work_while_the_command_bar_has_focus() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.run(&ctx, Command::FocusCommandBar);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(TerminalApp::editing(&ctx));
+    let press = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::CTRL | Modifiers::SHIFT,
+    };
+    let panes = app.desk.panes.len();
+    let mut raw = RawInput {
+        events: vec![press(Key::T), press(Key::A)],
+        ..Default::default()
+    };
+    app.keyboard(&ctx, &mut raw);
+    assert_eq!(app.desk.panes.len(), panes + 1);
+    assert_eq!(raw.events, [press(Key::A)]);
+}

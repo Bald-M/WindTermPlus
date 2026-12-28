@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Homebrew keeps LLVM, which provides llvm-rc, outside the default path.
-export PATH="$PATH:/opt/homebrew/opt/llvm/bin"
+export PATH="$PATH:/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin"
 for tool in cargo-xwin llvm-rc makensis zip; do
     command -v "$tool" >/dev/null || { echo "缺少 $tool，见 docs/terminal.md 的打包说明。" >&2; exit 1; }
 done

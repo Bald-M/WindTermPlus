@@ -466,3 +466,11 @@ fn windows_program_paths_with_spaces_start_the_intended_program() {
     s.input(b"exit\r".to_vec());
     wait(&mut s, |s| s.exited());
 }
+
+#[test]
+fn windows_prompts_are_recognized_in_the_command_history() {
+    let mut s = shell("printf 'C:\\\\Users>dir /b\\nPS C:\\\\Users> gci\\nx > y\\nEND\\n'");
+    wait(&mut s, |s| s.text().contains("END"));
+    let commands: Vec<_> = s.commands().into_iter().map(|c| c.1).collect();
+    assert_eq!(commands, ["dir /b", "gci", "..."]);
+}

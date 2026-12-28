@@ -6,11 +6,16 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 if [[ "$(uname -sm)" != "Linux x86_64" || "${1:-}" == --docker ]]; then
+    # Created here so that it is not owned by the container's root user.
+    mkdir -p dist
     exec docker run --rm --platform linux/amd64 -v "$root:/work" \
         -v windtermplus-linux-target:/target -v windtermplus-cargo:/usr/local/cargo/registry \
         -e CARGO_TARGET_DIR=/target -e "OWNER=$(id -u):$(id -g)" \
         rust:1-bullseye /work/scripts/build-linux.sh
 fi
+for tool in cargo objdump dpkg-deb; do
+    command -v "$tool" >/dev/null || { echo "缺少 $tool，可改用 --docker 构建。" >&2; exit 1; }
+done
 version="$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 out="$root/dist"

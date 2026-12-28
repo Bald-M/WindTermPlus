@@ -179,7 +179,7 @@ pub enum Shell {
 
 // Absolute paths avoid Windows' search of the application and working directories.
 #[cfg(windows)]
-fn windows_path(root: &str, fallback: &str, file: &str) -> String {
+pub(crate) fn windows_path(root: &str, fallback: &str, file: &str) -> String {
     let root = env::var(root).unwrap_or_else(|_| fallback.into());
     format!(r"{root}\{file}")
 }
@@ -289,6 +289,7 @@ impl Shell {
             Self::Login if cfg!(windows) => Quoting::PowerShell,
             Self::PowerShell | Self::Pwsh => Quoting::PowerShell,
             Self::Cmd => Quoting::Cmd,
+            Self::Wsl => Quoting::Wsl,
             _ => Quoting::Posix,
         }
     }

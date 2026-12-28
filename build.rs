@@ -5,6 +5,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=assets/windows/WindTermPlus.ico");
+    println!("cargo:rerun-if-changed=assets/windows/app.rc");
     let part = |name: &str| std::env::var(format!("CARGO_PKG_VERSION_{name}")).unwrap();
     let (major, minor, patch) = (part("MAJOR"), part("MINOR"), part("PATCH"));
     embed_resource::compile(

@@ -87,6 +87,12 @@ impl Transfer {
 mod tests {
     use super::*;
 
+    fn quoted(path: &std::path::Path) -> String {
+        path.to_str()
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
+    }
+
     #[test]
     fn upload_requires_an_existing_file_and_never_submits_the_line() {
         let dir = tempfile::tempdir().unwrap();
@@ -100,12 +106,12 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         assert_eq!(
             upload.command(crate::Language::default()).unwrap(),
-            format!("put \"{}\"", file.display())
+            format!("put \"{}\"", quoted(&file))
         );
         upload.remote = "my folder/renamed".into();
         assert_eq!(
             upload.command(crate::Language::default()).unwrap(),
-            format!("put \"{}\" \"my folder/renamed\"", file.display())
+            format!("put \"{}\" \"my folder/renamed\"", quoted(&file))
         );
         upload.remote = "a\nbye".into();
         assert!(upload.command(crate::Language::default()).is_err());
@@ -123,7 +129,7 @@ mod tests {
         get.remote = "-R".into();
         assert_eq!(
             get.command(crate::Language::default()).unwrap(),
-            format!("get \"./-R\" \"{}\"", dir.path().display())
+            format!("get \"./-R\" \"{}\"", quoted(dir.path()))
         );
         get.local = "relative/path".into();
         assert!(get.command(crate::Language::default()).is_err());

@@ -27,7 +27,23 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+LangString RUNNING ${LANG_ENGLISH} "WindTermPlus is running. Close it and try again."
+LangString RUNNING ${LANG_SIMPCHINESE} "WindTermPlus 正在运行，请关闭后重试。"
+
+; Windows refuses to write or delete a running executable.
+!macro STOP_IF_RUNNING
+    IfErrors 0 +4
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
+        SetErrorLevel 2
+        Abort
+!macroend
+
 Section
+    ClearErrors
+    IfFileExists "$INSTDIR\WindTermPlus.exe" 0 +3
+        FileOpen $0 "$INSTDIR\WindTermPlus.exe" a
+        FileClose $0
+    !insertmacro STOP_IF_RUNNING
     SetOutPath "$INSTDIR"
     File "${STAGE}\WindTermPlus.exe"
     File "${STAGE}\RobotoMono-LICENSE.txt"
@@ -44,7 +60,9 @@ Section
 SectionEnd
 
 Section "Uninstall"
+    ClearErrors
     Delete "$INSTDIR\WindTermPlus.exe"
+    !insertmacro STOP_IF_RUNNING
     Delete "$INSTDIR\RobotoMono-LICENSE.txt"
     Delete "$INSTDIR\Uninstall.exe"
     ; Only removes an empty directory, so files added by the user survive.

@@ -306,6 +306,8 @@ impl TerminalApp {
                 Dialog::Server { .. } => 622.,
                 Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
                 Dialog::Preferences { .. } => 558.,
+                // Spelled-out modifiers need more room than the macOS symbols.
+                Dialog::Help if !cfg!(target_os = "macos") => 570.,
                 _ => 432.,
             };
             ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));

@@ -121,6 +121,22 @@ pub struct TerminalApp {
     menu: Option<menu::Native>,
 }
 
+// On Windows, egui reports Ctrl+Insert as the same event as Ctrl+C.
+fn insert_pressed() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetKeyState(key: i32) -> i16;
+        }
+        const VK_INSERT: i32 = 0x2d;
+        // SAFETY: GetKeyState takes a plain virtual key code and has no preconditions.
+        unsafe { GetKeyState(VK_INSERT) < 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 impl TerminalApp {
     pub fn new(ctx: &Context) -> Self {
         let lang = crate::Language::default();
@@ -408,6 +424,44 @@ impl TerminalApp {
         self.input(vec![if cut { 0x18 } else { 3 }]);
     }
 
+    // The native macOS menu serves these shortcuts even while an editor has focus.
+    fn editor_shortcuts(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        use Command::*;
+        raw.events.retain(|event| {
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            match command::shortcut(*key, *modifiers) {
+                // The editor, the search bar or the command bar handles these itself.
+                None
+                | Some(
+                    Copy | Paste | SelectAll | Clear | Cycle(_) | Select(_) | NextPane
+                    | FocusCommandBar,
+                ) => true,
+                Some(Find) if self.find.is_some() => true,
+                Some(command) => {
+                    if self.dialog.is_none() {
+                        self.run(ctx, command);
+                    }
+                    false
+                }
+            }
+        });
+        if self.dialog.is_some() {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+    }
+
     fn terminal_visible(&self) -> bool {
         let layout = self.docks.layout;
         match self.desk.focused {
@@ -419,6 +473,12 @@ impl TerminalApp {
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
+        }
+        if !cfg!(target_os = "macos") && (self.find.is_some() || Self::editing(ctx)) {
+            self.editor_shortcuts(ctx, raw);
+            if self.dialog.is_some() {
+                return;
+            }
         }
         if let Some(search) = &mut self.find {
             if let Some(index) = raw.events.iter().position(|e| {
@@ -538,7 +598,10 @@ impl TerminalApp {
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
                     // egui reports Ctrl+C and Ctrl+X as clipboard events outside macOS.
                     Event::Copy | Event::Cut
-                        if !cfg!(target_os = "macos") && mods.ctrl && !mods.shift =>
+                        if !cfg!(target_os = "macos")
+                            && mods.ctrl
+                            && !mods.shift
+                            && !insert_pressed() =>
                     {
                         self.control_copy(ctx, *event == Event::Cut)
                     }

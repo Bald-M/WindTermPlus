@@ -226,19 +226,23 @@ impl TerminalApp {
                 }
             }
             ProfilesDirectory => {
+                #[cfg(windows)]
+                let opener =
+                    crate::connection::windows_path("SystemRoot", r"C:\Windows", "explorer.exe");
+                #[cfg(not(windows))]
                 let opener = if cfg!(target_os = "macos") {
                     "/usr/bin/open"
-                } else if cfg!(windows) {
-                    "explorer.exe"
                 } else {
                     "xdg-open"
                 };
-                // Explorer reports failure even after opening the directory.
+                // Some openers run until the file manager closes, and Explorer always
+                // reports failure, so only a missing program is an error.
                 if let Some(dir) = self.path.as_ref().and_then(|path| path.parent())
-                    && !std::process::Command::new(opener)
+                    && std::process::Command::new(opener)
                         .arg(dir)
-                        .status()
-                        .is_ok_and(|status| cfg!(windows) || status.success())
+                        .spawn()
+                        .map(|mut child| std::thread::spawn(move || child.wait()))
+                        .is_err()
                 {
                     self.dialog = Some(Dialog::Error(
                         lang.pick(

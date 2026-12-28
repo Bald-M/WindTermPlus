@@ -14,11 +14,18 @@ fn wraps(cells: &[Cell]) -> bool {
 }
 
 fn prompt(cells: &[Cell]) -> Option<usize> {
+    let hidden = cells.iter().any(|cell| cell.flags.contains(Flags::HIDDEN));
+    // cmd.exe prints its directory and no space, as in C:\Users>dir.
+    if let [drive, colon, slash, ..] = cells
+        && drive.c.is_ascii_uppercase()
+        && (colon.c, slash.c) == (':', '\\')
+    {
+        return cells.iter().position(|c| c.c == '>').filter(|_| !hidden);
+    }
     let mark = cells
         .windows(2)
         .take(128)
         .position(|pair| pair[1].c == ' ' && matches!(pair[0].c, '$' | '%' | '#' | '❯' | '>'))?;
-    let hidden = cells.iter().any(|cell| cell.flags.contains(Flags::HIDDEN));
     if hidden || (cells[mark].c == '%' && mark > 0 && cells[mark - 1].c.is_ascii_digit()) {
         return None;
     }
