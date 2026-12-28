@@ -5,13 +5,13 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 
 mod arrows;
 mod engines;
-pub(super) use arrows::{spin_arrow, triangle};
+pub(super) use arrows::{recent_arrow, spin_arrow, triangle};
 mod presets;
 pub(super) use presets::fitted_shell;
 pub(super) mod session;
 pub(super) use engines::Engine;
 mod toolbar;
-pub(super) use toolbar::{Symbol, draw};
+pub(super) use toolbar::{Symbol, draw, grip};
 
 #[derive(Clone, Copy, Hash)]
 pub(super) enum WindowControl {

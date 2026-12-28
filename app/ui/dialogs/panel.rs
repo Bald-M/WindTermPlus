@@ -319,23 +319,20 @@ pub(super) fn resize(ui: &mut Ui, bounds: Rect, form: &mut super::ConnectionForm
     let response = ui
         .interact(handle, ui.id().with("resize"), egui::Sense::drag())
         .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
-    if response.dragged() && ui.ctx().current_pass_index() == 0 {
-        // Motion before the press can arrive in the same frame. Only count
-        // motion since the press, and never apply a frame's delta twice.
-        let delta = if response.drag_started() {
-            ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
-                .map_or(egui::Vec2::ZERO, |(start, now)| now - start)
-        } else {
-            response.drag_delta()
-        };
-        if delta == egui::Vec2::ZERO {
-            return;
-        }
-        // The modal is center-anchored. Both sides move by the pointer delta.
-        let limit = ui.ctx().content_rect().size() - egui::vec2(6., 23.);
-        form.size = (bounds.size() + 2. * delta)
-            .min(limit)
-            .max(egui::vec2(480., 360.));
+    let Some(delta) = response.total_drag_delta() else {
+        form.resize_start = None;
+        return;
+    };
+    // Work from the requested size at press time. The layout bounds can
+    // fluctuate with a validation message. Both sides of the modal move.
+    let viewport = ui.ctx().content_rect().size();
+    let size = form.window_size(viewport);
+    let start = *form.resize_start.get_or_insert(size);
+    let next = (start + 2. * delta)
+        .max(super::ConnectionForm::MIN_SIZE)
+        .min(super::ConnectionForm::size_limit(viewport));
+    if next != size {
+        form.size = next;
         form.expanded = false;
         ui.ctx().request_repaint();
     }

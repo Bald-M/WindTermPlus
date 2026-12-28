@@ -331,8 +331,7 @@ impl TerminalApp {
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
             let background = custom.then(|| ui.painter().add(egui::Shape::Noop));
             let width: f32 = match &dialog {
-                Dialog::Server { form, .. } if form.expanded => ctx.content_rect().width() - 40.,
-                Dialog::Server { form, .. } => form.size.x - 18.,
+                Dialog::Server { form, .. } => form.window_size(ctx.content_rect().size()).x - 18.,
                 Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
                 Dialog::Preferences { .. } => 558.,
                 // Spelled-out modifiers need more room than the macOS symbols.

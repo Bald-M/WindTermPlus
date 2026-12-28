@@ -33,6 +33,23 @@ pub(in crate::ui) fn triangle(ui: &Ui, at: Pos2, down: bool, ink: Color32) {
     });
 }
 
+pub(in crate::ui) fn recent_arrow(ui: &Ui, at: Pos2, ink: Color32) {
+    if ui.ctx().pixels_per_point() != 1. {
+        return triangle(ui, at, true, ink);
+    }
+    // On this toolbar the arrow sits half a point to the right of the
+    // disclosure grid, putting partial coverage on the trailing edge.
+    let rect = Rect::from_center_size(at.round(), vec2(8., 4.));
+    bitmap(ui, rect, egui::Id::new(("recent-arrow", ink)), || {
+        let mut arrow = wedge(4, true, ink);
+        for y in 0..4 {
+            arrow[(y, y)] = Color32::TRANSPARENT;
+            arrow[(7 - y, y)] = ink.gamma_multiply_u8(128);
+        }
+        arrow
+    });
+}
+
 fn spin(height: usize, down: bool) -> egui::ColorImage {
     let ink = Color32::from_gray(96);
     let mut image = wedge(height, true, ink);

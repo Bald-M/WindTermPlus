@@ -563,14 +563,23 @@ pub(super) fn filter_edit(
     value: &mut String,
     hint: &str,
 ) -> egui::Response {
-    let hint = egui::RichText::new(hint).color(if p.dark { theme::hex(0x444444) } else { p.text });
+    let hint = egui::RichText::new(hint).color(p.line);
     let response = ui.place(
         rect,
         egui::TextEdit::singleline(value)
             .hint_text(hint)
             .frame(false)
             .desired_width(rect.width())
-            .margin(egui::Margin::symmetric(4, 3))
+            .margin(if p.dark {
+                egui::Margin::symmetric(4, 3)
+            } else {
+                egui::Margin {
+                    left: 4,
+                    right: 4,
+                    top: 6,
+                    bottom: 0,
+                }
+            })
             .char_limit(1024),
     );
     let color = if response.has_focus() {

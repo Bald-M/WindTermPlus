@@ -13,14 +13,18 @@ use objc2_core_text::CTFont;
 use std::ptr::{NonNull, null};
 
 // 96 glyphs at two phases. This grid keeps both axes under the 2048-pixel
-// limit, even at 32 pt on a Retina display or with all six dialog inks.
+// limit, even at 32 pt on a Retina display or with all seven dialog inks.
 const COLS: usize = 24;
 const ROWS: usize = 8;
 // The neutral tints cover normal text on both themes and secondary labels.
-const TINTS: [u8; 6] = [255, 187, 51, 68, 85, 128];
+const TINTS: [u8; 7] = [255, 187, 51, 68, 85, 128, 192];
 fn tints(px: usize) -> &'static [u8] {
     // Large terminal sizes do not need the extra dialog variants.
-    if px <= 26 { &TINTS } else { &TINTS[..2] }
+    match px {
+        12 | 24 => &TINTS,
+        ..=26 => &TINTS[..6],
+        _ => &TINTS[..2],
+    }
 }
 const FONT: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf");
 
@@ -83,7 +87,7 @@ fn rasterize(px: usize) -> Option<ColorImage> {
         for pixel in bgra.as_chunks::<4>().0 {
             let mut a = 255 - pixel[0];
             let mut v = ((u16::from(a) * u16::from(tint) + 127) / 255) as u8;
-            if tint == paper.text.r() {
+            if tint == paper.text.r() || tint == paper.line.r() {
                 // Compensate for the panel's background rounding. Moving
                 // alpha and premultiplied ink equally preserves the result
                 // when this glyph is drawn over a white input or tree.

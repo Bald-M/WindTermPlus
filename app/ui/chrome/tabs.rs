@@ -453,19 +453,7 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, r, "toolbar");
         let at = |x| r.left_center() + vec2(x, 0.);
-        let (shade, highlight) = if p.dark { (83, 108) } else { (186, 243) };
-        for x in [6., 9.] {
-            for y in [-9., -6., -3., 0., 3., 6.] {
-                let rect = Rect::from_center_size(at(x) + vec2(0., y), vec2(2., 2.));
-                ui.painter()
-                    .rect_filled(rect, 0., egui::Color32::from_gray(highlight));
-                ui.painter().rect_filled(
-                    Rect::from_min_size(rect.min, vec2(1., 1.)),
-                    0.,
-                    egui::Color32::from_gray(shade),
-                );
-            }
-        }
+        icons::grip(ui, at(5.) - vec2(0., 10.));
         let live = active.is_some_and(|id| self.desk.panes[&id].live());
         for (offset, hint, symbol, action) in [
             (
@@ -522,10 +510,9 @@ impl TerminalApp {
             Rect::from_center_size(at(43.), vec2(14., 24.)),
             lang.pick("Open Session", "打开会话"),
         );
-        icons::triangle(
+        icons::recent_arrow(
             ui,
             at(43.) - vec2(0., 1.5),
-            true,
             if p.dark {
                 theme::hex(0x7f7f7f)
             } else {
@@ -636,15 +623,23 @@ impl TerminalApp {
                 ],
             );
         });
-        for (offset, gray) in [(32., 62), (33., 75)] {
+        let baseline = if ui.ctx().pixels_per_point() == 1. {
+            0.
+        } else {
+            -0.5
+        };
+        for (offset, gray) in if p.dark {
+            [(32., 62), (33., 75)]
+        } else {
+            [(32., 175), (33., 211)]
+        } {
             ui.painter().rect_filled(
-                Rect::from_center_size(r.left_center() + vec2(offset, -0.5), vec2(1., 12.)),
+                Rect::from_center_size(
+                    r.left_center() + vec2(offset, baseline),
+                    vec2(1., r.height() - 14.),
+                ),
                 0.,
-                if p.dark {
-                    egui::Color32::from_gray(gray)
-                } else {
-                    p.line
-                },
+                egui::Color32::from_gray(gray),
             );
         }
         let dropdown = tool(
@@ -681,14 +676,19 @@ impl TerminalApp {
             egui::TextEdit::singleline(buffer)
                 .id(id)
                 .desired_width((field.width() - 6.).max(1.))
-                .margin(egui::Margin::symmetric(2, 4))
+                .margin(if p.dark {
+                    egui::Margin::symmetric(2, 4)
+                } else {
+                    egui::Margin {
+                        left: 5,
+                        right: 2,
+                        top: 6,
+                        bottom: 2,
+                    }
+                })
                 .frame(false)
                 .char_limit(512)
-                .hint_text(RichText::new(hint).color(if p.dark {
-                    theme::hex(0x444444)
-                } else {
-                    p.text
-                })),
+                .hint_text(RichText::new(hint).color(p.line)),
         );
         if !editing && edit.gained_focus() {
             self.docks.address = blank;

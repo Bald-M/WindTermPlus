@@ -40,7 +40,7 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
     };
     for (delta, expected) in [
         (vec2(35., 13.), vec2(710., 662.)),
-        (vec2(-250., -200.), vec2(480., 360.)),
+        (vec2(-250., -200.), vec2(640., 636.)),
         (vec2(262., 56.), vec2(1154., 717.)),
     ] {
         app.run(&ctx, Command::Connect);
@@ -48,6 +48,7 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
             panic!("expected a new session");
         };
         draft.host = "resize.example.test".into();
+        click_label(&ctx, &mut app, "Authentication");
         for _ in 0..3 {
             window_frame(&ctx, &mut app, vec![]);
         }
@@ -64,9 +65,76 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
         };
         assert_eq!(draft.host, "resize.example.test");
         assert_eq!(form.size, expected);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        let name = "Attempt keyboard-interactive authentication";
+        assert!(
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == name && s.clip_rect.contains_rect(t.visual_bounding_rect()))
+            }),
+            "clipped {name} at {expected:?}"
+        );
+        for (from, expanded) in [(expected, true), (vec2(1154., 717.), false)] {
+            let green = egui::pos2(580., 370.) - from * 0.5 + vec2(54., 14.);
+            window_click(&ctx, &mut app, green);
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, vec![]);
+            }
+            let Some(Dialog::Server { form, .. }) = &app.dialog else {
+                panic!("zoom dismissed the dialog");
+            };
+            assert_eq!(form.expanded, expanded);
+            let target = if expanded {
+                vec2(1154., 717.)
+            } else {
+                expected
+            };
+            assert_eq!(form.window_size(ctx.content_rect().size()), target);
+        }
         click_label(&ctx, &mut app, "Cancel");
         assert!(app.dialog.is_none());
         assert!(app.cfg.servers.is_empty());
+    }
+}
+
+#[test]
+fn horizontal_resizing_with_a_validation_error_keeps_the_height() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { error, .. }) = &mut app.dialog else {
+        panic!("expected a new session");
+    };
+    *error = "Invalid port".into();
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let grip = label_rect(&out, "Connect").unwrap().center() + vec2(43., 15.);
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(grip),
+            Event::PointerButton {
+                pos: grip,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    for offset in [10., 18., 26.] {
+        let pos = grip + vec2(offset, 0.);
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+        let Some(Dialog::Server { form, .. }) = &app.dialog else {
+            panic!("resizing dismissed the dialog");
+        };
+        assert_eq!(form.size, vec2(640. + offset * 2., 636.));
     }
 }
 

@@ -95,6 +95,7 @@ fn stroke(x: usize, y: usize, right: bool, bottom: bool) -> u8 {
 }
 
 fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
+    debug_assert!(matches!(height, 24 | 48));
     let width = height / 2;
     let mut pixels = Vec::with_capacity(width * height);
     let edge = if height == 24 && !dark && style == Style::Disabled {
@@ -142,19 +143,25 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
     ColorImage::new([width, height], pixels)
 }
 
+// The native strikes have a calibrated pixel phase. Between them let the
+// GPU sample the high-resolution bevel at texel centers on both axes.
+fn strike(height: usize) -> (usize, egui::TextureOptions) {
+    match height {
+        24 | 48 => (height, egui::TextureOptions::NEAREST),
+        _ => (48, egui::TextureOptions::LINEAR),
+    }
+}
+
 pub(super) fn draw(ui: &Ui, rect: Rect, style: Style, dark: bool) {
-    let h = (rect.height() * ui.ctx().pixels_per_point())
-        .round()
-        .clamp(12., 128.) as usize;
-    let key = egui::Id::new(("button-bevel", style, h, dark));
+    let height = (rect.height() * ui.ctx().pixels_per_point()).round() as usize;
+    let (h, filter) = strike(height);
+    let key = egui::Id::new(("button-bevel", style, h, dark, filter));
     let texture = ui
         .data(|d| d.get_temp::<egui::TextureHandle>(key))
         .unwrap_or_else(|| {
-            let handle = ui.ctx().load_texture(
-                "button bevel",
-                surface(style, h, dark),
-                egui::TextureOptions::NEAREST,
-            );
+            let handle = ui
+                .ctx()
+                .load_texture("button bevel", surface(style, h, dark), filter);
             ui.data_mut(|d| d.insert_temp(key, handle.clone()));
             handle
         });
@@ -282,5 +289,28 @@ mod tests {
         assert_eq!(normal[(3, 3)], Color32::from_gray(51));
         assert_eq!(normal[(4, 4)], Color32::from_gray(64));
         assert_eq!(normal[(6, 4)], Color32::from_gray(42));
+    }
+
+    #[test]
+    fn fractional_bevels_retain_the_outline_on_all_four_sides() {
+        for height in [18, 36] {
+            let (strike, filter) = strike(height);
+            assert_eq!(filter, egui::TextureOptions::LINEAR);
+            let image = surface(Style::Normal, strike, true);
+            let w = image.width();
+            let h = image.height();
+            // Both neighbors of each edge texel must be inside the stroke.
+            let footprint = 0.5 * h as f32 / height as f32 - 0.5;
+            for n in [footprint.floor() as usize, footprint.ceil() as usize] {
+                for edge in [
+                    (n, h / 2),
+                    (w - n - 1, h / 2),
+                    (w / 2, n),
+                    (w / 2, h - n - 1),
+                ] {
+                    assert_eq!(image[edge], Color32::from_gray(20), "{height}px {edge:?}");
+                }
+            }
+        }
     }
 }

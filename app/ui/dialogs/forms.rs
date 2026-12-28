@@ -70,11 +70,29 @@ pub(in crate::ui) struct ConnectionForm {
     pub title: String,
     pub expanded: bool,
     pub size: egui::Vec2,
+    pub resize_start: Option<egui::Vec2>,
     pub focus_group: bool,
     platform: crate::connection::Platform,
 }
 
 impl ConnectionForm {
+    // The initial size is also the native minimum, except when the
+    // containing viewport is smaller and the two columns must scroll.
+    pub const MIN_SIZE: egui::Vec2 = egui::Vec2::new(640., 636.);
+
+    pub fn window_size(&self, viewport: egui::Vec2) -> egui::Vec2 {
+        let limit = Self::size_limit(viewport);
+        if self.expanded {
+            limit
+        } else {
+            self.size.min(limit)
+        }
+    }
+
+    pub fn size_limit(viewport: egui::Vec2) -> egui::Vec2 {
+        viewport - vec2(6., 23.)
+    }
+
     pub fn local(&self) -> bool {
         self.tab == ProtocolTab::Shell
     }
@@ -104,7 +122,8 @@ impl ConnectionForm {
             directory: cfg.start_dir.clone(),
             title: String::new(),
             expanded: false,
-            size: vec2(640., 636.),
+            size: Self::MIN_SIZE,
+            resize_start: None,
             focus_group: false,
             platform: crate::connection::Platform::HOST,
         }

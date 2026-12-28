@@ -434,7 +434,9 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
         CloseTab,
         Tray,
     ];
-    const SMALL: &[u8; TOOLS.len() * 16 * 16 * 2] =
+    // On the 1x grid the plus and connection rings project one extra
+    // row above the 16-point glyph box.
+    const SMALL: &[u8; TOOLS.len() * 16 * 17 * 2] =
         include_bytes!("../../../assets/icons/tools-16.a8");
     const RETINA: &[u8; TOOLS.len() * 32 * 32 * 2] =
         include_bytes!("../../../assets/icons/tools-32.a8");
@@ -445,14 +447,37 @@ fn tool_mask(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> Option<eg
     };
     let index = TOOLS.iter().position(|&s| s == symbol)?;
     let width = side * 2 / 3;
-    let glyph = atlas.chunks_exact(2 * width * width).nth(index)?;
+    let overshoot = usize::from(side == 24);
+    let glyph = atlas
+        .chunks_exact(2 * width * (width + overshoot))
+        .nth(index)?;
     let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
     for (i, mask) in glyph.as_chunks::<2>().0.iter().enumerate() {
         let x = side / 6 + i % width;
-        let y = side / 6 + i / width;
+        let y = side / 6 - overshoot + i / width;
         image[(x, y)] = ink.gamma_multiply_u8(mask[usize::from(!dark)]);
     }
     Some(image)
+}
+
+pub(in crate::ui) fn grip(ui: &Ui, top_left: Pos2) {
+    let dark = ui.visuals().dark_mode;
+    let rect = Rect::from_min_size(top_left, vec2(5., 17.));
+    super::bitmap(ui, rect, egui::Id::new(("toolbar-grip", dark)), || {
+        let (shade, light) = if dark { (83, 108) } else { (186, 243) };
+        let mut image = egui::ColorImage::filled([5, 17], Color32::TRANSPARENT);
+        for y in 0..17 {
+            for x in 0..5 {
+                let tone = match (x % 3, y % 3) {
+                    (2, _) | (_, 2) => continue,
+                    (0, 0) => shade,
+                    _ => light,
+                };
+                image[(x, y)] = Color32::from_gray(tone);
+            }
+        }
+        image
+    });
 }
 
 fn image(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> egui::ColorImage {
@@ -492,6 +517,19 @@ fn small_toolbar_strokes_retain_fractional_coverage() {
     assert_eq!(gear[(30, 19)].a(), 81);
     let compact = image(Symbol::Settings, 24, Color32::WHITE, true);
     assert_eq!(compact[(12, 8)].a(), 165);
+}
+
+#[test]
+fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
+    let panel = Color32::from_gray(236);
+    for (symbol, x, value) in [
+        (Symbol::New, 15, 155),
+        (Symbol::ConnectDim, 16, 162),
+        (Symbol::Connect, 16, 115),
+    ] {
+        let image = tool_mask(symbol, 24, Color32::BLACK, false).unwrap();
+        assert_eq!(panel.blend(image[(x, 3)]).r(), value);
+    }
 }
 
 #[test]
