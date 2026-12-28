@@ -120,6 +120,7 @@ fn caption(ui: &mut Ui, p: Palette, text: &str) {
 
 fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
     TextEdit::singleline(value)
+        .font(egui::FontId::monospace(12.))
         .char_limit(1024)
         .hint_text(hint)
         .desired_width(f32::INFINITY)

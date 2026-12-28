@@ -249,7 +249,7 @@ pub fn show(
 ) -> egui::Response {
     let lang = crate::Language::current(ui.ctx());
     let p = display.palette;
-    let font = FontId::monospace(display.font_size);
+    let font = FontId::new(display.font_size, super::theme::terminal_family());
     let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
     let response = ui.interact(rect, terminal_id(id), Sense::click_and_drag());

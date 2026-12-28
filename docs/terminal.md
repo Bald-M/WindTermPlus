@@ -235,7 +235,7 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light engines engines-light; do
+for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light engines engines-light fonts fonts-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```
@@ -252,16 +252,21 @@ done
 - `icon-picker.png` 展示完整图标面板。核对彩色标记、预设图标和选中状态。
 - `protocols` 和 `protocols-light` 在 Shell → Process 页分别保存 `v-process.png`、`white-process.png`。核对空环境变量表的分栏线、加号以及禁用的减号和修改按钮。
 - `engines` 和 `engines-light` 分别在深色和浅色主题下打开搜索引擎列表，依次选中六行，再回到首行。初始画面为 `engines.png` 和 `white-engines.png`。切换后的文件名以 `engine-0.png` 至 `engine-5.png` 表示选中行，浅色文件带 `white-` 前缀。核对表头渐变、图标的半透明边缘、网址中的双斜杠和省略号。此示例不会发送搜索请求。
+- `fonts` 和 `fonts-light` 在 Authentication 页的身份文件框中依次输入一短一长两个示例路径，分别保存获得焦点（`path-focus.png`、`path-long-focus.png`）和失去焦点（`path.png`、`path-long.png`）的画面。`terminal-text.png` 在终端打印中文、框线、字母和数字。核对文字起点、光标、滚动位置和字形。
 - `buttons` 和 `buttons-light` 分别在深色和浅色主题下悬停标题栏按钮，再按住「取消」和「编辑默认设置」并移到按钮外松开。检查关闭与缩放图标、悬停渐变、按下时的实色和松开后保留的焦点边框。随后核对勾选认证方式、切换平台、点击路径输入框和返回 macOS 时的导航选中行、文件选择按钮与输入框描边。
 - `white-general.png`、`white-bell.png` 和 `white-ssh.png` 分别用于检查浅色主题的开关、单选框和展开箭头。`white-logging.png`、`white-ciphers.png` 和 `white-x11.png` 用于核对禁用控件、列表选中行和边缘灰度。`white-preferences-resized.png` 和 `white-resized.png` 展示拖动偏好设置和新建会话窗口右下角后的结果。
 
-应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 的 1× 和 2× 缩放下，常用英文文本通过 Core Text 栅格化，按半个设备像素定位。界面文字按字体中每个字形的前进宽度排版，连字符和小写 `f` 比其他 ASCII 字形多一个字体单位。终端仍按固定列宽定位。新建窗口标题使用系统标题字体。正文中的中文、组合字符和输入法预编辑由 egui 处理。
+应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 上，单行文字通过 Core Text 按原版的规则栅格化：以名义字号绘制再放大，字形按半个设备像素定位。界面文字按字体中每个字形的前进宽度排版，连字符和小写 `f` 比其他 ASCII 字形多一个字体单位。字体缺少的中文、日文、韩文和符号由系统界面字体及其回退列表补全。组合字符、表情和输入法预编辑仍由 egui 处理。新建窗口标题使用系统标题字体。
+
+终端和发送窗口使用另一份字体。[RobotoMono-Terminal.ttf](../assets/fonts/RobotoMono-Terminal.ttf) 由 [terminal_font.py](../tools/terminal_font.py) 从原版附带的 RobotoMono Nerd Font（Roboto Mono 3.000，Nerd Fonts 3.3.0）中提取，包含内嵌常规字体的全部字符以及框线和方块字符，不含图标。许可见 [NerdFonts-LICENSE.txt](../assets/fonts/NerdFonts-LICENSE.txt)。终端始终按固定列宽定位。
+
+单行输入框由 [line_edit.rs](../app/ui/line_edit.rs) 按 `QLineEdit` 的规则滚动、绘制选区和光标，编辑、剪贴板和输入法仍由 egui 负责。
 
 [图标资源](../assets/icons/)和[圆角资源](../assets/ui/)按原版在隔离测试环境中的渲染结果校准。文件名中的尺寸为设备像素。`.a8` 按行保存覆盖率，`.ga8` 按像素保存预乘灰度和透明度。复选框、单选框与开关、工具栏和标记的排列见 [icons.rs](../app/ui/icons.rs)、[choice.rs](../app/ui/icons/choice.rs) 和 [toolbar.rs](../app/ui/icons/toolbar.rs)。预设图标使用透明 PNG，窗口按钮使用预乘透明度的 RGBA。圆角的四个方向分别采样，标题高光和深色属性页外沿单独合成。按钮根据宽度拉伸渐变中段，两端保持原有曲线。不同系统版本、缩放倍率和背后窗口内容仍可能影响最终颜色。
 
 搜索引擎的[两组图标](../app/ui/icons/engines.rs)取自原版主题的 `images/logo.svg`。`engines-16.rgba` 和 `engines-32.rgba` 按列表顺序分别保存六枚普通图标和六枚选中图标，使用预乘 RGBA。先着色再缩小，以保留边缘覆盖率。
 
-网址中 `://` 的[双斜杠](../assets/fonts/url-slashes.a8)和权限列中[连续的连字符](../assets/fonts/dashes.a8)使用单独的字形蒙版。蒙版由 Core Text 按原版主题的 Roboto Mono 字形生成，包含 1× 和 2× 下的整像素、半像素两种起笔位置。该字体由 Google Inc. 制作，Ilya Skriblovsky 加入源自 Fira Code（© 2015 Nikita Prokopov）的编程连字。应用内嵌的常规字体文件保持不变。
+网址中的双斜杠、权限列中连续的连字符等 37 种编程连字来自 [RobotoMono-Ligatures.ttf](../assets/fonts/RobotoMono-Ligatures.ttf)，由 [ligature_font.py](../tools/ligature_font.py) 从原版主题的 Roboto Mono 中提取，另含 12 个轮廓不同的标点。标签、按钮、标签页、树和表格使用连字，单行输入框和终端不使用。该字体由 Google Inc. 制作，Ilya Skriblovsky 加入源自 Fira Code（© 2015 Nikita Prokopov）的编程连字，许可见 [FiraCode-OFL.txt](../assets/fonts/FiraCode-OFL.txt)。
 
 工作区的 Shell、历史命令和快捷栏图标在 1× 与 2× 下分别保留边缘采样。预乘 RGBA 资源保留彩色描边在不同背景下的亮度。macOS 文件图标按扩展名和执行权限向 AppKit 查询，查询时只传文件类型。普通文档将 64 像素的图标缩到 32 像素，可执行文件使用 32 点图标的单倍版本。系统版本和文件类型关联会影响图标。文件列表中的类型名称取自[常见扩展名映射](../app/ui/files/attributes.rs)，未知类型显示扩展名。
 

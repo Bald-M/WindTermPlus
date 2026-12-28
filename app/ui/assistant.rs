@@ -698,6 +698,7 @@ impl TerminalApp {
             let width = ui.available_width() - 26.;
             editor(ui, p, width, |ui| {
                 TextEdit::singleline(&mut panel.request)
+                    .font(egui::FontId::monospace(12.))
                     .id(request_id())
                     .hint_text(lang.pick(
                         "Describe what to do, Enter to generate",

@@ -12,32 +12,6 @@ fn disabled_text(p: Palette) -> Color32 {
     Color32::from_gray(if p.dark { 85 } else { 128 })
 }
 
-// egui supplies the cursor position, clipping and blink phase. Only change
-// the vertical stroke emitted by this edit, leaving the IME and selection alone.
-fn align_caret(ui: &Ui, field: Rect, first: usize, paper: Color32) {
-    let layer = ui.layer_id();
-    let caret = ui.visuals().text_cursor.stroke;
-    let ink = Color32::from_gray(255 - paper.r());
-    ui.ctx().graphics_mut(|g| {
-        let shapes = g.entry(layer);
-        for i in first..shapes.next_idx().0 {
-            shapes.mutate_shape(egui::layers::ShapeIdx(i), |item| {
-                if let egui::Shape::LineSegment {
-                    points: [top, bottom],
-                    stroke,
-                } = &item.shape
-                    && *stroke == caret
-                    && top.x == bottom.x
-                {
-                    let at = pos2(top.x.floor(), field.center().y - 8.);
-                    item.shape =
-                        egui::Shape::rect_filled(Rect::from_min_size(at, vec2(1., 16.)), 0., ink);
-                }
-            });
-        }
-    });
-}
-
 #[test]
 fn the_edit_caret_is_a_single_point_wide_and_contrasts_with_its_paper() {
     for dark in [false, true] {
@@ -271,37 +245,21 @@ impl<'a> Sheet<'a> {
         id: Option<egui::Id>,
     ) -> Response {
         self.field_background(r);
-        let hint = RichText::new(hint).color(self.p.line);
-        let field = field(val, "")
-            .hint_text(hint)
-            .margin(Margin::ZERO)
-            .frame(false)
-            .text_color(self.p.text)
-            .vertical_align(Align::Center)
-            .min_size(vec2(0., r.height()))
-            .desired_width(r.width() - 10.);
-        let field = if let Some(id) = id {
-            field.id(id)
-        } else {
-            field
-        };
-        let layer = self.ui.layer_id();
-        let first = self
-            .ui
-            .ctx()
-            .graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
-        let edit = self.ui.put(r.shrink2(vec2(5., 0.)), field);
+        let id = id.unwrap_or_else(|| self.ui.next_auto_id());
+        self.ui.skip_ahead_auto_ids(1);
+        let length = val.chars().count();
+        let hint = RichText::new(hint).monospace().size(12.).color(self.p.line);
+        let field = field(val, "").hint_text(hint).text_color(self.p.text);
+        let area = r.shrink2(vec2(5., 0.));
+        let edit = line_edit::show(self.ui, area, self.p.canvas, id, length, field);
         if focus {
             edit.request_focus();
-        }
-        if edit.has_focus() {
-            align_caret(self.ui, r, first, self.p.canvas);
         }
         outline(
             self.ui,
             r,
             if edit.has_focus() || focus {
-                self.p.accent
+                self.p.focus()
             } else {
                 self.p.line
             },
@@ -318,10 +276,12 @@ impl<'a> Sheet<'a> {
     ) -> Response {
         self.field_background(r);
         let divider = r.right() - 32.;
-        let field = r.with_max_x(divider);
+        let field = r.with_max_x(divider - 2.);
         let edit = self.edit_with_id(field, val, hint, false, id);
         self.ui.painter().rect_filled(
-            field.with_min_x(divider - 1.).shrink2(vec2(0., 1.)),
+            r.with_min_x(field.right() - 1.)
+                .with_max_x(divider)
+                .shrink2(vec2(0., 1.)),
             0.,
             self.p.canvas,
         );
@@ -329,7 +289,7 @@ impl<'a> Sheet<'a> {
             self.ui,
             r,
             if edit.has_focus() {
-                self.p.accent
+                self.p.focus()
             } else {
                 self.p.line
             },

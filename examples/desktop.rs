@@ -477,6 +477,48 @@ impl Smoke {
                 events.push(key(Key::T, cmd));
                 None
             }
+            // Synthetic text in the fields of the original's authentication page.
+            ("fonts" | "fonts-light", 0) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("fonts" | "fonts-light", 1) => {
+                click(events, 386., 414.);
+                None
+            }
+            ("fonts" | "fonts-light", 2 | 5) => {
+                click(events, 660., 389.);
+                None
+            }
+            ("fonts" | "fonts-light", 3) => {
+                events.push(Event::Text(
+                    "/home/demo/.ssh/sample//id_demo--key.pem".into(),
+                ));
+                Some("path-focus")
+            }
+            ("fonts" | "fonts-light", 4 | 7) => {
+                click(events, 660., 461.);
+                Some(if self.step == 4 { "path" } else { "path-long" })
+            }
+            ("fonts" | "fonts-light", 6) => {
+                events.push(key(Key::A, Modifiers::COMMAND));
+                events.push(Event::Text(
+                    "/home/demo/projects/example/src/components/a-very-long-directory-name/\
+                     another-long-directory/a-long-file-name.txt"
+                        .into(),
+                ));
+                Some("path-long-focus")
+            }
+            ("fonts" | "fonts-light", 8) => {
+                events.push(esc);
+                None
+            }
+            ("fonts" | "fonts-light", 9) => {
+                line(
+                    "printf '\\033c中文字体 mixed 你好，ok -- // -> a:b\\n┌─┬─┐ abcdefghijklmnopqrstuvwxyz│\\nABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789\\n'",
+                );
+                Some("terminal-text")
+            }
             ("auth", 0) => {
                 events.push(key(Key::N, cmd));
                 Some("general")
@@ -929,6 +971,7 @@ impl eframe::App for Smoke {
                 "advanced" => 21,
                 "edit" => 10,
                 "auth" => 5,
+                "fonts" | "fonts-light" => 10,
                 "reference" => 23,
                 "commands" => 18,
                 "light" => 13,
@@ -1088,6 +1131,8 @@ fn main() -> eframe::Result {
             | "advanced"
             | "reference"
             | "auth"
+            | "fonts"
+            | "fonts-light"
             | "edit"
             | "protocols"
             | "protocols-light"
@@ -1103,7 +1148,7 @@ fn main() -> eframe::Result {
         }
         if matches!(
             scenario.as_str(),
-            "white" | "buttons-light" | "engines-light" | "protocols-light"
+            "white" | "buttons-light" | "engines-light" | "protocols-light" | "fonts-light"
         ) {
             cfg.theme = Theme::Light;
         } else if scenario == "mixed" {
@@ -1151,6 +1196,8 @@ fn main() -> eframe::Result {
             | "advanced"
             | "reference"
             | "auth"
+            | "fonts"
+            | "fonts-light"
             | "light"
             | "edit"
             | "protocols"

@@ -26,6 +26,7 @@ impl TerminalApp {
             });
             let filter = ui.add(
                 TextEdit::singleline(&mut bar.query)
+                    .font(egui::FontId::monospace(12.))
                     .hint_text(lang.pick("Search history", "搜索历史命令"))
                     .desired_width(f32::INFINITY),
             );

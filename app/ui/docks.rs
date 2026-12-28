@@ -603,26 +603,18 @@ pub(super) fn filter_edit(
     hint: &str,
 ) -> egui::Response {
     let hint = egui::RichText::new(hint).color(p.line);
-    let response = ui.place(
-        rect,
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .frame(false)
-            .desired_width(rect.width())
-            .margin(if p.dark {
-                egui::Margin::symmetric(4, 3)
-            } else {
-                egui::Margin {
-                    left: 4,
-                    right: 4,
-                    top: 6,
-                    bottom: 0,
-                }
-            })
-            .char_limit(1024),
-    );
+    let id = ui.next_auto_id();
+    ui.skip_ahead_auto_ids(1);
+    let length = value.chars().count();
+    let edit = egui::TextEdit::singleline(value)
+        .font(egui::FontId::monospace(12.))
+        .hint_text(hint)
+        .char_limit(1024);
+    let top = rect.top() + if p.dark { 3. } else { 6. };
+    let area = line_edit::row(ui, rect.shrink(4.).x_range(), top);
+    let response = line_edit::show(ui, area, p.panel, id, length, edit);
     let color = if response.has_focus() {
-        p.accent
+        p.focus()
     } else {
         p.line
     };

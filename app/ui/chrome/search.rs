@@ -20,15 +20,13 @@ impl TerminalApp {
             pos2(r.right() - 284., y + 12.),
         );
         ui.painter().rect_filled(field, 0., p.field);
-        let input = ui.place(
-            field.with_max_x(field.right() - 86.),
-            egui::TextEdit::singleline(&mut search.query)
-                .id(Search::editor_id())
-                .frame(false)
-                .margin(egui::Margin::symmetric(6, 3))
-                .desired_width(field.width() - 90.)
-                .char_limit(1024),
-        );
+        let length = search.query.chars().count();
+        let edit = egui::TextEdit::singleline(&mut search.query)
+            .font(egui::FontId::monospace(12.))
+            .char_limit(1024);
+        let area = field.with_max_x(field.right() - 86.).shrink(6.);
+        let area = line_edit::row(ui, area.x_range(), field.top() + 3.);
+        let input = line_edit::show(ui, area, p.field, Search::editor_id(), length, edit);
         if search.focus {
             input.request_focus();
             search.focus = false;
@@ -36,7 +34,7 @@ impl TerminalApp {
         ui.painter().rect_stroke(
             field,
             0.,
-            egui::Stroke::new(1_f32, if input.has_focus() { p.accent } else { p.line }),
+            egui::Stroke::new(1_f32, if input.has_focus() { p.focus() } else { p.line }),
             egui::StrokeKind::Inside,
         );
         let mut changed = input.changed();
