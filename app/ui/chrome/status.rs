@@ -67,21 +67,28 @@ impl TerminalApp {
             });
         let field_width = |ui: &Ui, field: &String| (label_width(ui, field) + 22.).ceil();
         let date = chrono::Local::now().format("%Y/%-m/%-d %-H:%M").to_string();
+        // A label with a margin of 7 on both sides. Qt measures it with the
+        // font's own advance, not the one quantized for painting.
+        let date_width = (date.len() as f32 * 12. * 1229. / 2048.).ceil() + 14.;
         let english = lang == crate::Language::English;
-        // In a narrow window the margin, the date and the link give way
-        // before the fields do.
-        let mut lack = 0.;
+        // Date, link and lock boxes, 6 apart, the labels with a padding of 4. In a narrow window these three
+        // shrink to a common width before the fields give way.
+        let mut boxes = [date_width, 147., if english { 126. } else { 70. }];
         if let Some(fields) = &fields
             && r.width() > 735.
         {
-            let right = if english { 306. } else { 249. };
             let fields: f32 = fields.iter().map(|f| field_width(ui, f) + 6.).sum();
-            let left = r.right() - right - theme::ui_width(&date) - 13. - fields;
-            lack = (r.left() + 66. - left).clamp(0., 90.);
+            let left = r.right() - 25. - boxes.iter().sum::<f32>() - fields;
+            for _ in 0..(r.left() + 72. - left).clamp(0., 90.).ceil() as usize {
+                // The first of the widest gives a point.
+                let widest = boxes.iter().copied().fold(0., f32::max);
+                if let Some(width) = boxes.iter_mut().find(|width| **width == widest) {
+                    *width -= 1.;
+                }
+            }
         }
-        let margin = lack.min(8.);
-        let date_cut = ((lack - margin) * 0.31).round();
-        let link_cut = lack - margin - date_cut;
+        let [date_width, link_width, lock_width] = boxes;
+        let margin = (if english { 126. } else { 70. } - lock_width) / 2.;
         let mut x = r.right() - 20. + margin;
         let lock = hit(
             ui,
@@ -124,13 +131,11 @@ impl TerminalApp {
                 )
             });
         });
-        x -= if english { 137. } else { 75. };
+        x = r.right() - 13. - lock_width - 6.;
         if r.width() > 735. {
-            let link = Rect::from_center_size(pos2(x - 65., y), vec2(138., 22.));
-            let shown = link
-                .with_min_x(link.left() + link_cut)
-                .with_max_x(link.right() + 12.);
-            let link = link.translate(vec2(link_cut, 0.));
+            let left = x - link_width;
+            let link = Rect::from_min_size(pos2(left + 1., y - 11.), vec2(138., 22.));
+            let shown = link.with_max_x(x - 4.);
             if hit(ui, shown, "WindTerm Issues")
                 .on_hover_text(lang.pick(
                     "Report an issue with the original WindTerm",
@@ -157,19 +162,19 @@ impl TerminalApp {
                 12.,
                 if found.is_some() { color } else { p.accent },
             );
-            x -= if english { 149. } else { 154. } - link_cut;
+            x = left - 6.;
         }
-        let shown = r.with_max_x(x + 6.);
-        x = text(
+        let shown = r.with_max_x(x - 4.);
+        x -= date_width;
+        text(
             &sub_ui(ui, shown, "date"),
-            pos2(x + date_cut, y - 0.5),
-            Align2::RIGHT_CENTER,
+            pos2(x + 7., y - 0.5),
+            Align2::LEFT_CENTER,
             &date,
             12.,
             color,
-        )
-        .left()
-            - 13.;
+        );
+        x -= 6.;
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         if let Some(fields) = fields {
             for (n, field) in fields.into_iter().enumerate() {
