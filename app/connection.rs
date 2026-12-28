@@ -154,7 +154,9 @@ pub fn home() -> PathBuf {
 
 pub fn expand_home(value: &str) -> PathBuf {
     match value {
-        "~" | "" => home(),
+        "~" | "" | "${HomeDir}" => home(),
+        // The spelling WindTerm shows for the same directory.
+        s if s.starts_with("${HomeDir}/") => home().join(&s[11..]),
         s if s.starts_with("~/") || (cfg!(windows) && s.starts_with("~\\")) => home().join(&s[2..]),
         _ => PathBuf::from(value),
     }
@@ -271,7 +273,7 @@ impl Shell {
             .map_or("shell".into(), |name| name.to_string_lossy().into_owned())
     }
 
-    fn args(self) -> Vec<String> {
+    pub(crate) fn args(self) -> Vec<String> {
         if cfg!(windows)
             && matches!(
                 self,
@@ -395,6 +397,17 @@ mod tests {
             port: "2222".into(),
             ..Server::default()
         }
+    }
+
+    #[test]
+    fn the_home_directory_has_several_spellings() {
+        for value in ["", "~", "${HomeDir}"] {
+            assert_eq!(expand_home(value), home());
+        }
+        for value in ["~/work", "${HomeDir}/work"] {
+            assert_eq!(expand_home(value), home().join("work"));
+        }
+        assert_eq!(expand_home("${HomeDirs}"), PathBuf::from("${HomeDirs}"));
     }
 
     #[test]

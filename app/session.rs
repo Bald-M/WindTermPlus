@@ -4,6 +4,8 @@ mod marks;
 mod prompt;
 pub(crate) use prompt::{Console, Input};
 pub(crate) const TERM: &str = "xterm-256color";
+/// Whether a bell is audible as well as visible.
+pub(crate) const BEEPS: bool = cfg!(target_os = "macos");
 use crate::connection::Launch;
 #[cfg(unix)]
 use crate::connection::Protocol;
@@ -30,6 +32,28 @@ use std::{
     },
     time::Instant,
 };
+
+/// The language setting a local shell starts with.
+pub(crate) fn locale() -> String {
+    std::env::var("LANG")
+        .ok()
+        .filter(|name| {
+            !cfg!(target_os = "macos")
+                || !matches!(name.to_ascii_lowercase().as_str(), "c.utf-8" | "c.utf8")
+        })
+        .unwrap_or_else(|| "en_US.UTF-8".into())
+}
+
+fn beep() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        #[link(name = "AppKit", kind = "framework")]
+        unsafe extern "C" {
+            safe fn NSBeep();
+        }
+        NSBeep();
+    }
+}
 
 pub fn size(cols: u16, rows: u16) -> WindowSize {
     WindowSize {
@@ -195,7 +219,7 @@ impl Session {
         }
         options.env.extend(cmd.env);
         if std::env::var_os("LANG").is_none() {
-            options.env.insert("LANG".into(), "en_US.UTF-8".into());
+            options.env.insert("LANG".into(), locale());
         }
         // Darwin lacks the Linux C.UTF-8 locale. Readline falls back to 7-bit input
         // if a parent process (e.g. an IDE) exports this unsupported locale.
@@ -283,7 +307,8 @@ impl Session {
                             last.elapsed().as_secs() >= u64::from(self.profile.bell_interval)
                         }) =>
                 {
-                    self.bell = Some(Instant::now())
+                    self.bell = Some(Instant::now());
+                    beep();
                 }
                 Event::Title(s) => {
                     self.title = s.chars().filter(|c| !c.is_control()).take(140).collect()

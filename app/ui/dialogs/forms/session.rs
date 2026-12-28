@@ -47,8 +47,12 @@ fn protocols(
         ][n];
         let selected = form.tab == tab;
         let enabled = n == 1 || !matches!(mode, SessionEdit::Saved(_));
+        // The last light tab grows sideways instead of downwards.
+        let widened = !p.dark && selected && n == 4;
         let rect = if !p.dark {
-            if selected {
+            if widened {
+                rect.with_max_x(bar.right()).with_max_y(rect.bottom() - 1.)
+            } else if selected {
                 rect
             } else {
                 rect.with_max_y(rect.bottom() - 1.)
@@ -58,8 +62,11 @@ fn protocols(
         } else {
             rect.translate(vec2(1., 0.))
         };
-        let fill = if selected {
+        let hot = enabled && ui.rect_contains_pointer(rect);
+        let fill = if selected || (hot && !p.dark) {
             p.tab()
+        } else if hot {
+            p.line
         } else if p.dark {
             p.inactive_tab
         } else {
@@ -82,6 +89,18 @@ fn protocols(
         } else {
             ui.painter().rect_filled(rect, 0., fill);
         }
+        if widened {
+            let below = rect.translate(vec2(0., rect.height()));
+            ui.painter()
+                .rect_filled(below.with_max_y(bar.bottom()), 0., p.raised);
+        } else if editing && !p.dark && n == 4 {
+            // Below the rounded corner the shelf shows beside the last tab.
+            let edge = rect
+                .with_min_x(bar.right() - 1.)
+                .with_max_x(bar.right())
+                .with_min_y(bar.top() + 12.);
+            ui.painter().rect_filled(edge, 0., p.line);
+        }
         if !editing {
             title_shadow(ui, rect, fill.r());
         }
@@ -91,7 +110,15 @@ fn protocols(
             p.text
         };
         let mnemonic = ["S&hell", "&SSH", "&Telnet", "T&cp", "S&erial"][n];
-        let start = bar.left() + (n as f32 + 0.5) * width + if p.dark { 0.5 } else { -0.5 }
+        let start = bar.left()
+            + (n as f32 + 0.5) * width
+            + if p.dark {
+                0.5
+            } else if widened {
+                0.
+            } else {
+                -0.5
+            }
             - label.len() as f32 * theme::UI_ADVANCE / 2.;
         controls::label(
             ui,
@@ -116,7 +143,7 @@ fn protocols(
             if response.clicked() && form.tab != tab {
                 form.tab = tab;
                 form.page = Page::General;
-                form.fields_active = false;
+                form.fields_active = true;
                 *focus = true;
             }
         }
@@ -197,8 +224,11 @@ pub(in crate::ui::dialogs) fn connection(
         available.min(form.window.requested.y - 103.)
     }) - tab_extra
         - if error.is_empty() { 0. } else { 44. };
+    // Framed areas end on the lower edge of the tree.
+    let bottom = height - 9.;
     let mut page = form.page;
-    let tree = vec2(210_f32.min(ui.available_width() * 0.35), height);
+    // The tree takes a third of the window inside its left margin.
+    let tree = vec2(((ui.available_width() + 9.) / 3.).round(), height);
     let mut fields_active = form.fields_active;
     columns(
         ui,
@@ -209,15 +239,15 @@ pub(in crate::ui::dialogs) fn connection(
         &pages,
         |ui, page| {
             if page == Authentication {
-                return authentication::authentication(ui, p, draft, form);
+                return authentication::authentication(ui, p, draft, form, bottom);
             }
             let body = &mut controls::Sheet::new(
                 ui,
                 p,
                 match page {
-                    Ciphers | Exchange | Hashes | Identity => (height - 9.).max(212.),
-                    Agent | Modem => 524.,
-                    Connection if form.local() => 524.,
+                    Ciphers | Exchange | Hashes | Identity => bottom.max(212.),
+                    Agent => bottom.max(250.),
+                    Modem | Connection if page == Modem || form.local() => bottom.max(330.),
                     General => 404.,
                     Window => 362.,
                     Logging => 309.,
@@ -229,8 +259,8 @@ pub(in crate::ui::dialogs) fn connection(
             // against a throwaway default, so navigation cannot edit the SSH draft.
             let mut sample;
             let draft = if !form.remote() && !form.local() {
-                if matches!(page, General | Serial) {
-                    return general::preview(body, form.tab, page);
+                if page == Serial || (page == General && !defaults) {
+                    return general::preview(body, form.tab, page, focus);
                 }
                 if page != Modem {
                     body.ui.visuals_mut().disabled_alpha = 1.;
@@ -258,10 +288,14 @@ pub(in crate::ui::dialogs) fn connection(
                 Logging => terminal::logging(body),
                 Window => terminal::window(body, opts, form.scrollback, form.cursor),
                 Selection => terminal::selection(body, opts),
-                Connection if local => general::process(body, form, defaults),
+                Connection if local => general::process(body, form, defaults, bottom.max(330.)),
                 Connection => transport::connection(body, &mut draft.options),
-                Proxy => transport::proxy(body, &mut draft.options.jump_host, false),
-                Agent => transport::agent(body, form, &mut draft.options),
+                Proxy => {
+                    let mut hosts = form.hosts.clone();
+                    hosts.retain(|host| *host != draft.host);
+                    transport::proxy(body, &mut draft.options.jump_host, &hosts, false);
+                }
+                Agent => transport::agent(body, form, &mut draft.options, bottom.max(250.)),
                 Ciphers | Exchange | Hashes | Identity => {
                     let slot = match page {
                         Ciphers => 0,
@@ -273,7 +307,7 @@ pub(in crate::ui::dialogs) fn connection(
                 }
                 Sftp => transport::sftp(body, draft),
                 X11 => transport::x11(body),
-                Modem => transport::modem(body, &mut form.modem),
+                Modem => transport::modem(body, &mut form.modem, bottom.max(330.)),
                 Transport => (),
                 _ => unreachable!(),
             }

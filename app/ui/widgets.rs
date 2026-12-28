@@ -21,6 +21,13 @@ pub fn hit(ui: &mut Ui, rect: Rect, label: &str) -> Response {
     response
 }
 
+/// The raised look of a small button inside a field, under the pointer.
+pub(super) fn raise_side_button(ui: &Ui, p: Palette, rect: Rect) {
+    let face = hex(if p.dark { 0x373737 } else { 0xe0e0e0 });
+    ui.painter().rect_filled(rect, 0., hex(0xacacac));
+    ui.painter().rect_filled(rect.shrink(1.), 0., face);
+}
+
 pub fn text(ui: &Ui, at: Pos2, align: Align2, label: &str, size: f32, color: Color32) -> Rect {
     // Qt centers the unrounded fixed-point text run. Aligning the rounded
     // egui galley instead can move glyphs by half a device pixel.
@@ -325,8 +332,21 @@ pub fn double_click(response: &Response, item: impl std::hash::Hash) -> bool {
 }
 
 pub fn list_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    sensed_row(ui, p, title, selected, Sense::click())
+}
+
+/// A row of a tree that is a single Tab stop: only the selection takes focus.
+pub fn tree_row(ui: &mut Ui, p: Palette, title: &str, selected: bool) -> Response {
+    let sense = if selected {
+        Sense::click()
+    } else {
+        Sense::CLICK
+    };
+    sensed_row(ui, p, title, selected, sense)
+}
+
+fn sensed_row(ui: &mut Ui, p: Palette, title: &str, selected: bool, sense: Sense) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     // Moving over a tree does not move its selection. Keep the active
     // and inactive highlights separate when the row takes focus.

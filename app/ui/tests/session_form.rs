@@ -977,3 +977,330 @@ fn unsupported_protocol_pages_show_their_settings_without_modifying_ssh() {
     assert_eq!(draft.host, "test.example");
     assert_eq!(*draft.options, crate::SessionOptions::default());
 }
+
+fn press(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn opened(command: Command, language: crate::Language) -> (Context, TerminalApp) {
+    let (ctx, mut app) = desk_without_shell(language);
+    app.run(&ctx, command);
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    (ctx, app)
+}
+
+/// The topmost matching text inside the dialog. The menu bar, the sidebar and
+/// the status bar repeat several of its words.
+fn in_dialog(ctx: &Context, app: &mut TerminalApp, label: &str) -> Option<Rect> {
+    let dialog = Rect::from_min_max(egui::pos2(260., 50.), egui::pos2(900., 690.));
+    window_frame(ctx, app, vec![]);
+    let out = window_frame(ctx, app, vec![]);
+    out.shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => {
+            let rect = t.visual_bounding_rect().intersect(s.clip_rect);
+            (rect.is_positive() && dialog.contains_rect(rect)).then_some(rect)
+        }
+        _ => None,
+    })
+}
+
+fn shows(ctx: &Context, app: &mut TerminalApp, label: &str) -> bool {
+    in_dialog(ctx, app, label).is_some()
+}
+
+fn choose(ctx: &Context, app: &mut TerminalApp, label: &str) {
+    let rect = in_dialog(ctx, app, label).unwrap_or_else(|| panic!("missing {label}"));
+    window_click(ctx, app, rect.center());
+}
+
+#[test]
+fn arrow_keys_walk_fold_and_wrap_around_the_settings_tree() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    window_click(&ctx, &mut app, egui::pos2(342., 126.));
+    for (key, caption) in [
+        (Key::ArrowUp, "Upload directory:"),
+        (Key::ArrowDown, "Host:"),
+        (Key::ArrowDown, "Answer back:"),
+        (Key::ArrowRight, "Bell styles:"),
+        (Key::ArrowLeft, "Answer back:"),
+    ] {
+        window_frame(&ctx, &mut app, vec![press(key)]);
+        assert!(shows(&ctx, &mut app, caption), "{key:?} to {caption}");
+    }
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowLeft)]);
+    assert!(!shows(&ctx, &mut app, "Bell"));
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowDown)]);
+    assert!(shows(&ctx, &mut app, "Columns:"));
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowUp)]);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowRight)]);
+    assert!(shows(&ctx, &mut app, "Bell"));
+}
+
+#[test]
+fn the_tree_is_one_tab_stop_before_the_page() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    window_click(&ctx, &mut app, egui::pos2(342., 126. + 3. * 24.));
+    let before = window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![press(Key::Tab)]);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![press(Key::Space)]);
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("missing draft");
+    };
+    assert!(label_rect(&before, "Initial modes:").is_some());
+    assert!(!draft.options.terminal.wrap, "Tab skipped the first field");
+}
+
+#[test]
+fn enter_in_a_field_saves_the_defaults_and_escape_discards_them() {
+    for (key, saved) in [(Key::Escape, false), (Key::Enter, true)] {
+        let (ctx, mut app) = opened(Command::EditDefaults, crate::Language::English);
+        app.cfg.start_dir.clear();
+        let Some(Dialog::Server { form, .. }) = &mut app.dialog else {
+            panic!("missing defaults");
+        };
+        form.directory.clear();
+        choose(&ctx, &mut app, "Selection");
+        let caption = in_dialog(&ctx, &mut app, "Word Separators:");
+        window_click(
+            &ctx,
+            &mut app,
+            caption.unwrap().left_center() + vec2(300., 26.),
+        );
+        window_frame(&ctx, &mut app, vec![Event::Text("~".into())]);
+        window_frame(&ctx, &mut app, vec![press(key)]);
+        window_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.dialog.is_none(), saved || key == Key::Escape);
+        let separators = &app.cfg.session_defaults.ssh.terminal.separators;
+        assert_eq!(separators.is_some(), saved);
+    }
+}
+
+#[test]
+fn every_defaults_tab_offers_to_save_and_shows_only_shared_settings() {
+    let (ctx, mut app) = opened(Command::EditDefaults, crate::Language::English);
+    app.cfg.start_dir.clear();
+    let Some(Dialog::Server { form, draft, .. }) = &mut app.dialog else {
+        panic!("missing defaults");
+    };
+    form.directory.clear();
+    draft.options.password = false;
+    for (name, monitor) in [
+        ("Shell", true),
+        ("SSH", true),
+        ("Telnet", false),
+        ("Tcp", false),
+        ("Serial", false),
+    ] {
+        choose(&ctx, &mut app, name);
+        assert!(shows(&ctx, &mut app, "Charset:"), "{name}");
+        assert!(!shows(&ctx, &mut app, "Host:"), "{name}");
+        assert_eq!(shows(&ctx, &mut app, "Sysmon:"), monitor, "{name}");
+    }
+    choose(&ctx, &mut app, "Save");
+    assert!(app.dialog.is_none());
+    assert!(!app.cfg.session_defaults.ssh.password);
+}
+
+#[test]
+fn unavailable_choices_are_listed_but_cannot_be_selected() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    choose(&ctx, &mut app, "Proxy");
+    let jump = |app: &TerminalApp| {
+        let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+            panic!("missing draft");
+        };
+        draft.options.jump_host.clone()
+    };
+    for (name, expected) in [
+        ("Socks v5 proxy", None),
+        ("Jump servers", Some(String::new())),
+    ] {
+        if !shows(&ctx, &mut app, name) {
+            choose(&ctx, &mut app, "No proxy");
+        }
+        choose(&ctx, &mut app, name);
+        assert_eq!(jump(&app), expected, "{name}");
+    }
+    assert!(shows(&ctx, &mut app, "Jump Server 4:"));
+
+    choose(&ctx, &mut app, "Session");
+    choose(&ctx, &mut app, "xterm-256color");
+    assert!(shows(&ctx, &mut app, "vt100"));
+    choose(&ctx, &mut app, "vt100");
+    window_frame(&ctx, &mut app, vec![press(Key::Escape)]);
+    assert!(app.dialog.is_some(), "Escape closed more than the list");
+    assert!(shows(&ctx, &mut app, "xterm-256color"));
+}
+
+#[test]
+fn switching_protocols_keeps_each_draft() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    window_frame(&ctx, &mut app, vec![Event::Text("demo@keep.test".into())]);
+    choose(&ctx, &mut app, "Shell");
+    let Some(Dialog::Server { form, .. }) = &mut app.dialog else {
+        panic!("missing draft");
+    };
+    form.title = "scratch".into();
+    form.local_options.wrap = false;
+    for tab in ["Telnet", "Tcp", "Serial", "SSH"] {
+        choose(&ctx, &mut app, tab);
+    }
+    let Some(Dialog::Server { form, draft, .. }) = &app.dialog else {
+        panic!("missing draft");
+    };
+    assert_eq!((&*draft.user, &*draft.host), ("demo", "keep.test"));
+    assert!(draft.options.terminal.wrap);
+    assert_eq!(form.title, "scratch");
+    assert!(!form.local_options.wrap);
+}
+
+#[test]
+fn windows_agent_and_modem_tabs_have_their_own_fields() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    choose(&ctx, &mut app, "Agent");
+    choose(&ctx, &mut app, "Windows");
+    assert!(shows(&ctx, &mut app, "pageant"));
+    assert!(!shows(&ctx, &mut app, "$SSH_AUTH_SOCK"));
+    choose(&ctx, &mut app, "X/Y/Z Modem");
+    for (tab, command, size) in [
+        ("Y Modem", "rb", Some("1024 (YModem-1K)")),
+        ("Z Modem", "rz", None),
+        ("X Modem", "rx", Some("128 (XModem)")),
+    ] {
+        choose(&ctx, &mut app, tab);
+        assert!(shows(&ctx, &mut app, command));
+        assert_eq!(shows(&ctx, &mut app, "Packet size:"), size.is_some());
+        assert!(size.is_none_or(|name| shows(&ctx, &mut app, name)));
+    }
+}
+
+#[test]
+fn both_languages_keep_the_footer_reachable_in_a_small_window() {
+    for (language, names) in [
+        (crate::Language::English, ["Agent", "Cancel", "Connect"]),
+        (
+            crate::Language::SimplifiedChinese,
+            ["身份代理", "取消", "连接"],
+        ),
+    ] {
+        let (ctx, mut app) = opened(Command::Connect, language);
+        choose(&ctx, &mut app, names[0]);
+        let extent = vec2(650., 440.);
+        for _ in 0..4 {
+            sized_frame(&ctx, &mut app, extent, vec![]);
+        }
+        let out = sized_frame(&ctx, &mut app, extent, vec![]);
+        let screen = Rect::from_min_size(Pos2::ZERO, extent);
+        let [cancel, connect] = [names[1], names[2]].map(|name| {
+            let rect = label_rect(&out, name).unwrap_or_else(|| panic!("missing {name}"));
+            assert!(screen.contains_rect(rect), "{name} at {rect:?}");
+            rect
+        });
+        assert!(!cancel.intersects(connect));
+    }
+}
+
+#[test]
+fn an_open_list_keeps_the_arrow_keys_and_enter_to_itself() {
+    let (ctx, mut app) = opened(Command::Connect, crate::Language::English);
+    window_frame(&ctx, &mut app, vec![Event::Text("list.test".into())]);
+    // Every row of this list is unavailable.
+    choose(&ctx, &mut app, "xterm-256color");
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::Enter] {
+        window_frame(&ctx, &mut app, vec![press(key)]);
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("stray".into())]);
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("Enter in the list submitted the form");
+    };
+    assert_eq!((&*draft.host, &*draft.name), ("list.test", ""));
+    window_frame(&ctx, &mut app, vec![press(Key::Escape)]);
+
+    choose(&ctx, &mut app, "Proxy");
+    choose(&ctx, &mut app, "No proxy");
+    for _ in 0..9 {
+        window_frame(&ctx, &mut app, vec![press(Key::ArrowDown)]);
+    }
+    window_frame(&ctx, &mut app, vec![press(Key::Enter)]);
+    assert!(shows(&ctx, &mut app, "Jump Server 1:"));
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("missing draft");
+    };
+    assert!(draft.options.jump_host.is_some());
+}
+
+#[test]
+fn saved_hosts_offered_as_jump_servers_need_no_other_settings() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    for (host, user, port) in [
+        ("plain.test", "", ""),
+        ("standard.test", "", "22"),
+        ("named.test", "ops", ""),
+        ("ported.test", "", "2222"),
+    ] {
+        app.cfg.servers.push(Server {
+            host: host.into(),
+            user: user.into(),
+            port: port.into(),
+            ..Default::default()
+        });
+    }
+    app.run(&ctx, Command::Connect);
+    let Some(Dialog::Server { form, .. }) = &app.dialog else {
+        panic!("missing form");
+    };
+    assert_eq!(form.hosts, ["plain.test", "standard.test"]);
+}
+
+#[test]
+fn every_page_of_every_protocol_fits_the_dialog_in_both_languages() {
+    for language in [crate::Language::English, crate::Language::SimplifiedChinese] {
+        for command in [Command::Connect, Command::EditDefaults] {
+            let (ctx, mut app) = opened(command, language);
+            for (tab, pages) in [
+                ("Shell", 12),
+                ("SSH", 21),
+                ("Telnet", 13),
+                ("Tcp", 13),
+                ("Serial", 12),
+            ] {
+                choose(&ctx, &mut app, tab);
+                choose(&ctx, &mut app, language.pick("Session", "会话"));
+                for page in 0..pages {
+                    let out = window_frame(&ctx, &mut app, vec![]);
+                    for shape in &out.shapes {
+                        let egui::Shape::Text(text) = &shape.shape else {
+                            continue;
+                        };
+                        // Text clipped by the page itself, not by its own field.
+                        let clip = shape.clip_rect;
+                        if clip.width() > 400. && clip.left() > 480. && clip.right() < 895. {
+                            let right = text.visual_bounding_rect().right();
+                            let label = text.galley.text();
+                            assert!(
+                                label.is_empty() || right <= clip.right(),
+                                "{language:?} {tab} {page}: {label:?}"
+                            );
+                        }
+                    }
+                    window_frame(&ctx, &mut app, vec![press(Key::ArrowDown)]);
+                    window_frame(&ctx, &mut app, vec![]);
+                }
+                // The walk went through every page and wrapped to the first.
+                let first = language.pick("Charset:", "字符集:(C)");
+                assert!(shows(&ctx, &mut app, first), "{language:?} {tab}");
+            }
+        }
+    }
+}

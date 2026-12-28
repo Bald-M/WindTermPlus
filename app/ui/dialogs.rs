@@ -515,12 +515,19 @@ impl TerminalApp {
                 focus,
                 form,
             } => {
+                // Enter in a one-line field submits the form, as in a native dialog.
+                let typing = ui
+                    .memory(|m| m.focused())
+                    .filter(|&id| egui::text_edit::TextEditState::load(ctx, id).is_some());
                 forms::connection(ui, p, draft, form, mode, focus, error);
+                let enter = typing.is_some_and(|id| !ui.memory(|m| m.has_focus(id)))
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 warning(ui, p, error);
                 let editing = !matches!(mode, SessionEdit::New);
                 let defaults = matches!(mode, SessionEdit::Defaults { .. });
+                // Saving the defaults stores every tab, whichever one is open.
                 let ready =
-                    form.local() || (form.remote() && (defaults || !draft.host.trim().is_empty()));
+                    defaults || form.local() || (form.remote() && !draft.host.trim().is_empty());
                 let (footer, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 24.), egui::Sense::hover());
                 let left = footer.with_max_x(
@@ -551,10 +558,11 @@ impl TerminalApp {
                 } else {
                     lang.pick("Connect", "连接")
                 };
-                let submit = if ready && (!editing || defaults) {
-                    controls::preference_button(ui, p, right, action).clicked()
+                let submit = if ready {
+                    controls::preference_button(ui, p, right, action).clicked() || enter
                 } else {
-                    controls::button(ui, p, right, action, true, ready).clicked() && ready
+                    controls::button(ui, p, right, action, true, false);
+                    false
                 };
                 let connect = submit && !editing;
                 let mut save = submit && editing;

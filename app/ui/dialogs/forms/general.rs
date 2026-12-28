@@ -1,6 +1,77 @@
 use super::*;
 use controls::Sheet;
 
+const TERMS: [&str; 9] = [
+    "vt100",
+    "vt102",
+    "vt220",
+    "vt340",
+    "vt420",
+    "vt52",
+    "vt520",
+    crate::session::TERM,
+    "xterm",
+];
+const TERM: usize = 7;
+const SYSTEMS: [&str; 7] = [
+    "cmd",
+    "dumb",
+    "linux",
+    "macos",
+    "none",
+    "powershell",
+    "routeros",
+];
+const LINUX: usize = 2;
+const CHARSETS: [&str; 45] = [
+    "Big5",
+    "EUC-JP",
+    "EUC-KR",
+    "GB18030",
+    "GB2312",
+    "GBK",
+    "hp-roman8",
+    "IBM850",
+    "IBM866",
+    "IBM874",
+    "ISO-8859-1",
+    "ISO-8859-10",
+    "ISO-8859-13",
+    "ISO-8859-14",
+    "ISO-8859-15",
+    "ISO-8859-16",
+    "ISO-8859-2",
+    "ISO-8859-3",
+    "ISO-8859-4",
+    "ISO-8859-5",
+    "ISO-8859-6",
+    "ISO-8859-7",
+    "ISO-8859-8",
+    "ISO-8859-9",
+    "KOI8-R",
+    "KOI8-U",
+    "macintosh",
+    "Shift_JIS",
+    "TIS-620",
+    "TSCII",
+    "UTF-16BE",
+    "UTF-16LE",
+    "UTF-32BE",
+    "UTF-32LE",
+    "UTF-8",
+    "windows-1250",
+    "windows-1251",
+    "windows-1252",
+    "windows-1253",
+    "windows-1254",
+    "windows-1255",
+    "windows-1256",
+    "windows-1257",
+    "windows-1258",
+    "WINSAMI2",
+];
+const UTF_8: usize = 34;
+
 fn field_row(s: &Sheet<'_>, y: f32, name: &str, combo: bool) -> Rect {
     aligned_row(s, y, name, combo, 93.)
 }
@@ -106,14 +177,16 @@ fn destination(s: &mut Sheet<'_>, draft: &mut Server, focus: &mut bool) {
     }
 }
 
-fn groups(
+/// `help` names the list button and explains an empty list.
+pub(super) fn editable_combo(
     s: &mut Sheet<'_>,
     r: Rect,
-    group: &mut String,
+    value: &mut String,
     existing: &[String],
     hint: &str,
+    help: [&str; 2],
     focus: bool,
-) {
+) -> egui::Response {
     s.field_background(r);
     let input = r
         .with_max_x(r.right() - 18.)
@@ -121,7 +194,7 @@ fn groups(
         .translate(vec2(0., 0.5));
     let response = s.ui.put(
         input,
-        field(group, "")
+        field(value, "")
             .hint_text(RichText::new(hint).color(s.p.line))
             .margin(Margin::ZERO)
             .frame(false)
@@ -142,34 +215,28 @@ fn groups(
         },
     );
     s.arrow(r);
-    let open = hit(
-        s.ui,
-        r.with_min_x(r.right() - 18.),
-        s.lang.pick("Existing groups", "已有分组"),
-    );
+    let open = hit(s.ui, r.with_min_x(r.right() - 18.), help[0]);
     egui::Popup::menu(&open)
         .anchor(r)
         .width(r.width())
         .show(|ui| {
             ui.set_width((r.width() - 14.).max(30.));
             if existing.is_empty() {
-                ui.label(s.lang.pick(
-                    "No saved groups. Enter a group name in the field.",
-                    "暂无分组，可在输入框中填写分组名称。",
-                ));
+                ui.label(help[1]);
             }
             ScrollArea::vertical().max_height(180.).show(ui, |ui| {
                 for name in existing {
-                    if ui.selectable_label(name == group, name.as_str()).clicked() {
-                        group.clone_from(name);
+                    if ui.selectable_label(name == value, name.as_str()).clicked() {
+                        value.clone_from(name);
                         ui.close();
                     }
                 }
             });
         });
+    response
 }
 
-fn shell(s: &mut Sheet<'_>, form: &mut ConnectionForm) {
+fn shell(s: &mut Sheet<'_>, form: &mut ConnectionForm, focus: &mut bool) {
     let list: Vec<_> = std::iter::once(Shell::Login)
         .chain(Shell::installed())
         .collect();
@@ -186,6 +253,7 @@ fn shell(s: &mut Sheet<'_>, form: &mut ConnectionForm) {
     let labels: Vec<_> = names.iter().map(String::as_str).collect();
     let current = list.iter().position(|v| *v == form.shell).unwrap_or(0);
     let r = field_row(s, 9., s.lang.pick("&Shell:", "Shell:(S)"), true);
+    s.focus_combo = std::mem::take(focus);
     if let Some(i) = s.combo(r, &labels, current) {
         form.shell = list[i];
     }
@@ -209,7 +277,7 @@ fn group_hint(s: &Sheet<'_>, r: Rect, hint: &str) {
 
 fn one_key(s: &mut Sheet<'_>, y: f32) {
     let key = field_row(s, y, "OneKey:", true);
-    s.fixed(key, s.lang.pick("None", "无"), true);
+    s.fixed_combo(key, &[s.lang.pick("None", "无")], 0);
     icons::draw(
         s.ui,
         key.right_center() + vec2(if s.p.dark { -31. } else { -27. }, 0.5),
@@ -227,7 +295,7 @@ pub(super) fn session(
     let l = s.lang;
     let local = form.local();
     if local {
-        shell(s, form);
+        shell(s, form, focus);
     } else {
         destination(s, draft, focus);
     }
@@ -241,8 +309,10 @@ pub(super) fn session(
     };
     s.field_background(r);
     let edit = r.with_max_x(r.right() - 65.);
+    // An unnamed local session takes the name of its shell. Show that name
+    // like a value; typing a label replaces it.
     let shell_label = form.shell.label();
-    s.edit(edit, name, if local { &shell_label } else { "" }, false);
+    s.edit_or(edit, name, if local { &shell_label } else { "" });
     s.ui.painter().rect_filled(
         edit.with_min_x(edit.right() - 1.).shrink2(vec2(0., 1.)),
         0.,
@@ -256,9 +326,12 @@ pub(super) fn session(
     let reset = r.right_center() - vec2(49., 0.);
     let clear = hit(
         s.ui,
-        Rect::from_center_size(reset, vec2(27., 22.)),
+        Rect::from_center_size(reset, vec2(28., 22.)),
         l.pick("Clear label", "清空标签"),
     );
+    if clear.hovered() {
+        crate::ui::widgets::raise_side_button(s.ui, s.p, clear.rect);
+    }
     if clear
         .on_hover_text(l.pick("Clear label", "清空标签"))
         .clicked()
@@ -284,26 +357,34 @@ pub(super) fn session(
             ),
         );
     } else {
-        groups(
+        editable_combo(
             s,
             group,
             &mut draft.group,
             &form.groups,
             hint,
+            [
+                l.pick("Existing groups", "已有分组"),
+                l.pick(
+                    "No saved groups. Enter a group name in the field.",
+                    "暂无分组，可在输入框中填写分组名称。",
+                ),
+            ],
             std::mem::take(&mut form.focus_group),
         );
     }
-    for (dy, name, value) in [
-        (88., l.pick("&Term:", "终端:(T)"), "xterm-256color"),
-        (
-            117.,
-            l.pick("&System:", "系统:(S)"),
-            if local { std::env::consts::OS } else { "linux" },
-        ),
-        (146., l.pick("&Charset:", "字符集:(C)"), "UTF-8"),
+    let system = match std::env::consts::OS {
+        "macos" if local => 3,
+        "windows" if local => 0,
+        _ => LINUX,
+    };
+    for (dy, name, values, value) in [
+        (88., l.pick("&Term:", "终端:(T)"), &TERMS[..], TERM),
+        (117., l.pick("&System:", "系统:(S)"), &SYSTEMS, system),
+        (146., l.pick("&Charset:", "字符集:(C)"), &CHARSETS, UTF_8),
     ] {
         let r = field_row(s, y + dy, name, true);
-        s.fixed(r, value, true);
+        s.fixed_combo(r, values, value);
     }
     description(s, draft, y + 175., local);
     if !local {
@@ -377,61 +458,36 @@ pub(super) fn defaults(
 ) {
     let l = s.lang;
     let r = field_row(s, 9., l.pick("&Term:", "终端:(T)"), true);
-    // Keep the fixed terminal type selectable for copying. A read-only
-    // TextBuffer also lets keyboard focus follow a switch to Shell.
-    s.field_background(r);
-    let inset = if s.p.dark { 5. } else { 3. };
-    let input = r.shrink2(vec2(inset, 0.)).with_max_x(r.right() - 17.);
-    let mut term = crate::session::TERM;
-    let response = s.ui.put(
-        input,
-        TextEdit::singleline(&mut term)
-            .frame(false)
-            .vertical_align(Align::Center)
-            .margin(Margin::ZERO)
-            .min_size(input.size())
-            .desired_width(input.width())
-            .text_color(s.p.text),
-    );
-    if std::mem::take(focus) && form.local() {
-        response.request_focus();
-    }
-    controls::outline(
-        s.ui,
-        r,
-        if response.has_focus() {
-            s.p.accent
-        } else {
-            s.p.line
-        },
-    );
-    response.on_hover_text(l.pick(
-        "WindTermPlus sets TERM to xterm-256color.",
-        "WindTermPlus 使用 xterm-256color。",
-    ));
-    s.arrow(r);
+    s.focus_combo = std::mem::take(focus);
+    s.fixed_combo(r, &TERMS, TERM);
     let r = field_row(s, 38., l.pick("&Charset:", "字符集:(C)"), true);
-    s.fixed(r, "UTF-8", true);
-    description(s, draft, 67., form.local());
-    sysmon(s, 165., form, draft);
+    s.fixed_combo(r, &CHARSETS, UTF_8);
+    let ours = form.local() || form.remote();
+    description(s, draft, 67., !form.remote());
+    if ours {
+        sysmon(s, 165., form, draft);
+    }
 }
 
-pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bool) {
+pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bool, bottom: f32) {
     let l = s.lang;
     s.caption(0., 17., l.pick("&Arguments:", "参数:"));
     s.fixed(
         s.row(0., 31., s.width()),
-        if defaults { "" } else { "-l" },
+        &if defaults {
+            String::new()
+        } else {
+            form.shell.args().join(" ")
+        },
         false,
     );
     s.caption(0., 69., l.pick("&Working directory:", "工作目录:"));
-    s.path_with_hint(
-        s.row(0., 83., s.width()),
-        &mut form.directory,
-        true,
-        if defaults { "" } else { "${HomeDir}" },
-        None,
-    );
+    let hint = if defaults { "" } else { "${HomeDir}" };
+    s.edit_or(s.row(0., 83., s.width()), &mut form.directory, hint)
+        .on_hover_text(l.pick(
+            "Leave blank to start in the home directory.",
+            "留空时从主目录启动。",
+        ));
     s.caption(
         0.,
         121.,
@@ -449,15 +505,17 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
         173.,
         l.pick("&Locale environment variables:", "区域环境变量:"),
     );
-    s.fixed(
-        s.row(0., 187., s.width()),
+    let automatic = format!(
+        "{} ({})",
         l.pick("Automatic", "自动"),
-        true,
+        crate::session::locale()
+    );
+    s.fixed_combo(
+        s.row(0., 187., s.width()),
+        &[&automatic, l.pick("Ignore", "忽略")],
+        0,
     );
     s.caption(0., 224., l.pick("&Environment variables:", "环境变量:"));
-    // The light form starts three points lower. Keep the table footer
-    // aligned with the bottom of the navigation tree in either theme.
-    let bottom = if s.p.dark { 524. } else { 521. };
     let env = Rect::from_min_max(s.at(0., 238.), s.at(s.width(), bottom));
     controls::property_table(
         s,
@@ -471,7 +529,7 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
     );
 }
 
-pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
+pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page, focus: &mut bool) {
     let l = s.lang;
     let note = l.pick(
         "Preview only. This protocol is unavailable.",
@@ -480,7 +538,8 @@ pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
     if page == Page::General {
         let y = if tab == ProtocolTab::Serial {
             let serial = field_row(s, 9., l.pick("&Serial:", "串口:"), true);
-            s.fixed(serial, "cu.debug-console", true);
+            s.focus_combo = std::mem::take(focus);
+            s.fixed_combo(serial, &["cu.debug-console"], 0);
             38.
         } else {
             let host = field_row(s, 9., l.pick("&Host:", "主机:(H)"), false);
@@ -517,19 +576,19 @@ pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
         let binary = tab != ProtocolTab::Telnet;
         if binary {
             let data = field_row(s, y, l.pick("&Data:", "数据:"), true);
-            s.fixed(data, "binary", true);
+            s.fixed_combo(data, &["text", "binary"], 1);
             y += 29.;
         }
-        for (name, value) in [
-            (l.pick("&Term:", "终端:(T)"), "xterm-256color"),
-            (l.pick("&System:", "系统:(S)"), "linux"),
-            (l.pick("&Charset:", "字符集:(C)"), "UTF-8"),
+        for (name, values, value) in [
+            (l.pick("&Term:", "终端:(T)"), &TERMS[..], TERM),
+            (l.pick("&System:", "系统:(S)"), &SYSTEMS, LINUX),
+            (l.pick("&Charset:", "字符集:(C)"), &CHARSETS, UTF_8),
         ] {
             let r = field_row(s, y, name, true);
             if binary {
-                s.inactive_field(r, value, true, note);
+                s.disabled_combo(r, values[value], note);
             } else {
-                s.fixed(r, value, true);
+                s.fixed_combo(r, values, value);
             }
             y += 29.;
         }
@@ -537,18 +596,41 @@ pub(super) fn preview(s: &mut Sheet<'_>, tab: ProtocolTab, page: Page) {
             .translate(vec2(0., -2.));
         s.fixed(r.with_max_y(r.top() + 96.), "", false);
     } else if page == Page::Serial {
-        for (i, (name, value)) in [
-            (l.pick("&Baud Rate:", "波特率:"), "9600"),
-            (l.pick("&Data Bits:", "数据位:"), "8"),
-            (l.pick("&Parity:", "校验位:"), l.pick("None", "无")),
-            (l.pick("&Stop Bits:", "停止位:"), "1"),
-            (l.pick("&Flow Control:", "流量控制:"), l.pick("None", "无")),
+        let none = l.pick("None", "无");
+        let rates = [
+            "1200",
+            "2400",
+            "4800",
+            "9600",
+            "19200",
+            "38400",
+            "57600",
+            "115200",
+            l.pick("Custom", "自定义"),
+        ];
+        let parity = [
+            none,
+            l.pick("Even", "偶校验"),
+            l.pick("Odd", "奇校验"),
+            l.pick("Mark", "标记"),
+            l.pick("Space", "空格"),
+        ];
+        for (i, (name, values, value)) in [
+            (l.pick("&Baud Rate:", "波特率:"), &rates[..], 3),
+            (l.pick("&Data Bits:", "数据位:"), &["5", "6", "7", "8"], 3),
+            (l.pick("&Parity:", "校验位:"), &parity, 0),
+            (l.pick("&Stop Bits:", "停止位:"), &["1", "2"], 0),
+            (
+                l.pick("&Flow Control:", "流量控制:"),
+                &[none, "RTS/CTS", "XON/XOFF"],
+                0,
+            ),
         ]
         .into_iter()
         .enumerate()
         {
             let r = aligned_row(s, 9. + i as f32 * 29., name, true, 100.);
-            s.fixed(r, value, true);
+            s.fixed_combo(r, values, value);
         }
     } else {
         s.caption(0., 17., note);
