@@ -3,7 +3,6 @@
 use super::*;
 use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, pos2};
 
-pub(super) use crate::ui::icons::triangle;
 pub(super) use crate::ui::widgets::mnemonic as label;
 
 pub(super) fn outline(ui: &Ui, rect: Rect, color: Color32) {
@@ -180,7 +179,6 @@ impl<'a> Sheet<'a> {
         label(self.ui, r.left_center() + vec2(30., 0.), name, self.p.text);
     }
     pub fn radio(&mut self, r: Rect, name: &str, checked: bool, enabled: bool) -> bool {
-        let at = r.left_center() + vec2(14.5, 0.);
         let response = hit(self.ui, r, &name.replace('&', ""));
         let ink = if enabled {
             self.p.text
@@ -192,14 +190,9 @@ impl<'a> Sheet<'a> {
         } else if response.hovered() || response.has_focus() {
             self.p.accent
         } else {
-            self.p.muted
+            self.p.tool_ink()
         };
-        self.ui
-            .painter()
-            .circle_stroke(at, 6.75, Stroke::new(0.75_f32, stroke));
-        if checked {
-            self.ui.painter().circle_filled(at, 4., stroke);
-        }
+        crate::ui::icons::radio(self.ui, r, checked, stroke, !self.p.dark);
         label(self.ui, r.left_center() + vec2(30., 0.), name, ink);
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -306,12 +299,7 @@ impl<'a> Sheet<'a> {
         }
     }
     pub fn arrow(&self, r: Rect) {
-        triangle(
-            self.ui,
-            r.right_center() - vec2(9., 0.5),
-            true,
-            theme::hex(0x606060),
-        );
+        crate::ui::icons::spin_arrow(self.ui, r.right_center() - vec2(9., 0.5), true);
     }
     pub fn inactive_field(&mut self, r: Rect, contents: &str, arrow: bool, tip: &str) {
         let r = if arrow {
@@ -557,13 +545,7 @@ impl Sheet<'_> {
     }
 
     pub fn locked_radio(&mut self, r: Rect, name: &str, checked: bool, hint: &str) {
-        let at = r.left_center() + vec2(14.5, 0.);
-        self.ui
-            .painter()
-            .circle_stroke(at, 6.75, Stroke::new(0.75_f32, self.p.muted));
-        if checked {
-            self.ui.painter().circle_filled(at, 4., self.p.muted);
-        }
+        crate::ui::icons::radio(self.ui, r, checked, self.p.tool_ink(), !self.p.dark);
         label(self.ui, r.left_center() + vec2(30., 0.), name, self.p.text);
         self.explain(r, hint);
     }
@@ -573,22 +555,11 @@ impl Sheet<'_> {
         if response.clicked() {
             *value = !*value;
         }
-        self.paint_switch(r, *value);
+        crate::ui::icons::switch(self.ui, r, *value, self.p.dark);
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, name)
         });
         response.on_hover_text(name);
-    }
-    pub fn paint_switch(&self, r: Rect, on: bool) {
-        let track = Rect::from_center_size(r.left_center() + vec2(16., 0.), vec2(32., 16.));
-        self.ui
-            .painter()
-            .rect_filled(track, 8., if on { self.p.accent } else { self.p.line });
-        self.ui.painter().circle_filled(
-            track.center() + vec2(if on { 8. } else { -8. }, 0.),
-            6.,
-            Color32::WHITE,
-        );
     }
 }
 

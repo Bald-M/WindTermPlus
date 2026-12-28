@@ -76,25 +76,33 @@ impl Smoke {
                 Some("white-general")
             }
             ("white", 5) => {
+                click(events, 371., 174.);
+                Some("white-bell")
+            }
+            ("white", 6) => {
+                click(events, 371., 342.);
+                Some("white-ssh")
+            }
+            ("white", 7) => {
                 click(events, 371., 416.);
                 Some("white-auth")
             }
-            ("white", step @ 6..=8) => {
-                let pos = if step == 6 {
+            ("white", step @ 8..=10) => {
+                let pos = if step == 8 {
                     egui::pos2(894., 682.)
                 } else {
                     egui::pos2(929., 695.)
                 };
                 events.push(Event::PointerMoved(pos));
-                if step != 7 {
+                if step != 9 {
                     events.push(Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
-                        pressed: step == 6,
+                        pressed: step == 8,
                         modifiers: plain,
                     });
                 }
-                (step == 8).then_some("white-resized")
+                (step == 10).then_some("white-resized")
             }
             ("ai" | "ai-light", 0) => {
                 events.push(Event::Text("echo 中文 suggestion".into()));
@@ -805,7 +813,7 @@ impl eframe::App for Smoke {
                 "localized" => 10,
                 "compact" => 5,
                 "defaults" => 9,
-                "white" => 9,
+                "white" => 11,
                 "mixed" => 3,
                 "settings" => 20,
                 "advanced" => 21,

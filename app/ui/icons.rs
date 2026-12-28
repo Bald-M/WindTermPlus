@@ -4,8 +4,10 @@ use ab_glyph_rasterizer::{Rasterizer, point};
 use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 
 mod arrows;
+mod choice;
 mod engines;
-pub(super) use arrows::{recent_arrow, spin_arrow, triangle};
+pub(super) use arrows::{disclosure, recent_arrow, spin_arrow, triangle};
+pub(super) use choice::{radio, switch};
 mod presets;
 pub(super) use presets::fitted_shell;
 pub(super) mod session;

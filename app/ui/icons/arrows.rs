@@ -1,6 +1,17 @@
 //! Disclosure and spin controls share a pixel-aligned 45° wedge.
 use super::*;
 
+const DARK_SELECTION: Color32 = Color32::from_gray(136);
+
+pub(in crate::ui) fn disclosure(ui: &Ui, at: Pos2, down: bool, selected: bool) {
+    let ink = match (selected, ui.visuals().dark_mode) {
+        (true, true) => DARK_SELECTION,
+        (true, false) => Color32::from_gray(104),
+        (false, _) => Color32::from_gray(127),
+    };
+    triangle(ui, at, down, ink);
+}
+
 fn wedge(height: usize, down: bool, ink: Color32) -> egui::ColorImage {
     let size = if down {
         [2 * height, height]
@@ -8,17 +19,16 @@ fn wedge(height: usize, down: bool, ink: Color32) -> egui::ColorImage {
         [height, 2 * height]
     };
     let mut image = egui::ColorImage::filled(size, Color32::TRANSPARENT);
+    // A half-covered pixel on the selected dark row rounds the 51-level
+    // background up to 26. White backgrounds round down to 127.
+    let half = ink.gamma_multiply_u8(if ink == DARK_SELECTION { 127 } else { 128 });
     for y in 0..height {
         let end = 2 * height - y - 1;
         for x in y..=end {
             // The native 1x triangle includes its trailing pixel in full.
             let edge = x == y || (x == end && height != 4);
             let pos = if down { (x, y) } else { (y, x) };
-            image[pos] = if edge {
-                ink.gamma_multiply_u8(128)
-            } else {
-                ink
-            };
+            image[pos] = if edge { half } else { ink };
         }
     }
     image
@@ -124,6 +134,8 @@ fn wedge_respects_the_trailing_edge_at_each_scale() {
     for height in [4, 6, 8] {
         let ink = Color32::from_gray(127);
         let image = wedge(height, true, ink);
+        let selected = wedge(height, true, DARK_SELECTION);
+        assert_eq!(Color32::from_gray(51).blend(selected[(0, 0)]).r(), 94);
         for y in 0..height {
             let left = image[(y, y)];
             assert_eq!(

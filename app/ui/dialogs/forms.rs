@@ -223,11 +223,11 @@ fn columns(
                         collapsed = !collapsed;
                         ui.data_mut(|d| d.insert_temp(key, collapsed));
                     }
-                    controls::triangle(
+                    crate::ui::icons::disclosure(
                         ui,
                         item.rect.left_center() + vec2(10., 0.),
                         !collapsed,
-                        theme::hex(0x7f7f7f),
+                        selected,
                     );
                 }
                 text(
