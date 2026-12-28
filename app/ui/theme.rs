@@ -167,6 +167,10 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
                 font.tweak.y_offset_factor = 0.27;
                 font.tweak.scale = 0.96;
             }
+            // Noto's collection starts with Japanese. Index 2 is Simplified Chinese.
+            if path.contains("NotoSansCJK") {
+                font.index = 2;
+            }
             fonts.font_data.insert(name.into(), font.into());
             for family in families {
                 let names = fonts.families.entry(family.clone()).or_default();
@@ -188,7 +192,13 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
     for path in [
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\simsun.ttc",
     ] {
         if std::path::Path::new(path).is_file() {
             add(path, "Chinese", &[Proportional, Monospace], false);
@@ -197,6 +207,12 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
     }
     add(
         "/System/Library/Fonts/Apple Symbols.ttf",
+        "Symbols",
+        &[Proportional, Monospace],
+        false,
+    );
+    add(
+        r"C:\Windows\Fonts\seguisym.ttf",
         "Symbols",
         &[Proportional, Monospace],
         false,

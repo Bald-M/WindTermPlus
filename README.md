@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-WindTermPlus is an independent desktop terminal written in Rust. The current version targets macOS and supports local shells, SSH, SFTP, multiple tabs, draggable split panes, scrollback search, Chinese text input, and light and dark themes. The interface is drawn with eframe / egui, and alacritty_terminal handles the pseudoterminal and VT sequences.
+WindTermPlus is an independent desktop terminal written in Rust. It runs on macOS, Windows, and Linux, and supports local shells, SSH, SFTP, multiple tabs, draggable split panes, scrollback search, Chinese text input, and light and dark themes. The interface is drawn with eframe / egui, and alacritty_terminal handles the pseudoterminal and VT sequences.
 
 [Usage and development](docs/terminal.md) · [Rust source](app/) · [Analysis of the original](docs/analysis.md) · [Working agreement](AGENTS.md)
 
@@ -39,6 +39,26 @@ The script creates `dist/WindTermPlus.app` and `dist/WindTermPlus.zip` for the c
 
 The current implementation covers common terminal workflows. The following features of the original WindTerm are not implemented yet: Telnet, raw TCP, serial ports, script triggers, the built-in editor, the graphical remote file tree, tmux control mode, and migration of the original session library. You can run external programs such as Vim in the terminal.
 
+### Windows and Linux
+
+Both platforms have a portable package and an installer, all for x86_64.
+
+| File | Notes |
+|---|---|
+| `WindTermPlus_<version>_Windows_Portable_x86_64.zip` | Extract and run `WindTermPlus.exe` |
+| `WindTermPlus_<version>_Windows_Setup_x86_64.exe` | Installs for the current user without administrator rights |
+| `WindTermPlus_<version>_Linux_Portable_x86_64.tar.gz` | Extract and run `./windterm-plus`. Requires glibc 2.31 or later |
+| `WindTermPlus_<version>_Linux_Setup_x86_64.deb` | For Debian 11, Ubuntu 20.04, and later |
+
+The portable packages keep settings in a `data/` directory next to the program. On both platforms, `Ctrl+Shift` replaces `⌘`, and `Ctrl+Shift+Alt` replaces `⇧⌘`.
+
+```bash
+./scripts/build-windows.sh
+./scripts/build-linux.sh
+```
+
+Both scripts can run on macOS and write to `dist/`. See [usage and development](docs/terminal.md#windows-和-linux) for the required tools and platform differences.
+
 ## Verification
 
 ```bash
@@ -67,7 +87,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 |---|---|
 | [app/](app/) | Rust desktop app, session management, terminal display, and unit tests |
 | [Cargo.toml](Cargo.toml), [Cargo.lock](Cargo.lock) | Build entry point and dependency versions |
-| [assets/](assets/), [scripts/](scripts/) | Icons, app metadata, and the macOS packaging script |
+| [assets/](assets/), [scripts/](scripts/) | Icons, app metadata, and the packaging scripts for each platform |
 | [examples/](examples/) | Desktop verification programs that use an isolated shell |
 | [tools/](tools/), [tools/ghidra/](tools/ghidra/) | Python data processing and query tools, and Ghidra scripts |
 | [tests/](tests/) | Checks for the directory layout, tool reads and writes, and Git ignore rules |

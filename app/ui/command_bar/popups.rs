@@ -131,11 +131,11 @@ impl TerminalApp {
             ui.strong(lang.pick("Command history storage", "命令历史位置"));
             ui.radio_value(&mut next.save_command_history, false, lang.pick("This window only", "仅本次窗口"));
             ui.add_enabled_ui(self.path.is_some(), |ui| {
-                ui.radio_value(&mut next.save_command_history, true, lang.pick("Save on this Mac (plain text)", "保存到本机（明文）"));
+                ui.radio_value(&mut next.save_command_history, true, lang.pick("Save on this computer (plain text)", "保存到本机（明文）"));
             });
             ui.weak(lang.pick("The two histories are separate. Switching does not move or delete records. Never type passwords or tokens in the input.", "两处历史独立，切换不会迁移或删除旧记录。请勿在输入框中填写密码或令牌。"));
             ui.separator();
-            ui.label(lang.pick("⌘L edit · ⇧Enter newline · Esc back", "⌘L 编辑命令　⇧回车 换行　Esc 返回终端"));
+            ui.label(command::keys(lang.pick("⌘L edit · ⇧Enter newline · Esc back", "⌘L 编辑命令　⇧回车 换行　Esc 返回终端")));
             if next == self.cfg {
                 return;
             }

@@ -116,7 +116,15 @@ pub fn mouse(mode: TermMode, code: u8, col: usize, row: usize, up: bool) -> Vec<
     bytes
 }
 
-pub fn file_arg(file: &str, sftp: bool, lang: crate::Language) -> Result<String, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quoting {
+    Sftp,
+    Posix,
+    PowerShell,
+    Cmd,
+}
+
+pub fn file_arg(file: &str, quoting: Quoting, lang: crate::Language) -> Result<String, String> {
     if file.is_empty() || file.chars().any(char::is_control) {
         return Err(lang
             .pick(
@@ -125,14 +133,13 @@ pub fn file_arg(file: &str, sftp: bool, lang: crate::Language) -> Result<String,
             )
             .into());
     }
-    if sftp {
-        Ok(format!(
-            "\"{}\"",
-            file.replace('\\', "\\\\").replace('"', "\\\"")
-        ))
-    } else {
-        Ok(format!("'{}'", file.replace('\'', "'\\''")))
-    }
+    Ok(match quoting {
+        Quoting::Sftp => format!("\"{}\"", file.replace('\\', "\\\\").replace('"', "\\\"")),
+        Quoting::Posix => format!("'{}'", file.replace('\'', "'\\''")),
+        Quoting::PowerShell => format!("'{}'", file.replace('\'', "''")),
+        // Windows file names cannot contain a double quote.
+        Quoting::Cmd => format!("\"{file}\""),
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -170,13 +177,21 @@ mod tests {
     #[test]
     fn path_drops_are_quoted_and_cannot_submit_a_command() {
         assert_eq!(
-            file_arg("/tmp/a b'c", false, crate::Language::default()).unwrap(),
+            file_arg("/tmp/a b'c", Quoting::Posix, crate::Language::default()).unwrap(),
             r#"'/tmp/a b'\''c'"#
         );
         assert_eq!(
-            file_arg("/tmp/a b", true, crate::Language::default()).unwrap(),
+            file_arg("/tmp/a b", Quoting::Sftp, crate::Language::default()).unwrap(),
             r#""/tmp/a b""#
         );
-        assert!(file_arg("/tmp/a\nb", false, crate::Language::default()).is_err());
+        assert_eq!(
+            file_arg(r"C:\a b'c", Quoting::PowerShell, Default::default()).unwrap(),
+            r"'C:\a b''c'"
+        );
+        assert_eq!(
+            file_arg(r"C:\a b", Quoting::Cmd, Default::default()).unwrap(),
+            r#""C:\a b""#
+        );
+        assert!(file_arg("/tmp/a\nb", Quoting::Posix, crate::Language::default()).is_err());
     }
 }

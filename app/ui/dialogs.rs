@@ -119,7 +119,6 @@ fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
     ui.horizontal(|ui| {
         let width = ui.available_width() - 33.;
         ui.add(field(value, hint).desired_width(width - 10.));
-        #[cfg(target_os = "macos")]
         if ui
             .add_sized(
                 [26., 23.],
@@ -217,7 +216,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
             ui,
             r.right_center(),
             Align2::RIGHT_CENTER,
-            keys,
+            &command::keys(keys),
             12.,
             p.accent,
         );

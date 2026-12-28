@@ -22,8 +22,11 @@ fn prompt(cells: &[Cell]) -> Option<usize> {
     if hidden || (cells[mark].c == '%' && mark > 0 && cells[mark - 1].c.is_ascii_digit()) {
         return None;
     }
-    if cells[mark].c == '>' && !cells[..mark].iter().map(|c| c.c).eq("sftp".chars()) {
-        return None;
+    if cells[mark].c == '>' {
+        let text: String = cells[..mark].iter().map(|c| c.c).collect();
+        if text != "sftp" && !text.starts_with("PS ") {
+            return None;
+        }
     }
     Some(mark)
 }

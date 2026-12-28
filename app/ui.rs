@@ -130,7 +130,7 @@ impl TerminalApp {
                 .pick("Cannot find the settings directory.", "无法确定配置目录")
                 .into())
         });
-        let mut app = match saved {
+        let app = match saved {
             Ok(cfg) => Self::start(ctx, cfg, path),
             Err(e) => {
                 let mut app = Self::start(ctx, Settings::default(), None);
@@ -142,6 +142,8 @@ impl TerminalApp {
                 app
             }
         };
+        #[cfg(target_os = "macos")]
+        let mut app = app;
         #[cfg(target_os = "macos")]
         match menu::Native::new(ctx, app.cfg.language) {
             Ok(menu) => app.menu = Some(menu),
@@ -316,9 +318,9 @@ impl TerminalApp {
         let Some(pane) = self.desk.active() else {
             return;
         };
-        let sftp = match pane.target {
-            Target::Local(..) => false,
-            Target::Remote(Protocol::Sftp, _) => true,
+        let quoting = match pane.target {
+            Target::Local(shell, ..) => shell.quoting(),
+            Target::Remote(Protocol::Sftp, _) => input::Quoting::Sftp,
             Target::Remote(Protocol::Ssh, _) => {
                 self.notify(lang.pick(
                     "Open an SFTP session before uploading a file.",
@@ -327,7 +329,7 @@ impl TerminalApp {
                 return;
             }
         };
-        if sftp {
+        if quoting == input::Quoting::Sftp {
             if paths.len() != 1 {
                 self.notify(lang.pick(
                     "Select one file at a time for SFTP.",
@@ -348,7 +350,7 @@ impl TerminalApp {
                 self.notify(lang.pick("The path is not valid UTF-8.", "路径不是有效的 UTF-8"));
                 return;
             };
-            match input::file_arg(text, false, lang) {
+            match input::file_arg(text, quoting, lang) {
                 Ok(arg) => args.push(arg),
                 Err(e) => {
                     self.notify(e);
@@ -390,6 +392,22 @@ impl TerminalApp {
         });
     }
 
+    // As in Windows Terminal, Ctrl+C copies a selection once and otherwise interrupts.
+    fn control_copy(&mut self, ctx: &Context, cut: bool) {
+        if cfg!(windows)
+            && !cut
+            && let Some(session) = self.active()
+            && session.copy().is_some_and(|text| !text.is_empty())
+        {
+            self.run(ctx, Command::Copy);
+            if let Some(session) = self.active() {
+                session.grid.lock().selection = None;
+            }
+            return;
+        }
+        self.input(vec![if cut { 0x18 } else { 3 }]);
+    }
+
     fn terminal_visible(&self) -> bool {
         let layout = self.docks.layout;
         match self.desk.focused {
@@ -410,9 +428,11 @@ impl TerminalApp {
                 // Only the input after the shortcut belongs to the new editor.
                 raw.events.drain(..=index);
                 self.edit_command(ctx, None);
-                self.command_bar.capture_switch(ctx, self.desk.active_id(), raw);
+                self.command_bar
+                    .capture_switch(ctx, self.desk.active_id(), raw);
             } else if raw.events.iter().any(|e| {
-                matches!(e, Event::Key { key: Key::F, pressed: true, modifiers, .. } if modifiers.mac_cmd)
+                matches!(e, Event::Key { key, pressed: true, modifiers, .. }
+                    if command::shortcut(*key, *modifiers) == Some(Command::Find))
             }) {
                 search.focus = true;
             }
@@ -434,6 +454,8 @@ impl TerminalApp {
         let mut primary = None;
         let mut consume = false;
         let mut local_edit = false;
+        // A fast chord can end within the frame that delivers its events.
+        let mods = raw.modifiers | ctx.input(|i| i.modifiers);
         raw.events.retain(|event| {
             if local_edit {
                 return true;
@@ -502,7 +524,11 @@ impl TerminalApp {
                         }
                     }
                     Event::Text(text) if self.preedit.is_empty() => {
-                        self.input(text.as_bytes().to_vec())
+                        // macOS composes characters with Option. Elsewhere Alt is Meta.
+                        let meta = !cfg!(target_os = "macos") && raw.modifiers.alt;
+                        let mut bytes = if meta { vec![27] } else { Vec::new() };
+                        bytes.extend(text.as_bytes());
+                        self.input(bytes);
                     }
                     Event::Ime(ImeEvent::Preedit(text)) => self.preedit.clone_from(text),
                     Event::Ime(ImeEvent::Commit(text)) => {
@@ -510,6 +536,12 @@ impl TerminalApp {
                         self.input(text.as_bytes().to_vec());
                     }
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
+                    // egui reports Ctrl+C and Ctrl+X as clipboard events outside macOS.
+                    Event::Copy | Event::Cut
+                        if !cfg!(target_os = "macos") && mods.ctrl && !mods.shift =>
+                    {
+                        self.control_copy(ctx, *event == Event::Cut)
+                    }
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {
                         if self.cfg.paste_to_command_bar {
@@ -703,6 +735,7 @@ impl eframe::App for TerminalApp {
                 ctx,
                 &mut egui::RawInput {
                     events,
+                    modifiers: ctx.input(|i| i.modifiers),
                     ..Default::default()
                 },
             );

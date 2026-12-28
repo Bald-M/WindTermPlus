@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-WindTermPlus 是用 Rust 独立实现的桌面终端。当前版本面向 macOS，支持本地 Shell、SSH、SFTP、多标签、可拖动分屏、回滚搜索、中文输入和深浅主题。主程序使用 eframe / egui 绘制界面，由 alacritty_terminal 处理伪终端和 VT 序列。
+WindTermPlus 是用 Rust 独立实现的桌面终端。支持 macOS、Windows 和 Linux，提供本地 Shell、SSH、SFTP、多标签、可拖动分屏、回滚搜索、中文输入和深浅主题。主程序使用 eframe / egui 绘制界面，由 alacritty_terminal 处理伪终端和 VT 序列。
 
 [使用与开发](docs/terminal.md) · [Rust 源码](app/) · [原版分析报告](docs/analysis.md) · [协作约定](AGENTS.md)
 
@@ -37,6 +37,26 @@ open dist/WindTermPlus.app
 
 当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
 
+### Windows 和 Linux
+
+两个平台各有便携版和安装包，均为 x86_64。
+
+| 文件 | 说明 |
+|---|---|
+| `WindTermPlus_<版本>_Windows_Portable_x86_64.zip` | 解压后运行 `WindTermPlus.exe` |
+| `WindTermPlus_<版本>_Windows_Setup_x86_64.exe` | 为当前用户安装，不需要管理员权限 |
+| `WindTermPlus_<版本>_Linux_Portable_x86_64.tar.gz` | 解压后运行 `./windterm-plus`，需要 glibc 2.31 以上 |
+| `WindTermPlus_<版本>_Linux_Setup_x86_64.deb` | 适用于 Debian 11、Ubuntu 20.04 及更新版本 |
+
+便携版把设置保存在程序旁的 `data/` 目录。两个平台用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。
+
+```bash
+./scripts/build-windows.sh
+./scripts/build-linux.sh
+```
+
+两个脚本都可以在 macOS 上运行，结果写入 `dist/`。所需工具和平台差异见[使用与开发](docs/terminal.md#windows-和-linux)。
+
 ## 验证
 
 ```bash
@@ -65,7 +85,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 |---|---|
 | [app/](app/) | Rust 桌面应用、会话管理、终端显示和单元测试 |
 | [Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock) | 构建入口与依赖版本 |
-| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据和 macOS 打包脚本 |
+| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据和各平台打包脚本 |
 | [examples/](examples/) | 使用隔离 Shell 的桌面验证程序 |
 | [tools/](tools/)、[tools/ghidra/](tools/ghidra/) | Python 数据处理和查询工具、Ghidra 脚本 |
 | [tests/](tests/) | 验证目录布局、工具读写和 Git 忽略规则 |

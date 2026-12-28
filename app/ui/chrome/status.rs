@@ -63,7 +63,19 @@ impl TerminalApp {
             color,
         );
         egui::Popup::menu(&lock).show(|ui| {
-            ui.label(lang.pick("Press ⌃⌘Q to lock your Mac.", "按 ⌃⌘Q 锁定 macOS 屏幕。"));
+            ui.label(if cfg!(target_os = "macos") {
+                lang.pick("Press ⌃⌘Q to lock your Mac.", "按 ⌃⌘Q 锁定 macOS 屏幕。")
+            } else if cfg!(windows) {
+                lang.pick(
+                    "Press Win+L to lock Windows.",
+                    "按 Win+L 锁定 Windows 屏幕。",
+                )
+            } else {
+                lang.pick(
+                    "Press Super+L on most desktops to lock the screen.",
+                    "多数桌面环境可按 Super+L 锁定屏幕。",
+                )
+            });
         });
         x -= if english { 137. } else { 75. };
         if r.width() > 735. {
@@ -136,7 +148,9 @@ impl TerminalApp {
                 }
                 let label = text(ui, pos2(x, y), Align2::RIGHT_CENTER, &field, 12., color);
                 if hit(ui, label, &field)
-                    .on_hover_text(lang.pick("Terminal Settings    ⌘,", "终端设置    ⌘,"))
+                    .on_hover_text(command::keys(
+                        lang.pick("Terminal Settings    ⌘,", "终端设置    ⌘,"),
+                    ))
                     .clicked()
                 {
                     *pending = Some(Command::Settings);

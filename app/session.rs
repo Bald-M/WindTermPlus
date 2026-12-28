@@ -149,7 +149,15 @@ impl Session {
     ) -> Result<Self, UiError> {
         let mut cmd = cmd;
         let monitor = crate::monitor::Monitor::prepare(&mut cmd);
+        // The Windows backend escapes arguments but not the program path.
+        #[cfg(windows)]
+        let cmd = Launch {
+            program: format!("\"{}\"", cmd.program),
+            ..cmd
+        };
         let mut options = tty::Options {
+            #[cfg(windows)]
+            escape_args: true,
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
             drain_on_exit: true,

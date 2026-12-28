@@ -1,5 +1,5 @@
 use crate::connection::expand_home;
-use crate::input::file_arg;
+use crate::input::{Quoting, file_arg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -27,13 +27,13 @@ impl Transfer {
                 )
                 .into());
         }
-        let path = file_arg(
-            local
-                .to_str()
-                .ok_or(lang.pick("The local path is not valid UTF-8.", "本地路径不是 UTF-8"))?,
-            true,
-            lang,
-        )?;
+        let path = local
+            .to_str()
+            .ok_or(lang.pick("The local path is not valid UTF-8.", "本地路径不是 UTF-8"))?;
+        // SFTP treats a backslash in a local path as a glob escape.
+        #[cfg(windows)]
+        let path = &path.replace('\\', "/");
+        let path = file_arg(path, Quoting::Sftp, lang)?;
         let remote = if self.remote.starts_with('-') {
             format!("./{}", self.remote)
         } else {
@@ -52,7 +52,10 @@ impl Transfer {
                 if remote.is_empty() {
                     return Ok(format!("put {path}"));
                 }
-                Ok(format!("put {path} {}", file_arg(&remote, true, lang)?))
+                Ok(format!(
+                    "put {path} {}",
+                    file_arg(&remote, Quoting::Sftp, lang)?
+                ))
             }
             Direction::Download => {
                 if remote.is_empty() {
@@ -71,7 +74,10 @@ impl Transfer {
                         )
                         .into());
                 }
-                Ok(format!("get {} {path}", file_arg(&remote, true, lang)?))
+                Ok(format!(
+                    "get {} {path}",
+                    file_arg(&remote, Quoting::Sftp, lang)?
+                ))
             }
         }
     }

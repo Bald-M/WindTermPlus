@@ -61,7 +61,7 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
 
 pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size: f32) -> Response {
     let rect = Rect::from_center_size(center, vec2(if size > 14. { 24. } else { 19. }, 21.));
-    let response = hit(ui, rect, hint);
+    let response = hit(ui, rect, &super::command::keys(hint));
     let hover = response.hovered() || response.has_focus();
     if hover {
         ui.painter().rect_filled(rect, 0., p.hover);
@@ -269,10 +269,11 @@ pub fn menu_items(
 ) {
     ui.set_min_width(195.);
     for &(label, cmd) in items {
+        let label = super::command::keys(label);
         let button = if let Some((title, shortcut)) = label.split_once("    ") {
             egui::Button::new(title).shortcut_text(shortcut)
         } else {
-            egui::Button::new(label)
+            egui::Button::new(&*label)
         };
         if ui.add(button).clicked() {
             *pending = Some(cmd);

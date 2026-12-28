@@ -155,7 +155,7 @@ pub fn home() -> PathBuf {
 pub fn expand_home(value: &str) -> PathBuf {
     match value {
         "~" | "" => home(),
-        s if s.starts_with("~/") => home().join(&s[2..]),
+        s if s.starts_with("~/") || (cfg!(windows) && s.starts_with("~\\")) => home().join(&s[2..]),
         _ => PathBuf::from(value),
     }
 }
@@ -171,16 +171,69 @@ pub enum Shell {
     Sh,
     Tcsh,
     Zsh,
+    Cmd,
+    PowerShell,
+    Pwsh,
+    Wsl,
+}
+
+// Absolute paths avoid Windows' search of the application and working directories.
+#[cfg(windows)]
+fn windows_path(root: &str, fallback: &str, file: &str) -> String {
+    let root = env::var(root).unwrap_or_else(|_| fallback.into());
+    format!(r"{root}\{file}")
+}
+
+#[cfg(windows)]
+fn system32(file: &str) -> String {
+    windows_path("SystemRoot", r"C:\Windows", &format!(r"System32\{file}"))
+}
+
+impl Protocol {
+    /// The system OpenSSH client for this protocol.
+    pub(crate) fn program(self) -> String {
+        let name = match self {
+            Self::Ssh => "ssh",
+            Self::Sftp => "sftp",
+        };
+        #[cfg(windows)]
+        return system32(&format!(r"OpenSSH\{name}.exe"));
+        #[cfg(not(windows))]
+        format!("/usr/bin/{name}")
+    }
 }
 
 impl Shell {
     pub fn installed() -> impl Iterator<Item = Self> {
         use Shell::*;
-        [Bash, Csh, Dash, Ksh, Sh, Tcsh, Zsh]
-            .into_iter()
+        let shells: &[Self] = if cfg!(windows) {
+            &[PowerShell, Pwsh, Cmd, Bash, Wsl]
+        } else {
+            &[Bash, Csh, Dash, Ksh, Sh, Tcsh, Zsh]
+        };
+        shells
+            .iter()
+            .copied()
             .filter(|shell| std::path::Path::new(&shell.path()).is_file())
     }
 
+    #[cfg(windows)]
+    pub fn path(self) -> String {
+        let programs = |file| windows_path("ProgramFiles", r"C:\Program Files", file);
+        match self {
+            Self::Login | Self::PowerShell => system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+            Self::Pwsh => programs(r"PowerShell\7\pwsh.exe"),
+            Self::Cmd => system32("cmd.exe"),
+            Self::Wsl => system32("wsl.exe"),
+            // Git for Windows supplies the POSIX shells.
+            other => programs(&format!(
+                r"Git\bin\{}.exe",
+                format!("{other:?}").to_lowercase()
+            )),
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn path(self) -> String {
         match self {
             Self::Login => env::var("SHELL")
@@ -204,11 +257,40 @@ impl Shell {
             Self::Ksh => "/bin/ksh".into(),
             Self::Sh => "/bin/sh".into(),
             Self::Tcsh => "/bin/tcsh".into(),
+            Self::Pwsh => "/usr/bin/pwsh".into(),
+            // Profiles copied from Windows report a missing program here.
+            Self::Cmd | Self::PowerShell | Self::Wsl => {
+                format!("/usr/bin/{}", format!("{self:?}").to_lowercase())
+            }
         }
     }
 
     pub fn label(self) -> String {
-        self.path().rsplit('/').next().unwrap_or("shell").to_owned()
+        std::path::Path::new(&self.path())
+            .file_stem()
+            .map_or("shell".into(), |name| name.to_string_lossy().into_owned())
+    }
+
+    fn args(self) -> Vec<String> {
+        if cfg!(windows)
+            && matches!(
+                self,
+                Self::Login | Self::Cmd | Self::PowerShell | Self::Pwsh | Self::Wsl
+            )
+        {
+            return Vec::new();
+        }
+        vec!["-l".into()]
+    }
+
+    pub(crate) fn quoting(self) -> crate::input::Quoting {
+        use crate::input::Quoting;
+        match self {
+            Self::Login if cfg!(windows) => Quoting::PowerShell,
+            Self::PowerShell | Self::Pwsh => Quoting::PowerShell,
+            Self::Cmd => Quoting::Cmd,
+            _ => Quoting::Posix,
+        }
     }
 }
 
@@ -285,17 +367,13 @@ impl Target {
                 Ok(Launch {
                     profile: self.terminal_options().clone(),
                     program: shell.path(),
-                    args: vec!["-l".into()],
+                    args: shell.args(),
                     cwd: cwd.clone(),
                 })
             }
             Self::Remote(protocol, server) => Ok(Launch {
                 profile: self.terminal_options().clone(),
-                program: match protocol {
-                    Protocol::Ssh => "/usr/bin/ssh",
-                    Protocol::Sftp => "/usr/bin/sftp",
-                }
-                .into(),
+                program: protocol.program(),
                 args: server.client_args(*protocol)?,
                 cwd: home(),
             }),

@@ -116,8 +116,12 @@ fn sftp_roundtrip_through_a_local_subsystem() {
         &egui::Context::default(),
     )
     .unwrap();
-    let arg =
-        crate::input::file_arg(file.to_str().unwrap(), true, crate::Language::default()).unwrap();
+    let arg = crate::input::file_arg(
+        file.to_str().unwrap(),
+        crate::input::Quoting::Sftp,
+        crate::Language::default(),
+    )
+    .unwrap();
     client
         .input(format!("put {arg} remote.bin\rget remote.bin downloaded.bin\rbye\r").into_bytes());
     wait(&mut client, Session::exited);
@@ -425,4 +429,40 @@ fn clearing_history_keeps_the_times_of_visible_lines() {
     s.clear_history();
     assert!(!s.text().contains("line-1\n"));
     assert_eq!(times(&mut s), before);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_shell_runs_in_a_pseudoconsole_and_reports_its_exit_code() {
+    let dir = std::env::temp_dir();
+    let launch = crate::connection::Target::Local(crate::Shell::Cmd, dir, Default::default())
+        .launch()
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut s = Session::spawn(launch, size(80, 24), &Settings::default(), &ctx).unwrap();
+    s.input(b"echo WTP-%OS%\r".to_vec());
+    wait(&mut s, |s| s.text().contains("WTP-Windows_NT"));
+    s.input(b"exit 7\r".to_vec());
+    wait(&mut s, |s| {
+        s.status(crate::Language::English).as_deref() == Some("Process exited with status 7")
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_program_paths_with_spaces_start_the_intended_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("a program.exe");
+    std::fs::copy(crate::Shell::Cmd.path(), &program).unwrap();
+    let launch = Launch {
+        profile: Default::default(),
+        program: program.to_string_lossy().into_owned(),
+        args: vec!["/k".into(), "echo".into(), "SPACED".into()],
+        cwd: dir.path().into(),
+    };
+    let ctx = egui::Context::default();
+    let mut s = Session::spawn(launch, size(80, 24), &Settings::default(), &ctx).unwrap();
+    wait(&mut s, |s| s.text().contains("SPACED"));
+    s.input(b"exit\r".to_vec());
+    wait(&mut s, |s| s.exited());
 }

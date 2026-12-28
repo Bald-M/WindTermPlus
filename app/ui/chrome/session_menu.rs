@@ -77,6 +77,7 @@ impl<'a> Menu<'a> {
             color,
         );
         if !shortcut.is_empty() {
+            let shortcut = crate::ui::command::keys(shortcut);
             let advance = if plain.is_ascii() { 7.1875 } else { 12. };
             let start = self
                 .shortcut
@@ -85,7 +86,7 @@ impl<'a> Menu<'a> {
                 self.ui,
                 r.left_center() + vec2(start, 0.),
                 Align2::LEFT_CENTER,
-                shortcut,
+                &shortcut,
                 12.,
                 color,
             );
@@ -294,19 +295,16 @@ impl TerminalApp {
                     "",
                     Some(EditDefaults),
                 );
-                #[cfg(target_os = "macos")]
-                {
-                    sub.separator();
-                    sub.action(
-                        l.pick("&Profiles Directory...", "配置目录…"),
-                        "",
-                        self.path
-                            .as_ref()
-                            .and_then(|path| path.parent())
-                            .filter(|dir| dir.is_dir())
-                            .map(|_| ProfilesDirectory),
-                    );
-                }
+                sub.separator();
+                sub.action(
+                    l.pick("&Profiles Directory...", "配置目录…"),
+                    "",
+                    self.path
+                        .as_ref()
+                        .and_then(|path| path.parent())
+                        .filter(|dir| dir.is_dir())
+                        .map(|_| ProfilesDirectory),
+                );
             });
             menu.separator();
             menu.action(

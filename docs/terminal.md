@@ -8,6 +8,26 @@
 
 运行 `./scripts/build-macos.sh` 会将当前架构的可执行文件、图标和应用信息打包到 `dist/WindTermPlus.app`，并生成 `dist/WindTermPlus.zip`。脚本会校验应用信息和本地临时签名。用 `open dist/WindTermPlus.app` 启动，不会覆盖 `/Applications/WindTerm.app`。打包版未做 Developer ID 签名和 Apple 公证。当前实机验证范围为 macOS 15.2、Apple Silicon。
 
+## Windows 和 Linux
+
+当前只构建 x86_64。两个脚本都从仓库根目录运行，读取 `Cargo.toml` 的版本号，结果写入 `dist/`。
+
+- `./scripts/build-windows.sh` 在 macOS 或 Linux 上交叉编译，需要 `cargo-xwin`、LLVM（提供 `llvm-rc`）、`makensis`、`zip` 和 Rust 目标 `x86_64-pc-windows-msvc`。首次运行会下载 Windows SDK。C 运行时静态链接，不需要安装 Visual C++ 运行库。
+- `./scripts/build-linux.sh` 在 macOS 上通过 Docker 使用 `rust:1-bullseye` 构建，兼容 glibc 2.31 以上的系统。在 x86_64 Linux 上默认直接构建，所需的最低 glibc 取决于本机，发布时加 `--docker`。
+
+Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始菜单快捷方式和卸载项。卸载不会删除 `%APPDATA%\WindTermPlus` 中的设置。安装包没有代码签名，SmartScreen 可能提示未知发布者。Linux 的 `.deb` 安装到 `/usr/bin/windterm-plus`，用 `sudo apt install ./文件名.deb` 安装可同时补齐依赖。
+
+便携版靠程序旁的 `portable.txt` 识别，设置和保存的命令历史写入同目录的 `data/`。删除该文件后改用当前用户的配置目录。程序所在目录必须可写。
+
+与 macOS 版的差异：
+
+- 快捷键用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。例如 `Ctrl+Shift+T` 新建终端，`Ctrl+Shift+Alt+D` 上下分屏。`Ctrl+Tab` 不变。菜单和帮助窗口显示当前平台的按键。
+- 终端中的 `Ctrl+C` 中断任务，`Ctrl+Shift+C` 复制。Windows 上有选中内容时，`Ctrl+C` 先复制并取消选择，再按一次才中断。`Ctrl+V` 和 `Ctrl+Shift+V` 都是粘贴。`Alt` 加字符发送 Meta 序列。
+- Windows 的默认 Shell 是 Windows PowerShell，还会列出已安装的 PowerShell 7、命令提示符、Git Bash 和 WSL。拖入的路径按对应 Shell 的规则加引号。
+- Windows 使用系统自带的 OpenSSH 客户端（`%SystemRoot%\System32\OpenSSH`）。缺少时在「设置 → 可选功能」中安装。该客户端不支持连接复用，因此没有「服务器资源」面板。
+- 窗口不透明度和原生应用菜单仅在 macOS 上提供。显示需要 OpenGL 2.0 以上，部分远程桌面和虚拟机环境可能不满足。
+- 中文依赖系统字体。Linux 需要安装 Noto Sans CJK 或文泉驿字体。
+
 ## 使用终端
 
 启动时，底部「Shell」会运行登录 Shell。中间主区留给新会话。按 `⌘T`，或在右侧展开 `Shell sessions` 并双击本机已安装的 Shell，即可在主区打开终端。主区和底部各自保留标签和分屏，点击终端可切换输入焦点。
@@ -112,7 +132,7 @@
 
 ### 本地数据
 
-偏好设置和明确保存的连接写入 `~/Library/Application Support/WindTermPlus/settings.json`。应用记录主机、用户名、端口、协议、显示名称、分组、描述及可选身份文件路径。配置为明文 JSON，请勿在描述等字段中填写凭据。应用在 macOS 上通过同目录的 `settings.lock` 防止同时写入，并以仅当前用户可读写的权限原子替换配置。命令栏只更新本次更改的选项。损坏的配置会触发提示，本次运行不会覆盖原文件。
+偏好设置和明确保存的连接写入 `~/Library/Application Support/WindTermPlus/settings.json`，Windows 为 `%APPDATA%\WindTermPlus\settings.json`，Linux 为 `~/.config/WindTermPlus/settings.json`。便携版写入程序旁的 `data/`。应用记录主机、用户名、端口、协议、显示名称、分组、描述及可选身份文件路径。配置为明文 JSON，请勿在描述等字段中填写凭据。应用在 macOS 上通过同目录的 `settings.lock` 防止同时写入，并以仅当前用户可读写的权限原子替换配置。命令栏只更新本次更改的选项。损坏的配置会触发提示，本次运行不会覆盖原文件。
 
 命令历史默认仅保留在当前窗口的内存中。远程历史按协议、主机或别名、用户名和端口区分，使用连接中填写的值。本地按 Shell 选项区分。每个历史位置合计保留最近 500 条，同一目标的相同命令只保留最新一条。超过 16 KiB 的命令可发送但不记入历史。
 
@@ -177,4 +197,4 @@ done
 | [workspace.rs](../app/workspace.rs)、[layout.rs](../app/layout.rs) | 标签与窗格状态、分屏树和关闭后的布局恢复 |
 | [settings.rs](../app/settings.rs) | 用户偏好与连接配置 |
 | [ui/tests/](../app/ui/tests/) | 按功能分组的界面交互测试 |
-| [desktop.rs](../examples/desktop.rs)、[build-macos.sh](../scripts/build-macos.sh) | 桌面验证和 macOS 打包 |
+| [desktop.rs](../examples/desktop.rs)、[scripts/](../scripts/)、[build.rs](../build.rs) | 桌面验证、各平台打包和 Windows 资源 |

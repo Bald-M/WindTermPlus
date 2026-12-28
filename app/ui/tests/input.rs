@@ -208,3 +208,31 @@ fn clicking_a_different_terminal_routes_batched_paste_and_ime_only_there() {
     let echo = app.active().unwrap().text();
     assert!(!echo.contains("dock") && !echo.contains("输入"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn control_c_interrupts_and_alt_is_meta_outside_macos() {
+    let (ctx, mut app) = desk(
+        "/bin/sh",
+        &[
+            "-c",
+            "stty raw -echo; printf READY; dd bs=1 count=4 2>/dev/null | od -An -tx1; sleep 5",
+        ],
+        std::env::temp_dir(),
+    );
+    wait_for_text(&app, "READY");
+    for (event, modifiers) in [
+        (Event::Copy, Modifiers::CTRL | Modifiers::SHIFT),
+        (Event::Copy, Modifiers::CTRL),
+        (Event::Cut, Modifiers::CTRL),
+        (Event::Text("b".into()), Modifiers::ALT),
+    ] {
+        let mut raw = RawInput {
+            events: vec![event],
+            modifiers,
+            ..Default::default()
+        };
+        app.keyboard(&ctx, &mut raw);
+    }
+    wait_for_text(&app, "03 18 1b 62");
+}
