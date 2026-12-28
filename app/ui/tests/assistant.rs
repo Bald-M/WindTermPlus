@@ -480,14 +480,45 @@ fn steps_run_one_at_a_time() {
     until(&ctx, &mut app, "first step", |_| dir.is_dir());
     wait_label(&ctx, &mut app, "第二。");
     ready(&ctx, &mut app);
-    // The terminal has the keyboard, so this Enter only gives a new prompt.
+    // The terminal has the keyboard, so this Enter only gives a new prompt. Wait
+    // to see it: a late report about the old one looks the same.
     hit(&ctx, &mut app, Key::Enter);
+    until(&ctx, &mut app, "third prompt", |app| {
+        let text = app.active().unwrap().text();
+        text.lines().filter(|l| l.starts_with('%')).count() == 3
+    });
     ready(&ctx, &mut app);
     assert!(!dir.join("two").exists() && panel(&app));
     open(&ctx, &mut app);
     hit(&ctx, &mut app, Key::Enter);
     until(&ctx, &mut app, "second step", |_| dir.join("two").is_dir());
     assert!(!panel(&app));
+}
+
+#[test]
+fn a_command_refused_by_a_busy_shell_can_be_run_again() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, answer(&[("mkdir made", "创建目录。")])));
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    // The next prompt takes a while.
+    run_line(&ctx, &mut app, "precmd() { sleep 1 }");
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "创建目录");
+    wait_label(&ctx, &mut app, "创建目录。");
+    std::thread::sleep(CONFIRMABLE);
+    app.active().unwrap().input(b"\r".to_vec());
+    until(&ctx, &mut app, "busy", |app| {
+        app.active().unwrap().console() == Console::Busy
+    });
+    hit(&ctx, &mut app, Key::Enter);
+    wait_label(&ctx, &mut app, "终端中的程序仍在运行，请等待命令提示符");
+    let made = home.path().join("made");
+    assert!(panel(&app) && !made.exists());
+    until(&ctx, &mut app, "prompt", |app| {
+        line(app).as_deref() == Some("")
+    });
+    hit(&ctx, &mut app, Key::Enter);
+    until(&ctx, &mut app, "directory", |_| made.is_dir());
 }
 
 #[test]
