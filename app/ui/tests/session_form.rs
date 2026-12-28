@@ -98,6 +98,48 @@ fn dragging_the_session_grip_keeps_the_draft_and_cancel_button_usable() {
 }
 
 #[test]
+fn dragging_in_a_short_viewport_preserves_the_requested_height_after_restore() {
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        std::env::temp_dir(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    let extent = vec2(950., 440.);
+    for _ in 0..3 {
+        sized_frame(&ctx, &mut app, extent, vec![]);
+    }
+    let out = sized_frame(&ctx, &mut app, extent, vec![]);
+    let grip = label_rect(&out, "Connect").unwrap().center() + vec2(43., 15.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let end = grip + vec2(20., 0.);
+    sized_frame(
+        &ctx,
+        &mut app,
+        extent,
+        vec![Event::PointerMoved(grip), button(grip, true)],
+    );
+    sized_frame(&ctx, &mut app, extent, vec![Event::PointerMoved(end)]);
+    sized_frame(&ctx, &mut app, extent, vec![button(end, false)]);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let Some(Dialog::Server { form, .. }) = &app.dialog else {
+        panic!("resizing dismissed the dialog");
+    };
+    assert_eq!(
+        form.window_size(ctx.content_rect().size()),
+        vec2(680., 636.)
+    );
+}
+
+#[test]
 fn horizontal_resizing_with_a_validation_error_keeps_the_height() {
     let (ctx, mut app) = desk_in(
         "/bin/cat",

@@ -326,13 +326,24 @@ pub(super) fn resize(ui: &mut Ui, bounds: Rect, form: &mut super::ConnectionForm
     // Work from the requested size at press time. The layout bounds can
     // fluctuate with a validation message. Both sides of the modal move.
     let viewport = ui.ctx().content_rect().size();
-    let size = form.window_size(viewport);
-    let start = *form.resize_start.get_or_insert(size);
-    let next = (start + 2. * delta)
-        .max(super::ConnectionForm::MIN_SIZE)
-        .min(super::ConnectionForm::size_limit(viewport));
-    if next != size {
-        form.size = next;
+    let limit = super::ConnectionForm::size_limit(viewport);
+    let minimum = super::ConnectionForm::MIN_SIZE;
+    let start = *form.resize_start.get_or_insert(if form.expanded {
+        limit.max(minimum)
+    } else {
+        form.size
+    });
+    let visible = start.min(limit);
+    let next = (visible + 2. * delta).max(minimum).min(limit);
+    if next != form.window_size(viewport) {
+        // A horizontal drag in a short window must not persist its clipped
+        // height. Keep the requested size on each unchanged axis.
+        form.size = start;
+        for axis in 0..2 {
+            if next[axis] != visible[axis] {
+                form.size[axis] = next[axis];
+            }
+        }
         form.expanded = false;
         ui.ctx().request_repaint();
     }
