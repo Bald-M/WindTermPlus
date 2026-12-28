@@ -1,6 +1,6 @@
 //! Rounded, titleless sheets and the session window share a continuous
 //! outer curve, including where a protocol tab meets the window edge.
-use super::{Palette, SessionEdit};
+use super::SessionEdit;
 use eframe::egui::{self, Color32, ColorImage, Rect, Shape, Ui, pos2};
 
 const RADIUS: f32 = 12.;
@@ -10,7 +10,6 @@ pub(super) enum Style {
     Preferences,
     Window,
     Sheet,
-    Outlined,
 }
 
 /// Both themes keep about 40% of the workbench color. The two passes
@@ -36,34 +35,19 @@ pub(super) fn backdrop(scale: f32) -> [Color32; 2] {
     }
 }
 
-// Sample the canvas, adjacent surface, antialiased connector and toolbar text.
-type BackdropTones = [u8; 4];
-
-fn dimmed_tones(p: Palette, scale: f32) -> BackdropTones {
-    let [wash, veil] = backdrop(scale);
-    // The light address field is white, the same as the terminal.
-    let (surface, connector) = if p.dark { (p.field, 63) } else { (p.panel, 96) };
-    let tones = [p.canvas, surface, Color32::from_gray(connector), p.text];
-    tones.map(|tone| tone.blend(wash).blend(veil).r())
-}
-
 impl Style {
-    pub(super) fn session(mode: &SessionEdit, dark: bool, scale: f32) -> Self {
+    pub(super) fn session(mode: &SessionEdit) -> Self {
         match mode {
             SessionEdit::New => Self::Window,
-            SessionEdit::Saved(_) if dark && scale > 1. => Self::Outlined,
             _ => Self::Sheet,
         }
     }
 
     fn edge(self, ui: &Ui) -> Edge {
-        match self {
-            Self::Window => Edge::Plain,
-            Self::Outlined => Edge::Outlined,
-            Self::Preferences | Self::Sheet => {
-                let p = Palette::new(ui.visuals().dark_mode);
-                Edge::Dimmed(dimmed_tones(p, ui.ctx().pixels_per_point()))
-            }
+        if self == Self::Sheet && ui.visuals().dark_mode && ui.ctx().pixels_per_point() > 1. {
+            Edge::Outlined
+        } else {
+            Edge::Plain
         }
     }
 }
@@ -74,59 +58,19 @@ enum Edge {
     Square,
     Plain,
     Title,
-    Dimmed(BackdropTones),
-    Grip(Option<BackdropTones>),
+    Grip,
     Outlined,
-}
-
-// Model the half-float window surface. The background is attenuated
-// before the compositor adds the covered foreground and quantizes again.
-#[cfg(target_os = "macos")]
-fn composite(ink: u8, alpha: u8, base: u8) -> u16 {
-    use half::f16;
-    let half = |v| f16::from_f32(v).to_f32();
-    let unit = |v: u8| half(f32::from(v) / 255.);
-    let a = unit(alpha);
-    let bg = half(unit(base) * (1. - a));
-    (half(unit(ink) * a + bg) * 255.).round() as u16
-}
-
-#[cfg(not(target_os = "macos"))]
-fn composite(ink: u8, alpha: u8, base: u8) -> u16 {
-    let a = u16::from(alpha);
-    (u16::from(ink) * a + u16::from(base) * (255 - a) + 127) / 255
-}
-
-// The GPU rounds the premultiplied foreground and background separately.
-// Preserve the canvas first, then the adjacent surface. For equal total
-// toolbar error, prefer the coverage that keeps the connector edge intact.
-fn dimmed_pixel(ink: Color32, alpha: u8, tones: BackdropTones) -> Color32 {
-    if alpha == 0 || alpha == 255 {
-        return ink.gamma_multiply_u8(alpha);
-    }
-    debug_assert!(ink.r() == ink.g() && ink.g() == ink.b());
-    let background = |tone: u8, a: u8| u16::from(tone) * u16::from(255 - a);
-    let target = tones.map(|tone| composite(ink.r(), alpha, tone));
-    // Limit the change in coverage to 6/255.
-    let best = (alpha.saturating_sub(6)..=alpha.saturating_add(6))
-        .filter_map(|a| {
-            let bg = tones.map(|tone| (background(tone, a) + 127) / 255);
-            let value = target[0].checked_sub(bg[0])?;
-            let [surface, edge, stroke] = [1, 2, 3].map(|i| (value + bg[i]).abs_diff(target[i]));
-            let error = (surface, edge + stroke, edge);
-            (value <= u16::from(a)).then_some((error, a.abs_diff(alpha), a, value as u8))
-        })
-        .min();
-    match best {
-        Some((_, _, a, v)) => Color32::from_rgba_premultiplied(v, v, v, a),
-        None => ink.gamma_multiply_u8(alpha),
-    }
 }
 
 // A8 strikes use four row-major quadrants in top-left, top-right,
 // bottom-left, bottom-right order, with the outer pixel first. Keeping
 // the sampling directions separate preserves the fractional edge at
-// each tangent. The sheet mask also includes the soft edge of its rim.
+// each tangent. The coverage includes the rim, as the compositor shows it.
+// The sheet mask also includes the shadow next to the curve. It was measured
+// against the header of a saved session and matches that corner exactly, while
+// the layered masks can differ by a few levels there.
+const RIM: u8 = 26;
+
 fn corner(side: usize, fill: Color32, edge: Edge, right: bool, bottom: bool) -> ColorImage {
     const SMALL: &[u8; 4 * 12 * 12] = include_bytes!("../../../assets/ui/corners-12.a8");
     const RETINA: &[u8; 4 * 24 * 24] = include_bytes!("../../../assets/ui/corners-24.a8");
@@ -145,7 +89,8 @@ fn corner(side: usize, fill: Color32, edge: Edge, right: bool, bottom: bool) -> 
     } else {
         Color32::TRANSPARENT
     };
-    let rim = fill.blend(Color32::from_white_alpha(26));
+    let rim = fill.blend(Color32::from_white_alpha(RIM));
+    let (strokes, _) = frame_masks(side);
     let mut image = ColorImage::filled([side, side], Color32::TRANSPARENT);
     for (i, &alpha) in masks[start..start + side * side].iter().enumerate() {
         let (x, y) = (i % side, i / side);
@@ -153,20 +98,164 @@ fn corner(side: usize, fill: Color32, edge: Edge, right: bool, bottom: bool) -> 
             rim
         } else if edge == Edge::Title {
             title_gloss(fill, side, x, y)
-        } else if matches!(edge, Edge::Grip(_)) {
+        } else if edge == Edge::Grip {
             grip_dot(fill, x * 12 / side, y * 12 / side)
         } else {
             fill
         };
-        image.pixels[i] = match edge {
-            Edge::Dimmed(tones) | Edge::Grip(Some(tones)) => dimmed_pixel(ink, alpha, tones),
-            _ => shadow.blend(ink.gamma_multiply_u8(alpha)),
+        image.pixels[i] = if outlined {
+            shadow.blend(ink.gamma_multiply_u8(alpha))
+        } else {
+            let light = Color32::from_white_alpha(RIM).gamma_multiply_u8(strokes[i]);
+            let light = Color32::from_white_alpha(light.a().min(alpha));
+            ink.gamma_multiply_u8(alpha - light.a()) + light
         };
     }
     image
 }
 
+// The rim just inside the curve, then the dark contour with one point of
+// margin outside it. Only the contour outside the panel is visible.
+fn frame_masks(side: usize) -> (&'static [u8], &'static [u8]) {
+    const SMALL: &[u8; 12 * 12 + 13 * 13] = include_bytes!("../../../assets/ui/rim-12.a8");
+    const RETINA: &[u8; 24 * 24 + 26 * 26] = include_bytes!("../../../assets/ui/rim-24.a8");
+    let data: &[u8] = if side == 12 { SMALL } else { RETINA };
+    data.split_at(side * side)
+}
+
+/// Opacity, blur and downward offset of the native window shadow.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shadow {
+    Window,
+    Sheet,
+    Inactive,
+}
+
+// Points kept outside and inside each edge of the shadow texture. Beyond
+// them the blur is transparent or constant, so the middle can stretch.
+const SPREAD: f32 = 74.;
+const INSET: f32 = 78.;
+
+impl Shadow {
+    fn metrics(self) -> (f32, f32, f32) {
+        match self {
+            Self::Window => (102., 20., 18.),
+            Self::Sheet => (64., 20., 18.),
+            Self::Inactive => (64., 12., 8.),
+        }
+    }
+
+    // A Gaussian blur of the window plus the contour that follows its edge.
+    fn image(self, scale: usize) -> ColorImage {
+        let (opacity, blur, offset) = self.metrics();
+        let s = scale as f32;
+        let (outer, half) = ((SPREAD * s) as usize, ((SPREAD + INSET) * s) as usize);
+        let side = 2 * half + 1;
+        // Integrate the kernel across each pixel, from the outside in.
+        let ramp = |shift: f32| {
+            let mut sum = 0.;
+            let mut values = Vec::with_capacity(half + 1);
+            for i in -(outer as i32)..=half as i32 {
+                let z = (i as f32 - SPREAD * s - shift * s) / (blur * s);
+                sum += (-0.5 * z * z).exp() / (blur * s * std::f32::consts::TAU.sqrt());
+                if i >= 0 {
+                    values.push(sum);
+                }
+            }
+            values
+        };
+        let (across, top, bottom) = (ramp(0.), ramp(offset), ramp(-offset));
+        let (_, contour) = frame_masks(12 * scale);
+        let cells = 13 * scale;
+        let first = outer - scale;
+        let strength = if self == Self::Inactive { 0.91 } else { 1. };
+        let mut image = ColorImage::filled([side, side], Color32::TRANSPARENT);
+        for (y, row) in image.pixels.chunks_exact_mut(side).enumerate() {
+            let v = y.min(side - 1 - y);
+            let down = if y <= half { top[v] } else { bottom[v] };
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let u = x.min(side - 1 - x);
+                let soft = opacity * across[u] * down;
+                let line = match (u.checked_sub(first), v.checked_sub(first)) {
+                    (Some(a), Some(b)) => contour[b.min(cells - 1) * cells + a.min(cells - 1)],
+                    _ => 0,
+                };
+                let line = f32::from(line) / 255. * strength;
+                let alpha = soft + (255. - soft) * line;
+                // The native tail ends before its last half level.
+                if alpha >= 0.75 {
+                    *pixel = Color32::from_black_alpha(alpha.round() as u8);
+                }
+            }
+        }
+        image
+    }
+}
+
+/// The system draws this shadow around its own windows. Here it falls on
+/// the workbench, so the viewport clips whatever extends past the client area.
+pub(super) fn shadow(ui: &Ui, rect: Rect, style: Style) -> Shape {
+    let focused = ui.input(|i| i.focused);
+    let kind = match style {
+        _ if !focused => Shadow::Inactive,
+        Style::Window => Shadow::Window,
+        Style::Preferences | Style::Sheet => Shadow::Sheet,
+    };
+    let scale = if ui.ctx().pixels_per_point() <= 1. {
+        1
+    } else {
+        2
+    };
+    let id = egui::Id::new(("panel-shadow", kind, scale));
+    let texture = ui
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let handle = ui.ctx().load_texture(
+                "panel shadow",
+                kind.image(scale),
+                egui::TextureOptions::LINEAR,
+            );
+            ui.data_mut(|d| d.insert_temp(id, handle.clone()));
+            handle
+        });
+    // An outlined corner already contains the shadow beneath its curve.
+    let hollow = style.edge(ui) == Edge::Outlined;
+    let size = texture.size_vec2() / scale as f32;
+    let slices = |min: f32, max: f32, size: f32| {
+        let inset = INSET.min((max - min) / 2.);
+        let near = SPREAD + inset;
+        [
+            (min - SPREAD, 0.),
+            (min, SPREAD / size),
+            (min + inset, near / size),
+            (max - inset, 1. - near / size),
+            (max, 1. - SPREAD / size),
+            (max + SPREAD, 1.),
+        ]
+    };
+    let across = slices(rect.left(), rect.right(), size.x);
+    let down = slices(rect.top(), rect.bottom(), size.y);
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    for (row, y) in down.windows(2).enumerate() {
+        for (col, x) in across.windows(2).enumerate() {
+            let inside = (1..4).contains(&row) && (1..4).contains(&col);
+            if (inside && hollow) || (row == 2 && col == 2) {
+                continue;
+            }
+            mesh.add_rect_with_uv(
+                Rect::from_min_max(pos2(x[0].0, y[0].0), pos2(x[1].0, y[1].0)),
+                Rect::from_min_max(pos2(x[0].1, y[0].1), pos2(x[1].1, y[1].1)),
+                Color32::WHITE,
+            );
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 fn title_gloss(fill: Color32, side: usize, x: usize, y: usize) -> Color32 {
+    if side == 12 && fill == INACTIVE_TITLE[0] {
+        return if y == 0 { INACTIVE_LINE } else { fill };
+    }
     if side == 12 {
         return match (x, y) {
             (_, 0) => Color32::from_rgb(244, 245, 243),
@@ -179,8 +268,17 @@ fn title_gloss(fill: Color32, side: usize, x: usize, y: usize) -> Color32 {
     fill.blend(Color32::from_white_alpha(GLOSS[y * side + x]))
 }
 
-fn title_fill(small: bool) -> Color32 {
-    if small {
+// An inactive title bar is opaque. Its two display scales differ by a level.
+const INACTIVE_TITLE: [Color32; 2] = [
+    Color32::from_rgb(232, 231, 230),
+    Color32::from_rgb(231, 230, 230),
+];
+const INACTIVE_LINE: Color32 = Color32::from_rgb(237, 237, 236);
+
+fn title_fill(small: bool, focused: bool) -> Color32 {
+    if !focused {
+        INACTIVE_TITLE[usize::from(!small)]
+    } else if small {
         Color32::from_rgb(240, 241, 239)
     } else {
         Color32::from_rgb(240, 240, 238)
@@ -192,10 +290,34 @@ const TITLE_TINT: Color32 = Color32::from_rgb(239, 241, 239);
 // The compositor draws the title in translucent black on a half-float
 // surface. Quantize in that space before storing the final 8-bit color.
 #[cfg(target_os = "macos")]
-pub(super) fn title_image(label: &str, scale: usize, dark: bool) -> Option<ColorImage> {
+pub(super) fn title_image(
+    label: &str,
+    scale: usize,
+    dark: bool,
+    focused: bool,
+) -> Option<ColorImage> {
+    use crate::ui::core_text::window_title;
     use half::f16;
-    let mut image = crate::ui::core_text::window_title(label, scale)?;
-    let fill = title_fill(scale == 1);
+    let mut image = window_title(label, scale, false)?;
+    let fill = title_fill(scale == 1, focused);
+    if !focused {
+        // Two faint strikes overlap: one with white and one with black ink.
+        let light = window_title(label, scale, true)?;
+        let (wide, narrow) = if scale == 1 {
+            (0.134, 0.119)
+        } else {
+            (0.22, 0.031)
+        };
+        for (pixel, light) in image.pixels.iter_mut().zip(light.pixels) {
+            let ink = wide * f32::from(light.a()) + narrow * f32::from(pixel.a());
+            if ink > 0. {
+                let channel = |v: u8| (f32::from(v) * (1. - ink / f32::from(fill.r()))).round();
+                let [r, g, b, _] = fill.to_array().map(|v| channel(v) as u8);
+                *pixel = Color32::from_rgb(r, g, b);
+            }
+        }
+        return Some(image);
+    }
     let width = image.width();
     for (row, line) in image.pixels.chunks_mut(width).enumerate() {
         let bg = if scale == 1 && row < 12 {
@@ -227,7 +349,8 @@ pub(super) fn title_image(label: &str, scale: usize, dark: bool) -> Option<Color
 // Keep the top highlight clipped to the same curve as the sheet.
 pub(super) fn title_bar(ui: &Ui, rect: Rect) {
     let small = ui.ctx().pixels_per_point() <= 1.;
-    let fill = title_fill(small);
+    let focused = ui.input(|i| i.focused);
+    let fill = title_fill(small, focused);
     let split = rect.top() + RADIUS;
     let painter = ui.painter();
     painter.add(strip(
@@ -241,7 +364,9 @@ pub(super) fn title_bar(ui: &Ui, rect: Rect) {
     let line = rect
         .shrink2(egui::vec2(RADIUS, 0.))
         .with_max_y(rect.top() + 1.);
-    if small && rect.width() > 144. {
+    if small && !focused {
+        painter.rect_filled(line, 0., INACTIVE_LINE);
+    } else if small && rect.width() > 144. {
         // At 1x the tinted band curves around the title's lower inset.
         let band = rect.shrink2(egui::vec2(48., 0.));
         painter.rect_filled(band, 0., TITLE_TINT);
@@ -271,7 +396,11 @@ pub(super) fn title_bar(ui: &Ui, rect: Rect) {
         painter.rect_filled(
             line.with_max_y(rect.top() + 0.5),
             0.,
-            Color32::from_rgb(248, 248, 247),
+            if focused {
+                Color32::from_rgb(248, 248, 247)
+            } else {
+                Color32::from_gray(244)
+            },
         );
     }
 }
@@ -342,9 +471,8 @@ pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Sh
     } else {
         Edge::Open
     };
-    let lower_right = match (ui.visuals().dark_mode, style, edge) {
-        (false, Style::Window, _) => Edge::Grip(None),
-        (false, Style::Preferences, Edge::Dimmed(tones)) => Edge::Grip(Some(tones)),
+    let lower_right = match (ui.visuals().dark_mode, style) {
+        (false, Style::Window | Style::Preferences) => Edge::Grip,
         _ => edge,
     };
     Shape::Vec(vec![
@@ -471,7 +599,7 @@ fn rim_texture(ui: &Ui) -> egui::TextureHandle {
     if let Some(handle) = ui.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return handle;
     }
-    let mut tile = ColorImage::filled([32, 32], Color32::from_white_alpha(26));
+    let mut tile = ColorImage::filled([32, 32], Color32::from_white_alpha(RIM));
     let low = Color32::from_rgba_premultiplied(26, 26, 26, 28);
     for x in [2, 12, 27] {
         tile[(x, 0)] = low;
@@ -493,12 +621,13 @@ pub(super) fn rim(ui: &Ui, rect: Rect) {
     let texture = rim_texture(ui);
     let h = rect.shrink2(egui::vec2(RADIUS, 0.));
     let v = rect.shrink2(egui::vec2(0., RADIUS));
-    let uv = |p: egui::Pos2| ((p - rect.min) / 16.).to_pos2();
+    let line = 1. / ui.ctx().pixels_per_point();
+    let uv = |p: egui::Pos2| ((p - rect.min) / (32. * line)).to_pos2();
     for r in [
-        h.with_max_y(h.top() + 0.5),
-        h.with_min_y(h.bottom() - 0.5),
-        v.with_max_x(v.left() + 0.5),
-        v.with_min_x(v.right() - 0.5),
+        h.with_max_y(h.top() + line),
+        h.with_min_y(h.bottom() - line),
+        v.with_max_x(v.left() + line),
+        v.with_min_x(v.right() - line),
     ] {
         ui.painter().image(
             texture.id(),
@@ -518,8 +647,8 @@ mod tests {
         let fill = Color32::from_rgb(240, 240, 238);
         let cap = corner(24, fill, Edge::Title, false, false);
         assert_eq!(cap[(0, 0)], Color32::TRANSPARENT);
-        assert_eq!(cap[(15, 1)], Color32::from_rgb(247, 247, 246));
-        assert_eq!(cap[(6, 6)], Color32::from_rgb(245, 245, 243));
+        assert_eq!(cap[(15, 1)], Color32::from_rgb(248, 248, 247));
+        assert_eq!(cap[(6, 6)], Color32::from_rgb(246, 246, 244));
         assert_eq!(cap[(18, 10)], fill);
     }
 
@@ -534,11 +663,11 @@ mod tests {
             }
         }
         let retina = corner(24, Color32::WHITE, Edge::Plain, false, false);
-        assert_eq!(retina[(14, 0)].a(), 12);
-        assert_eq!(retina[(0, 14)].a(), 11);
-        assert_eq!(retina[(7, 4)].a(), 132);
-        assert_eq!(retina[(17, 0)].a(), 156);
-        assert_eq!(retina[(0, 17)].a(), 148);
+        assert_eq!(retina[(14, 0)].a(), 10);
+        assert_eq!(retina[(0, 14)].a(), 10);
+        assert_eq!(retina[(7, 4)].a(), 116);
+        assert_eq!(retina[(17, 0)].a(), 141);
+        assert_eq!(retina[(0, 17)].a(), 133);
     }
 
     #[test]
@@ -564,119 +693,10 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn preference_curve_keeps_the_disabled_connector_edge() {
-        // Native samples where the toolbar icon crosses the upper left corner.
-        for (dark, side, point, stroke, expected) in [
-            (true, 12, (8, 0), 115, 58),
-            (true, 12, (9, 0), 63, 39),
-            (false, 24, (1, 11), 93, 142),
-        ] {
-            let p = Palette::new(dark);
-            let scale = side as f32 / 12.;
-            let [wash, veil] = backdrop(scale);
-            let edge = Edge::Dimmed(dimmed_tones(p, scale));
-            let cap = corner(side, p.raised, edge, false, false);
-            let base = Color32::from_gray(stroke).blend(wash).blend(veil);
-            assert_eq!(base.blend(cap[point]).r(), expected, "stroke {stroke}");
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn light_sheet_preserves_toolbar_ink_at_standard_density() {
-        let tones = dimmed_tones(Palette::new(false), 1.);
-        for (a, tone, expected) in [(68, 140, 166), (192, 156, 216)] {
-            let pixel = dimmed_pixel(Color32::from_gray(236), a, tones);
-            assert_eq!(Color32::from_gray(tone).blend(pixel).r(), expected);
-        }
-    }
-
-    #[test]
-    fn plain_sheet_rounds_after_compositing_over_the_dimmed_panel() {
-        let base = Color32::from_gray(113);
-        let cap = corner(
-            12,
-            Color32::from_gray(51),
-            Edge::Dimmed(dimmed_tones(Palette::new(true), 1.)),
-            false,
-            false,
-        );
-        assert_eq!(base.blend(cap[(9, 0)]).r(), 58);
-        assert_eq!(base.blend(cap[(10, 0)]).r(), 55);
-    }
-
-    #[test]
-    fn preference_corners_mix_once_over_both_canvas_and_address_field() {
-        for (side, canvas, field) in [(12, 113, 123), (24, 114, 122)] {
-            let tones = dimmed_tones(Palette::new(true), side as f32 / 12.);
-            assert_eq!(tones, [canvas, field, 127, 177]);
-            for (right, bottom) in [(false, false), (true, false), (true, true), (false, true)] {
-                let mask = corner(side, Color32::WHITE, Edge::Plain, right, bottom);
-                let cap = corner(
-                    side,
-                    Color32::from_gray(28),
-                    Edge::Dimmed(tones),
-                    right,
-                    bottom,
-                );
-                for (coverage, pixel) in mask.pixels.iter().zip(&cap.pixels) {
-                    let a = u16::from(coverage.a());
-                    for tone in [canvas, field] {
-                        let expected = if cfg!(target_os = "macos") && a == 141 && tone == 123 {
-                            71 // Half-float rounding at the 1× address field.
-                        } else {
-                            (28 * a + u16::from(tone) * (255 - a) + 127) / 255
-                        };
-                        assert_eq!(
-                            Color32::from_gray(tone).blend(*pixel).r(),
-                            expected as u8,
-                            "side {side}, background {tone}, coverage {a}"
-                        );
-                    }
-                }
-                for row in cap.pixels.chunks(side) {
-                    assert!(row.windows(2).all(|v| v[0].a() <= v[1].a()));
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn light_corners_retain_compositor_rounding_on_both_window_surfaces() {
-        for (panel, alpha, canvas_value, panel_value) in [
-            (196, 68, 212, 207),
-            (196, 214, 231, 229),
-            (197, 12, 205, 199),
-            (197, 156, 223, 221),
-            (197, 206, 230, 228),
-            (197, 252, 236, 235),
-        ] {
-            let scale = if panel == 196 { 1. } else { 2. };
-            let tones = dimmed_tones(Palette::new(false), scale);
-            let pixel = dimmed_pixel(Color32::from_gray(236), alpha, tones);
-            for (tone, expected) in [(204, canvas_value), (panel, panel_value)] {
-                assert_eq!(
-                    Color32::from_gray(tone).blend(pixel).r(),
-                    expected,
-                    "coverage {alpha} over {tone}"
-                );
-            }
-        }
-    }
-
     #[test]
     fn resize_grip_is_embossed_inside_the_curve() {
         for scale in [1, 2] {
-            let corner = corner(
-                12 * scale,
-                Color32::from_gray(236),
-                Edge::Grip(None),
-                true,
-                true,
-            );
+            let corner = corner(12 * scale, Color32::from_gray(236), Edge::Grip, true, true);
             assert_eq!(corner[(0, 0)], Color32::TRANSPARENT);
             assert_eq!(corner[(2 * scale, 11 * scale)], Color32::from_gray(186));
             assert_eq!(corner[(2 * scale, 10 * scale)], Color32::from_gray(243));
@@ -702,5 +722,78 @@ mod tests {
         assert_eq!(sample(true, 18, 18), 28);
         assert_eq!(sample(false, 12, 0), 99);
         assert_eq!(sample(true, 7, 5), 41);
+    }
+
+    // Alpha sampled from the original's window captures, midway along the
+    // left, top and bottom edges, in device pixels away from the window.
+    #[test]
+    fn shadow_follows_the_native_falloff_in_each_window_state() {
+        type Sample = (usize, [f32; 3]);
+        let cases: [(Shadow, usize, &[Sample]); 4] = [
+            (
+                Shadow::Window,
+                2,
+                &[
+                    (0, [89., 62.9, 115.]),
+                    (1, [59.2, 28.4, 89.9]),
+                    (10, [40., 12.1, 74.9]),
+                    (40, [15.6, 3.1, 45.8]),
+                ],
+            ),
+            (
+                Shadow::Sheet,
+                2,
+                &[
+                    (0, [74., 57.1, 89.8]),
+                    (10, [25.4, 8.1, 46.7]),
+                    (40, [9.8, 1.9, 28.9]),
+                ],
+            ),
+            (
+                Shadow::Inactive,
+                2,
+                &[
+                    (0, [69.8, 56.7, 82.8]),
+                    (10, [21.1, 8.8, 37.9]),
+                    (40, [3.1, 0., 10.1]),
+                ],
+            ),
+            (
+                Shadow::Window,
+                1,
+                &[(0, [76.8, 48.8, 105.9]), (10, [29.8, 8., 66.1])],
+            ),
+        ];
+        for (kind, scale, samples) in cases {
+            let image = kind.image(scale);
+            let middle = image.width() / 2;
+            let edge = SPREAD as usize * scale;
+            for &(distance, expected) in samples {
+                let near = edge - 1 - distance;
+                let far = image.width() - 1 - near;
+                let alphas = [(near, middle), (middle, near), (middle, far)];
+                for (at, native) in alphas.into_iter().zip(expected) {
+                    let alpha = f32::from(image[at].a());
+                    assert!(
+                        (alpha - native).abs() <= 2.5,
+                        "{scale}x, {distance} px at {at:?}: {alpha} against {native}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_inactive_title_has_faint_ink() {
+        for scale in [1, 2] {
+            let darkest = |focused| {
+                let image = title_image("New Session", scale, true, focused).unwrap();
+                let ink = image.pixels.iter().filter(|p| p.a() != 0);
+                ink.map(|p| p.r()).min().unwrap()
+            };
+            assert!(darkest(false).abs_diff(167) <= 2, "{scale}x");
+            assert!(darkest(true) < 80);
+        }
     }
 }

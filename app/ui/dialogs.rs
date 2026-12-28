@@ -39,11 +39,12 @@ fn title_text(ui: &Ui, center: egui::Pos2, label: &str) {
             2
         };
         let dark = ui.visuals().dark_mode;
-        let id = egui::Id::new(("session-title", scale, label, dark));
+        let focused = ui.input(|i| i.focused);
+        let id = egui::Id::new(("session-title", scale, label, dark, focused));
         let texture = ui
             .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
             .unwrap_or_else(|| {
-                let texture = panel::title_image(label, scale, dark).map(|image| {
+                let texture = panel::title_image(label, scale, dark, focused).map(|image| {
                     ui.ctx()
                         .load_texture("session title", image, egui::TextureOptions::LINEAR)
                 });
@@ -61,13 +62,18 @@ fn title_text(ui: &Ui, center: egui::Pos2, label: &str) {
             return;
         }
     }
+    let ink = if ui.input(|i| i.focused) {
+        0x474747
+    } else {
+        0xa7a6a6
+    };
     text(
         ui,
         center,
         Align2::CENTER_CENTER,
         label,
         13.,
-        theme::hex(0x474747),
+        theme::hex(ink),
     );
 }
 
@@ -82,26 +88,28 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     let close = r.left_center() + vec2(5., 0.);
     let middle = close + vec2(20., 0.);
     let hover = ui.rect_contains_pointer(egui::Rect::from_center_size(middle, vec2(56., 16.)));
+    let pressed =
+        |button: &egui::Response| button.is_pointer_button_down_on() && button.contains_pointer();
     let button = hit(
         ui,
         egui::Rect::from_center_size(close, vec2(16., 16.)),
         lang.pick("Close", "关闭"),
     );
-    WindowControl::Close.paint(ui, close, hover);
+    WindowControl::Close.paint(ui, close, hover, pressed(&button));
     if button
         .on_hover_text(lang.pick("Cancel    Esc", "取消    Esc"))
         .clicked()
     {
         ui.close();
     }
-    WindowControl::Minimize.paint(ui, middle, false);
+    WindowControl::Minimize.paint(ui, middle, false, false);
     let zoom = close + vec2(40., 0.);
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
         lang.pick("Zoom", "缩放"),
     );
-    WindowControl::Zoom.paint(ui, zoom, hover);
+    WindowControl::Zoom.paint(ui, zoom, hover, pressed(&button));
     if button
         .on_hover_text(if *expanded {
             lang.pick("Restore", "还原")
@@ -294,9 +302,7 @@ impl TerminalApp {
         let mut modal = egui::Modal::new(id);
         let custom = session || preferences;
         let panel = match &dialog {
-            Dialog::Server { mode, .. } => {
-                panel::Style::session(mode, p.dark, ctx.pixels_per_point())
-            }
+            Dialog::Server { mode, .. } => panel::Style::session(mode),
             _ => panel::Style::Preferences,
         };
         if custom {
@@ -311,6 +317,9 @@ impl TerminalApp {
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
             modal = modal.backdrop_color(wash);
+        } else if session {
+            // The new-session window floats above an undimmed workbench.
+            modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
             if (preferences || editing) && veil != egui::Color32::TRANSPARENT {
@@ -319,7 +328,10 @@ impl TerminalApp {
                     .with_clip_rect(screen)
                     .rect_filled(screen, 0., veil);
             }
-            let background = custom.then(|| ui.painter().add(egui::Shape::Noop));
+            let background = custom.then(|| {
+                let painter = ui.painter();
+                [(); 2].map(|()| painter.add(egui::Shape::Noop))
+            });
             let width: f32 = match &dialog {
                 Dialog::Server { form, .. } => {
                     form.window.visible(ctx.content_rect().size()).x - 18.
@@ -368,13 +380,14 @@ impl TerminalApp {
                 ui.spacing_mut().item_spacing.y = 5.;
             }
             self.dialog_body(ctx, ui, p, &mut dialog);
-            if let Some(index) = background {
+            if let Some([shadow, index]) = background {
                 let bounds = ui.min_rect() + margin;
                 ui.painter()
+                    .with_clip_rect(ctx.content_rect())
+                    .set(shadow, panel::shadow(ui, bounds, panel));
+                ui.painter()
                     .set(index, panel::background(ui, bounds, p.raised, panel));
-                if panel == panel::Style::Outlined {
-                    panel::rim(ui, bounds);
-                }
+                panel::rim(ui, bounds);
                 match &mut dialog {
                     Dialog::Server {
                         form,

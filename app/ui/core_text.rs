@@ -218,9 +218,15 @@ fn glyph_bitmap(
 
 // Window titles use the system title font and native shaping, including
 // Core Text's fallback for localized titles and its own kerning rules.
-pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
-    use objc2_core_foundation::{CFAttributedString, CFDictionary, CFString};
-    use objc2_core_text::{CTFontUIFontType, CTLine, kCTFontAttributeName};
+// Light ink gets a heavier strike than black ink from font smoothing.
+pub(super) fn window_title(label: &str, scale: usize, light: bool) -> Option<ColorImage> {
+    use objc2_core_foundation::{
+        CFAttributedString, CFDictionary, CFString, CFType, CGRect, CGSize,
+    };
+    use objc2_core_graphics::kCGColorWhite;
+    use objc2_core_text::{
+        CTFontUIFontType, CTLine, kCTFontAttributeName, kCTForegroundColorAttributeName,
+    };
     use std::ptr::null_mut;
 
     let text = CFString::from_str(label);
@@ -228,7 +234,11 @@ pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
     // system constants. The three optional metrics can be null.
     let (line, advance) = unsafe {
         let font = CTFont::new_ui_font_for_language(CTFontUIFontType::WindowTitle, 13., None)?;
-        let attrs = CFDictionary::from_slices(&[kCTFontAttributeName], &[&*font]);
+        let ink = CGColor::constant_color(Some(if light { kCGColorWhite } else { kCGColorBlack }))?;
+        let attrs = CFDictionary::<CFString, CFType>::from_slices(
+            &[kCTFontAttributeName, kCTForegroundColorAttributeName],
+            &[(*font).as_ref(), (*ink).as_ref()],
+        );
         let title = CFAttributedString::new(None, Some(&text), Some(attrs.as_opaque()))?;
         let line = CTLine::with_attributed_string(&title);
         let advance = line.typographic_bounds(null_mut(), null_mut(), null_mut());
@@ -237,6 +247,10 @@ pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
     let width = ((advance / 2.).ceil() as usize + 2) * 2;
     let size = [width * scale, 28 * scale];
     let bgra = glyph_bitmap(size[0], size[1], |bitmap| {
+        if light {
+            let page = CGSize::new(size[0] as f64, size[1] as f64);
+            CGContext::fill_rect(Some(bitmap), CGRect::new(CGPoint::ZERO, page));
+        }
         let x = ((width as f64 - advance) / 2.).floor();
         CGContext::scale_ctm(Some(bitmap), scale as f64, scale as f64);
         CGContext::set_should_subpixel_position_fonts(Some(bitmap), true);
@@ -249,7 +263,7 @@ pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|pixel| Color32::from_white_alpha(255 - pixel[0]))
+        .map(|pixel| Color32::from_white_alpha(if light { pixel[0] } else { 255 - pixel[0] }))
         .collect();
     Some(ColorImage::new(size, mask))
 }
@@ -719,10 +733,14 @@ fn centered_label_uses_the_native_half_pixel_phase() {
 fn native_title_keeps_its_bold_weight_and_supports_both_languages() {
     for scale in [1, 2] {
         for label in ["New Session", "新建会话"] {
-            let mask = window_title(label, scale).unwrap();
+            let mask = window_title(label, scale, false).unwrap();
             assert_eq!(mask.height(), 28 * scale);
             let ink = mask.pixels.iter().filter(|p| p.a() > 100).count();
             assert!(ink > 100 * scale * scale);
+            let light = window_title(label, scale, true).unwrap();
+            let weight =
+                |image: &ColorImage| -> u32 { image.pixels.iter().map(|p| u32::from(p.a())).sum() };
+            assert!(weight(&light) > weight(&mask));
             assert!(
                 mask.pixels[..4 * scale * mask.width()]
                     .iter()

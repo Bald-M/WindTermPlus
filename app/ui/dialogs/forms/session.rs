@@ -26,7 +26,6 @@ fn protocols(
         }
     }
     // The title-bar shadow also falls on the one-point gaps between tabs.
-    let scale = ui.ctx().pixels_per_point();
     if !editing {
         title_shadow(ui, bar, if p.dark { p.raised.r() } else { p.line.r() });
     }
@@ -77,7 +76,7 @@ fn protocols(
                 fill,
                 n == 0,
                 n == 4,
-                panel::Style::session(mode, p.dark, scale),
+                panel::Style::session(mode),
             );
         } else {
             ui.painter().rect_filled(rect, 0., fill);

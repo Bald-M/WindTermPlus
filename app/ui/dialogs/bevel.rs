@@ -9,13 +9,32 @@ pub(super) enum Style {
     Pressed,
     Disabled,
     Default,
+    DefaultHover,
     Preference,
+    PreferenceHover,
 }
 
 impl Style {
+    pub(super) fn hovered(self) -> Self {
+        match self {
+            Self::Normal => Self::Hover,
+            Self::Default => Self::DefaultHover,
+            Self::Preference => Self::PreferenceHover,
+            _ => self,
+        }
+    }
+
+    fn converted(self) -> bool {
+        matches!(self, Self::Default | Self::DefaultHover)
+    }
+
     fn edge(self, dark: bool) -> Color32 {
         match self {
-            Self::Default | Self::Preference | Self::Pressed => Color32::from_rgb(90, 158, 230),
+            Self::Default
+            | Self::DefaultHover
+            | Self::Preference
+            | Self::PreferenceHover
+            | Self::Pressed => Color32::from_rgb(90, 158, 230),
             Self::Disabled => Color32::from_gray(if dark { 23 } else { 201 }),
             _ => Color32::from_gray(if dark { 20 } else { 169 }),
         }
@@ -34,7 +53,16 @@ impl Style {
         let t = (row - 3.5) / 40.;
         let ramp = |start: f32, end: f32| (start + (end - start) * t).round() as u8;
         let primary = matches!(self, Self::Default | Self::Preference);
+        let lifted = matches!(self, Self::DefaultHover | Self::PreferenceHover);
         match (dark, primary) {
+            (true, _) if lifted => {
+                Color32::from_rgb(ramp(54.72, 46.13), ramp(60.78, 51.27), ramp(68.07, 57.41))
+            }
+            (false, _) if lifted => Color32::from_rgb(
+                ramp(252.296, 233.465),
+                ramp(253.055, 238.068),
+                ramp(253.885, 243.863),
+            ),
             (true, true) => {
                 Color32::from_rgb(ramp(52.61, 44.33), ramp(58.44, 49.33), ramp(65.39, 55.35))
             }
@@ -109,7 +137,7 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
     let mut pixels = Vec::with_capacity(width * height);
     let edge = style.edge(dark);
     // Only the high-resolution saved sheet uses the Display P3 accent.
-    let accent = dark && style == Style::Default && height == 48;
+    let accent = dark && style.converted() && height == 48;
     // The native 1x control samples the even texels of the 2x bevel.
     for row in 0..height {
         let sample = row * 48 / height;
@@ -203,7 +231,7 @@ pub(super) fn label(
     use crate::ui::{core_text::NativeText, theme::attenuate};
     let scale = ui.ctx().pixels_per_point();
     let advance = crate::ui::theme::ui_width(label.trim_start_matches('&'));
-    if (dark && (style != Style::Default || scale != 2.))
+    if (dark && (!style.converted() || scale != 2.))
         || !matches!(scale, 1. | 2.)
         || advance + 6. > rect.width()
         || rect.height() != 24.
@@ -302,6 +330,40 @@ mod tests {
                 for y in height / 12..height - height / 12 {
                     assert_eq!(down[(x, y)], pressed);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn hovering_a_default_button_keeps_the_accent_and_lifts_the_face() {
+        for (height, dark, rows) in [
+            (
+                48,
+                true,
+                [(6, [54, 60, 67]), (21, [51, 57, 63]), (42, [46, 52, 58])],
+            ),
+            (
+                24,
+                false,
+                [
+                    (3, [251, 252, 253]),
+                    (12, [243, 245, 249]),
+                    (21, [234, 239, 244]),
+                ],
+            ),
+        ] {
+            assert!(Style::Preference.hovered() == Style::PreferenceHover);
+            assert!(Style::Default.hovered() == Style::DefaultHover);
+            let image = surface(Style::PreferenceHover, height, dark);
+            let normal = surface(Style::Default, height, dark);
+            let native = surface(Style::DefaultHover, height, dark);
+            assert_eq!(image[(6, 0)], Color32::from_rgb(90, 158, 230));
+            for (y, [r, g, b]) in rows {
+                let sample = (y * 48 / height) as f32;
+                let face = Style::PreferenceHover.face(sample, dark);
+                assert_eq!(face, Color32::from_rgb(r, g, b), "row {y}");
+                assert_eq!(image[(height / 4, y)], face);
+                assert_ne!(native[(height / 4, y)], normal[(height / 4, y)]);
             }
         }
     }

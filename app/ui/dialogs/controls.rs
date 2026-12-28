@@ -110,12 +110,17 @@ fn styled_button(
     }
     let style = if down && response.contains_pointer() {
         bevel::Style::Pressed
-    } else if enabled && style == bevel::Style::Normal && response.has_focus() {
-        bevel::Style::Preference
-    } else if enabled && style == bevel::Style::Normal && response.hovered() {
-        bevel::Style::Hover
     } else {
-        style
+        let style = if enabled && style == bevel::Style::Normal && response.has_focus() {
+            bevel::Style::Preference
+        } else {
+            style
+        };
+        if enabled && response.hovered() {
+            style.hovered()
+        } else {
+            style
+        }
     };
     bevel::draw(ui, r, style, p.dark);
     let color = if enabled { p.text } else { disabled_text(p) };

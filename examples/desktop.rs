@@ -38,6 +38,7 @@ struct Smoke {
     since: Instant,
     step: usize,
     waiting: bool,
+    focused: bool,
     output: PathBuf,
     scenario: String,
 }
@@ -50,6 +51,79 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
+            ("chrome" | "chrome-light", 0) => {
+                events.push(key(Key::N, cmd));
+                None
+            }
+            ("chrome" | "chrome-light", 7) => {
+                click(events, 731., 134.);
+                events.push(Event::Text("demo".into()));
+                None
+            }
+            ("chrome" | "chrome-light", 12) => {
+                events.push(esc);
+                Some(if self.scenario == "chrome" {
+                    "chrome-workbench"
+                } else {
+                    "white-chrome-workbench"
+                })
+            }
+            ("chrome" | "chrome-light", 13) => {
+                events.push(key(Key::Comma, cmd));
+                None
+            }
+            ("chrome" | "chrome-light", step) => {
+                // Hold each button, then release away from it so no action runs.
+                let (x, y, name, press) = match step {
+                    1 | 15 => (580., 400., "active", None),
+                    2 | 16 => (580., 400., "inactive", None),
+                    3 => (274., 66., "close-pressed", Some(true)),
+                    5 => (314., 66., "zoom-pressed", Some(true)),
+                    8 => (580., 400., "connect", None),
+                    9 => (851., 667., "connect-hover", None),
+                    10 => (851., 667., "connect-pressed", Some(true)),
+                    17 => (833., 620., "close-hover", None),
+                    18 => (833., 620., "close-button-pressed", Some(true)),
+                    14 => (580., 400., "", None),
+                    _ => (580., 400., "", Some(false)),
+                };
+                self.focused = !matches!(step, 2 | 16);
+                let pos = egui::pos2(x, y);
+                events.push(Event::PointerMoved(pos));
+                if let Some(pressed) = press {
+                    events.push(Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: plain,
+                    });
+                }
+                Some(match (step, self.scenario.as_str(), name) {
+                    (_, _, "") => return None,
+                    (15, "chrome", _) => "chrome-preferences",
+                    (15, ..) => "white-chrome-preferences",
+                    (16, "chrome", _) => "chrome-preferences-inactive",
+                    (16, ..) => "white-chrome-preferences-inactive",
+                    (_, "chrome", "active") => "chrome-active",
+                    (_, "chrome", "inactive") => "chrome-inactive",
+                    (_, "chrome", "close-pressed") => "chrome-close-pressed",
+                    (_, "chrome", "zoom-pressed") => "chrome-zoom-pressed",
+                    (_, "chrome", "connect") => "chrome-connect",
+                    (_, "chrome", "connect-hover") => "chrome-connect-hover",
+                    (_, "chrome", "connect-pressed") => "chrome-connect-pressed",
+                    (_, "chrome", "close-hover") => "chrome-close-hover",
+                    (_, "chrome", _) => "chrome-close-button-pressed",
+                    (_, _, "active") => "white-chrome-active",
+                    (_, _, "inactive") => "white-chrome-inactive",
+                    (_, _, "close-pressed") => "white-chrome-close-pressed",
+                    (_, _, "zoom-pressed") => "white-chrome-zoom-pressed",
+                    (_, _, "connect") => "white-chrome-connect",
+                    (_, _, "connect-hover") => "white-chrome-connect-hover",
+                    (_, _, "connect-pressed") => "white-chrome-connect-pressed",
+                    (_, _, "close-hover") => "white-chrome-close-hover",
+                    _ => "white-chrome-close-button-pressed",
+                })
+            }
             ("buttons" | "buttons-light", 0) => {
                 events.push(key(Key::N, cmd));
                 None
@@ -878,7 +952,7 @@ impl Smoke {
 impl eframe::App for Smoke {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Drive a focused test window even when the OS gives another app the foreground.
-        raw.focused = true;
+        raw.focused = self.focused;
         raw.events.retain(|e| matches!(e, Event::Screenshot { .. }));
         raw.dropped_files.clear();
         for e in &raw.events {
@@ -916,6 +990,7 @@ impl eframe::App for Smoke {
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
                 "ai" | "ai-light" => 16,
+                "chrome" | "chrome-light" => 20,
                 "buttons" | "buttons-light" => 16,
                 "protocols" => 14,
                 "protocols-light" => 3,
@@ -1083,6 +1158,8 @@ fn main() -> eframe::Result {
         "settings"
             | "engines"
             | "engines-light"
+            | "chrome"
+            | "chrome-light"
             | "buttons"
             | "buttons-light"
             | "advanced"
@@ -1103,7 +1180,7 @@ fn main() -> eframe::Result {
         }
         if matches!(
             scenario.as_str(),
-            "white" | "buttons-light" | "engines-light" | "protocols-light"
+            "white" | "chrome-light" | "buttons-light" | "engines-light" | "protocols-light"
         ) {
             cfg.theme = Theme::Light;
         } else if scenario == "mixed" {
@@ -1146,6 +1223,8 @@ fn main() -> eframe::Result {
         "settings"
             | "engines"
             | "engines-light"
+            | "chrome"
+            | "chrome-light"
             | "buttons"
             | "buttons-light"
             | "advanced"
@@ -1192,6 +1271,7 @@ fn main() -> eframe::Result {
                 since: Instant::now(),
                 step: 0,
                 waiting: false,
+                focused: true,
                 output,
                 scenario,
             }))
