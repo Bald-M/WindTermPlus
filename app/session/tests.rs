@@ -1,12 +1,13 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-fn shell(script: &str) -> Session {
+pub(super) fn shell(script: &str) -> Session {
     profiled_shell(script, Default::default())
 }
 
 fn profiled_shell(script: &str, profile: crate::TerminalOptions) -> Session {
     let cmd = Launch {
+        env: Vec::new(),
         profile,
         program: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
@@ -68,6 +69,7 @@ fn paste_preserves_brackets_without_allowing_embedded_end_sequence() {
 #[test]
 fn a_real_session_can_find_literal_text_in_scrollback() {
     let cmd = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
@@ -99,6 +101,7 @@ fn sftp_roundtrip_through_a_local_subsystem() {
     let payload = b"windterm plus\0\xff\r\n";
     std::fs::write(&file, payload).unwrap();
     let cmd = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/sftp".into(),
         args: vec![
@@ -141,6 +144,7 @@ fn sftp_roundtrip_through_a_local_subsystem() {
 fn interactive_readline_preserves_multibyte_characters() {
     let dir = tempfile::tempdir().unwrap();
     let launch = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/env".into(),
         args: vec![
@@ -176,6 +180,7 @@ fn scrollback_retention_is_bounded_under_heavy_output() {
         ..Settings::default()
     };
     let launch = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
@@ -196,7 +201,7 @@ fn scrollback_retention_is_bounded_under_heavy_output() {
 #[test]
 fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     let temp = tempfile::tempdir().unwrap();
-    let launch=Launch{profile:Default::default(),program:"/bin/sh".into(),args:vec!["-c".into(),r#"export HOME="$PWD"; echo BEFORE; /usr/bin/vim -Nu NONE -n -i NONE -U NONE sample.txt; echo AFTER"#.into()],cwd:temp.path().into()};
+    let launch=Launch{env:Vec::new(),profile:Default::default(),program:"/bin/sh".into(),args:vec!["-c".into(),r#"export HOME="$PWD"; echo BEFORE; /usr/bin/vim -Nu NONE -n -i NONE -U NONE sample.txt; echo AFTER"#.into()],cwd:temp.path().into()};
     let mut session = Session::spawn(
         launch,
         size(88, 22),
@@ -221,6 +226,7 @@ fn vim_uses_the_alternate_screen_and_restores_the_shell() {
 #[test]
 fn control_c_interrupts_the_foreground_job() {
     let cmd = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/bin/sh".into(),
         args: vec![
@@ -267,6 +273,7 @@ fn sftp_transfer_form_handles_spaces_globs_and_quotes_literally() {
         remote: remote.clone(),
     };
     let launch = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/sftp".into(),
         args: vec![
@@ -459,6 +466,7 @@ fn windows_program_paths_with_spaces_start_the_intended_program() {
         program: program.to_string_lossy().into_owned(),
         args: vec!["/k".into(), "echo".into(), "SPACED".into()],
         cwd: dir.path().into(),
+        env: Vec::new(),
     };
     let ctx = egui::Context::default();
     let mut s = Session::spawn(launch, size(80, 24), &Settings::default(), &ctx).unwrap();

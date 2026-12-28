@@ -30,10 +30,12 @@ open dist/WindTermPlus.app
 - 启动后可以直接在底部 Shell 输入命令。按 `⌘T` 在主区打开本地终端，或在右侧展开 `Shell sessions` 并双击 Shell 名称。
 - 按 `⌘N` 新建会话，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。拖动分隔线调整窗格大小。
 - 按 `⌘L` 在底部输入框本地编辑命令，按回车执行。**History**（历史）可搜索并回填命令，**Options**（选项）可让终端粘贴先进入输入框。[使用说明](docs/terminal.md#在本地编辑命令)
+- 输入时，历史中匹配的命令以灰字显示在光标后，按 Tab 或 → 采纳。按 `⌘I`，或在配置模型后于空命令行输入 `#`，即可用自然语言描述任务。生成的命令只是建议，按 Tab 插入，按回车执行。在「偏好设置 → AI 助手」配置服务和 API Key。[使用说明](docs/terminal.md#ai-助手)
 - 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
 - 界面默认使用英文。按 `⌘,`，选择 **Appearance → Language → 简体中文 → Apply**，当前窗口和 macOS 应用菜单会立即切换。选择「外观 → 语言 → English → 应用设置」可切回英文。
 - 在会话树右键选择 **Property**，打开 **SSH → Authentication** 设置认证方式和身份文件路径。**Session → Preferences → Default Session Settings...** 修改新会话使用的默认值。
 - 连接使用系统 OpenSSH。应用保存偏好设置和明确选择保存的连接参数。命令历史默认只留在内存，可选本机明文保存。密码和密钥口令由系统客户端在终端中询问。
+- API Key 保存在 macOS 钥匙串。请求直接发往所配置的服务，默认只含输入的文字、操作系统和 Shell 名称，以及会话是本地还是 SSH。
 
 当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
 
@@ -66,7 +68,7 @@ cargo test --locked --all-targets
 python3 -B -m unittest discover -s tests -v
 ```
 
-[验证指南](docs/terminal.md#验证真实会话)还包含本机 SSH 登录、SFTP 往返、主机密钥变化以及桌面截图测试。
+[验证指南](docs/terminal.md#验证真实会话)还包含本机 SSH 登录、SSH 上的 AI 功能、SFTP 往返、主机密钥变化以及桌面截图测试。
 
 ## 独立的原版分析工具
 
@@ -85,7 +87,7 @@ python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 |---|---|
 | [app/](app/) | Rust 桌面应用、会话管理、终端显示和单元测试 |
 | [Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock) | 构建入口与依赖版本 |
-| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据和各平台打包脚本 |
+| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据、Shell 集成脚本和各平台打包脚本 |
 | [examples/](examples/) | 使用隔离 Shell 的桌面验证程序 |
 | [tools/](tools/)、[tools/ghidra/](tools/ghidra/) | Python 数据处理和查询工具、Ghidra 脚本 |
 | [tests/](tests/) | 验证目录布局、工具读写和 Git 忽略规则 |

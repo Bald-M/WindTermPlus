@@ -83,6 +83,7 @@ fn shallow_dock_keeps_the_active_terminal_visible_and_restores_nested_splits() {
         let id = app.desk.active_id().unwrap();
         app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
             Launch {
+                env: Vec::new(),
                 profile: Default::default(),
                 program: "/bin/cat".into(),
                 args: vec![],
@@ -138,6 +139,9 @@ fn each_main_split_has_a_local_toolbar_and_close_target() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::New);
     let left = app.desk.active_id().unwrap();
+    // The tab is as wide as the name of its shell.
+    app.desk.panes.get_mut(&left).unwrap().target =
+        Target::Local(Shell::Zsh, std::env::temp_dir(), Default::default());
     app.run(&ctx, Command::Split(Axis::Across));
     let right = app.desk.active_id().unwrap();
     for _ in 0..3 {
@@ -298,6 +302,7 @@ fn resources_toggle_preserves_the_underlying_docks() {
         .as_mut()
         .unwrap()
         .monitor = crate::monitor::Monitor::prepare(&mut Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/ssh".into(),
         args: vec![],

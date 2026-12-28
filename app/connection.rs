@@ -307,6 +307,7 @@ pub struct Launch {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
 }
 
 // Alacritty's Unix child ignores chdir errors. Stat an entry inside
@@ -370,6 +371,7 @@ impl Target {
                     program: shell.path(),
                     args: shell.args(),
                     cwd: cwd.clone(),
+                    env: Vec::new(),
                 })
             }
             Self::Remote(protocol, server) => Ok(Launch {
@@ -377,6 +379,7 @@ impl Target {
                 program: protocol.program(),
                 args: server.client_args(*protocol)?,
                 cwd: home(),
+                env: Vec::new(),
             }),
         }
     }

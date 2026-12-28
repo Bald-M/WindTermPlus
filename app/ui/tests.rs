@@ -2,6 +2,7 @@ use super::*;
 use crate::{connection::Launch, session::size};
 use egui::{Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
+mod assistant;
 mod command_bar;
 mod files;
 mod input;
@@ -33,6 +34,7 @@ fn desk_in(
         None,
     );
     let launch = Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: program.into(),
         args: args.iter().map(|s| s.to_string()).collect(),
@@ -201,6 +203,7 @@ fn open_main_with_cat(ctx: &Context, app: &mut TerminalApp, cwd: &std::path::Pat
     pane.target = Target::Local(Shell::Sh, cwd.into(), Default::default());
     pane.session = Session::spawn(
         Launch {
+            env: Vec::new(),
             profile: Default::default(),
             program: "/bin/cat".into(),
             args: vec![],

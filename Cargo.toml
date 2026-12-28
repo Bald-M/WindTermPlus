@@ -20,16 +20,26 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
 egui-phosphor = "0.11"
+polling = "3"
 regex = "1"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "system", "termios"] }
+
+# Use the system TLS stack on macOS. Elsewhere avoid a build-time OpenSSL dependency.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored", "windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow", "NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }

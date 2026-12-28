@@ -51,7 +51,7 @@ Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Section: utils
 Priority: optional
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, openssh-client
-Recommends: libwayland-client0, libwayland-cursor0, libwayland-egl1, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, xdg-desktop-portal | zenity, xdg-utils
+Recommends: ca-certificates, gnome-keyring, libwayland-client0, libwayland-cursor0, libwayland-egl1, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, xdg-desktop-portal | zenity, xdg-utils
 Description: Desktop terminal with SSH and SFTP sessions
  Local shells, SSH and SFTP in tabs and split panes, with scrollback search
  and Chinese input. Connections use the system OpenSSH client.

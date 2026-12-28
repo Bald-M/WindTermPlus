@@ -724,6 +724,7 @@ fn native_switch_cannot_redirect_a_batched_paste_to_the_other_pty() {
     let second = app.desk.active_id().unwrap();
     app.desk.panes.get_mut(&second).unwrap().session = Session::spawn(
         Launch {
+            env: Vec::new(),
             profile: Default::default(),
             program: "/bin/cat".into(),
             args: vec![],

@@ -7,19 +7,26 @@ use alacritty_terminal::term::{
 use chrono::NaiveTime;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-fn wraps(cells: &[Cell]) -> bool {
+pub(super) fn wraps(cells: &[Cell]) -> bool {
     cells
         .last()
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
+/// cmd.exe prints its directory and no space, as in C:\Users>dir.
+fn is_cmd(cells: &[Cell]) -> bool {
+    matches!(cells, [drive, colon, slash, ..]
+        if drive.c.is_ascii_uppercase() && (colon.c, slash.c) == (':', '\\'))
+}
+
+/// Where the input starts after a familiar prompt.
+pub(super) fn input_column(cells: &[Cell]) -> Option<usize> {
+    Some(prompt(cells)? + if is_cmd(cells) { 1 } else { 2 })
+}
+
 fn prompt(cells: &[Cell]) -> Option<usize> {
     let hidden = cells.iter().any(|cell| cell.flags.contains(Flags::HIDDEN));
-    // cmd.exe prints its directory and no space, as in C:\Users>dir.
-    if let [drive, colon, slash, ..] = cells
-        && drive.c.is_ascii_uppercase()
-        && (colon.c, slash.c) == (':', '\\')
-    {
+    if is_cmd(cells) {
         return cells.iter().position(|c| c.c == '>').filter(|_| !hidden);
     }
     let mark = cells
@@ -34,6 +41,10 @@ fn prompt(cells: &[Cell]) -> Option<usize> {
         if text != "sftp" && !text.starts_with("PS ") {
             return None;
         }
+    }
+    // psql: `name=#`, and `name-#` or `name(#` for a continued statement.
+    if cells[mark].c == '#' && mark > 0 && matches!(cells[mark - 1].c, '=' | '-' | '(' | '\'') {
+        return None;
     }
     Some(mark)
 }

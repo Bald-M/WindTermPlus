@@ -6,13 +6,18 @@ use std::{
     fs,
     net::TcpListener,
     os::fd::OwnedFd,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 
-fn run(protocol: Protocol, trust_server: bool) {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+/// Connect a session to a one-shot sshd that only runs `operation`.
+pub(crate) fn connect(
+    root: &std::path::Path,
+    protocol: Protocol,
+    trust_server: bool,
+    operation: &str,
+    ctx: &egui::Context,
+) -> (Session, Child, Server) {
     for key in ["host", "client"] {
         let status = Command::new("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-f"])
@@ -32,15 +37,6 @@ fn run(protocol: Protocol, trust_server: bool) {
     let pin = fs::read_to_string(root.join(public)).unwrap();
     fs::write(root.join("pins"), format!("[127.0.0.1]:{port} {pin}")).unwrap();
     let folder = root.display();
-    let operation = match protocol {
-        Protocol::Ssh => {
-            fs::write(root.join("sample"), include_str!("../monitor/sample.txt")).unwrap();
-            format!(
-                r#"if test -t 0; then /usr/bin/printf 'WTP-OK '; /bin/stty size; read -r line; /usr/bin/printf 'GOT:%s' "$line"; else /bin/cat '{folder}/sample'; fi"#
-            )
-        }
-        Protocol::Sftp => format!("internal-sftp -d {folder}"),
-    };
     let user = Command::new("/usr/bin/id").arg("-un").output().unwrap();
     let username = String::from_utf8(user.stdout).unwrap();
     let user = username.trim();
@@ -87,18 +83,12 @@ ForceCommand {operation}
         identity: root.join("client").to_string_lossy().into_owned(),
         ..Server::default()
     };
-    let mut launch = Target::Remote(protocol, server).launch().unwrap();
+    let mut launch = Target::Remote(protocol, server.clone()).launch().unwrap();
     launch.cwd = root.into();
     launch
         .args
         .splice(0..0, ["-F".into(), config.to_string_lossy().into_owned()]);
-    let mut client = Session::spawn(
-        launch,
-        size(83, 29),
-        &Settings::default(),
-        &egui::Context::default(),
-    )
-    .unwrap();
+    let client = Session::spawn(launch, size(83, 29), &Settings::default(), ctx).unwrap();
     let start = Instant::now();
     let socket = loop {
         if let Ok((socket, _)) = listener.accept() {
@@ -111,7 +101,7 @@ ForceCommand {operation}
         std::thread::sleep(Duration::from_millis(10));
     };
     drop(listener);
-    let mut sshd = Command::new("/usr/sbin/sshd")
+    let sshd = Command::new("/usr/sbin/sshd")
         .args(["-i", "-e", "-f"])
         .arg(daemon)
         .stdin(Stdio::from(OwnedFd::from(socket.try_clone().unwrap())))
@@ -119,6 +109,30 @@ ForceCommand {operation}
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    (client, sshd, server)
+}
+
+fn run(protocol: Protocol, trust_server: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let folder = root.display();
+    let operation = match protocol {
+        Protocol::Ssh => {
+            fs::write(root.join("sample"), include_str!("../monitor/sample.txt")).unwrap();
+            format!(
+                r#"if test -t 0; then /usr/bin/printf 'WTP-OK '; /bin/stty size; read -r line; /usr/bin/printf 'GOT:%s' "$line"; else /bin/cat '{folder}/sample'; fi"#
+            )
+        }
+        Protocol::Sftp => format!("internal-sftp -d {folder}"),
+    };
+    let start = Instant::now();
+    let (mut client, mut sshd, _) = connect(
+        root,
+        protocol,
+        trust_server,
+        &operation,
+        &egui::Context::default(),
+    );
     let data = b"terminal test\xff\x00\n";
     if protocol == Protocol::Sftp {
         fs::write(root.join("upload.txt"), data).unwrap();

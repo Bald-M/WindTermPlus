@@ -36,6 +36,7 @@ use alacritty_terminal::{
 };
 use egui::{FontId, PointerButton, Sense, Stroke, StrokeKind, Ui};
 use std::time::Duration;
+use unicode_width::UnicodeWidthChar;
 
 impl Screen {
     // Snapshot only visible, non-empty cells so layout and painting never block the PTY reader.
@@ -187,6 +188,13 @@ pub(super) fn terminal_id(id: u64) -> egui::Id {
     egui::Id::new(("terminal", id))
 }
 
+/// Suggested text after the cursor. It is only painted, never part of the grid.
+pub struct Ghost<'a> {
+    pub text: &'a str,
+    /// The current candidate and how many there are.
+    pub position: (usize, usize),
+}
+
 pub struct Display<'a> {
     pub preferences: &'a crate::Interface,
     pub timestamp: bool,
@@ -196,7 +204,40 @@ pub struct Display<'a> {
     pub focused: bool,
     pub enabled: bool,
     pub preedit: &'a str,
+    pub ghost: Option<Ghost<'a>>,
     pub blink_elapsed: Duration,
+}
+
+type Place = (usize, usize);
+
+/// Lay out a suggestion over blank cells, wrapping like the shell will once it is
+/// accepted. Text that does not fit is cut with an ellipsis.
+fn arrange(
+    text: &str,
+    start: Place,
+    (cols, rows): Place,
+    used: impl Fn(usize, usize) -> bool,
+) -> (Vec<(char, usize, usize)>, Place) {
+    let (mut col, mut row) = start;
+    let mut cells: Vec<(char, usize, usize)> = Vec::new();
+    for c in text.chars() {
+        let width = c.width().unwrap_or(0);
+        if width == 0 {
+            continue;
+        }
+        if col + width > cols {
+            (col, row) = (0, row + 1);
+        }
+        if row >= rows || (col..col + width).any(|n| used(n, row)) {
+            if let Some(last) = cells.last_mut() {
+                last.0 = '…';
+            }
+            break;
+        }
+        cells.push((c, col, row));
+        col += width;
+    }
+    (cells, (col, row))
 }
 
 pub fn show(
@@ -254,6 +295,7 @@ pub fn show(
     let row = view.cursor_row;
     let visible = (0..m.rows as i32).contains(&row) && live;
     let cursor = m.rect(point.column.0, row.max(0) as usize, false);
+    s.caret = if visible { cursor } else { Rect::NOTHING };
     let mut shape = screen.cursor.shape;
     if !visible {
         shape = CursorShape::Hidden;
@@ -365,6 +407,41 @@ pub fn show(
             paint.hline(cell.x_range(), cell.center().y, Stroke::new(1.0_f32, fg));
         }
     }
+    if let Some(ghost) = &display.ghost
+        && visible
+        && screen.offset == 0
+    {
+        let used = |col, row| screen.tiles.iter().any(|t| (t.col, t.row) == (col, row));
+        let ink = p.foreground.lerp_to_gamma(screen.canvas, 0.55);
+        let start = (point.column.0, row as usize);
+        let (cells, end) = arrange(ghost.text, start, (m.cols, m.rows), used);
+        for (c, col, row) in cells {
+            let cell = m.rect(col, row, false);
+            let ink = if shape == CursorShape::Block && (col, row) == start {
+                screen.canvas
+            } else {
+                ink
+            };
+            let glyph = paint.layout_no_wrap(c.to_string(), font.clone(), ink);
+            paint.galley(
+                pos2(cell.left(), cell.center().y - glyph.size().y * 0.5),
+                glyph,
+                ink,
+            );
+        }
+        let (index, count) = ghost.position;
+        let label = format!("{index}/{count}");
+        if count > 1 && end.0 + label.len() + 2 <= m.cols {
+            let cell = m.rect(end.0 + 1, end.1, false);
+            paint.text(
+                cell.left_center(),
+                egui::Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(display.font_size * 0.75),
+                ink,
+            );
+        }
+    }
     if display.focused && !s.exited() {
         ui.ctx().output_mut(|o| {
             o.ime = Some(egui::output::IMEOutput {
@@ -434,6 +511,21 @@ mod tests {
         assert_eq!(s.tiles[1].cell.zerowidth(), Some(&['\u{301}'][..]));
         assert_eq!(s.tiles[2].bg, s.tiles[0].fg);
         assert_eq!(s.cursor.point.column.0, 4);
+    }
+
+    #[test]
+    fn suggestions_wrap_wide_text_and_never_cover_output() {
+        let blank = |_, _| false;
+        let (cells, end) = arrange("a中b", (7, 0), (10, 3), blank);
+        assert_eq!(cells, [('a', 7, 0), ('中', 8, 0), ('b', 0, 1)]);
+        assert_eq!(end, (1, 1));
+        // A wide character never straddles the edge.
+        let (cells, _) = arrange("中", (9, 0), (10, 3), blank);
+        assert_eq!(cells, [('中', 0, 1)]);
+        let (cells, _) = arrange("abcd", (8, 2), (10, 3), blank);
+        assert_eq!(cells, [('a', 8, 2), ('…', 9, 2)]);
+        let (cells, _) = arrange("abcd", (0, 0), (10, 3), |col, _| col == 2);
+        assert_eq!(cells, [('a', 0, 0), ('…', 1, 0)]);
     }
 
     #[test]

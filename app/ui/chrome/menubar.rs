@@ -28,6 +28,7 @@ impl TerminalApp {
                         lang.pick("Edit Command    ⌘L", "编辑命令    ⌘L"),
                         FocusCommandBar,
                     ),
+                    (lang.pick("AI Command...", "AI 命令…"), Assistant),
                     (lang.pick("Copy    ⌘C", "复制    ⌘C"), Copy),
                     (lang.pick("Paste    ⌘V", "粘贴    ⌘V"), Paste),
                     (
