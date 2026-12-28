@@ -1,6 +1,6 @@
 # WindTermPlus 使用与开发
 
-[首页](../README.md) · [项目约定](../AGENTS.md) · [原版分析资料](analysis.md)
+[首页](../README.zh-CN.md) · [项目约定](../AGENTS.md) · [原版分析资料](analysis.md)
 
 ## 启动
 
