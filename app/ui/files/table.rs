@@ -230,15 +230,13 @@ impl Files {
             if button.hovered() {
                 ui.painter().rect_filled(area.shrink(1.), 0., p.hover);
             }
-            text(
-                ui,
-                area.left_center() + vec2(3., 0.5),
-                Align2::LEFT_CENTER,
-                label,
-                12.,
-                p.text,
-            );
-            if self.sort.column == column {
+            let sorted = self.sort.column == column;
+            let title = area
+                .with_min_x(area.left() + 3.)
+                .with_max_x(area.right() - if sorted { 15. } else { 2. })
+                .translate(vec2(0., 0.5));
+            clipped(ui, title, label, 12., p.text);
+            if sorted {
                 icons::sort_arrow(
                     ui,
                     area.right_center() - vec2(8., 1.),
@@ -250,6 +248,30 @@ impl Files {
         }
         (enter, insert)
     }
+}
+
+#[test]
+fn narrow_modified_header_keeps_the_sort_arrow_clear_of_the_label() {
+    let ctx = egui::Context::default();
+    let mut files = Files::default();
+    files.sort.column = Column::Modified;
+    let frame = Rect::from_min_size(egui::pos2(16., 16.), vec2(520., 160.));
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            files.table(ui, Palette::new(true), frame);
+        });
+    });
+    let clip = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Date Modified" => Some(shape.clip_rect),
+            _ => None,
+        })
+        .expect("visible date header");
+    let right = frame.left() + 200.;
+    assert!(clip.right() <= right - 12.);
+    assert!(clip.width() > 75.);
 }
 
 #[test]

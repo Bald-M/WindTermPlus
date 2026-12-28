@@ -520,6 +520,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn socket_with_execute_bits_is_not_a_program() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent");
+        let _socket = UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let rows = list(dir.path(), false).unwrap();
+        let entry = &rows[0];
+        assert_eq!(entry.permissions(crate::Language::English), "srwxr-xr-x");
+        assert!(!entry.executable());
+        assert_eq!(entry.kind(crate::Language::English), "Socket");
+        assert_eq!(entry.kind(crate::Language::SimplifiedChinese), "套接字");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn executability_comes_from_the_mode_not_the_extension() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();

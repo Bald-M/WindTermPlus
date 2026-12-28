@@ -14,7 +14,10 @@ pub(super) fn mode(metadata: &fs::Metadata) -> u32 {
 
 impl Entry {
     pub(super) fn executable(&self) -> bool {
-        cfg!(unix) && !self.symlink && self.mode.is_some_and(|mode| mode & 0o111 != 0)
+        cfg!(unix)
+            && self
+                .mode
+                .is_some_and(|mode| mode & 0o170000 == 0o100000 && mode & 0o111 != 0)
     }
 
     pub(super) fn kind(&self, lang: Language) -> &str {
@@ -23,6 +26,14 @@ impl Entry {
         }
         if self.symlink {
             return lang.pick("Symbolic link", "符号链接");
+        }
+        #[cfg(unix)]
+        match self.mode.unwrap_or_default() & 0o170000 {
+            0o010000 => return lang.pick("Named pipe", "命名管道"),
+            0o020000 => return lang.pick("Character device", "字符设备"),
+            0o060000 => return lang.pick("Block device", "块设备"),
+            0o140000 => return lang.pick("Socket", "套接字"),
+            _ => {}
         }
         match self.extension.as_str() {
             "" if self.executable() => lang.pick("Execute File", "可执行文件"),
