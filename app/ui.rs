@@ -539,7 +539,10 @@ impl TerminalApp {
                 Some(Find) if self.find.is_some() => true,
                 Some(command)
                     if cfg!(target_os = "macos")
-                        && !matches!(command, Recent(_) | NewWindow | FindSelection(_)) =>
+                        && !matches!(
+                            command,
+                            Recent(_) | NewWindow | FindSelection(_) | FindNext(_)
+                        ) =>
                 {
                     true
                 }

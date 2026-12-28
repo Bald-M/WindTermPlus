@@ -95,7 +95,7 @@ fn styled_button(
     bevel::draw(ui, r, style, p.dark);
     let color = if enabled { p.text } else { disabled_text(p) };
     #[cfg(target_os = "macos")]
-    if bevel::label(ui, r, name, color, style, p.dark) {
+    if !p.dark && bevel::label(ui, r, name, color, style) {
         return response;
     }
     if plain.is_ascii() {

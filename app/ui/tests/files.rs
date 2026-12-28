@@ -97,6 +97,8 @@ fn clearing_the_filer_path_only_edits_the_field_until_enter() {
     window_click(&ctx, &mut app, egui::pos2(510., 200.));
     let cancelled = window_frame(&ctx, &mut app, vec![]);
     assert!(label_rect(&cancelled, "draft").is_none());
+    let path = format!("{}{}", dir.path().display(), std::path::MAIN_SEPARATOR);
+    assert!(label_rect(&cancelled, &path).is_some());
     assert!(label_rect(&cancelled, "untouched").is_some());
 }
 

@@ -173,6 +173,15 @@ impl Files {
     }
 
     // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
+    /// The path field ends in a separator, as in the original.
+    fn typed_path(&self) -> String {
+        let mut path = self.directory.to_string_lossy().into_owned();
+        if !path.ends_with(std::path::is_separator) {
+            path.push(std::path::MAIN_SEPARATOR);
+        }
+        path
+    }
+
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
         self.recent.retain(|dir| *dir != path);
         self.recent.insert(0, path.clone());
@@ -180,7 +189,6 @@ impl Files {
         self.directory = path;
         self.total_size = 0;
         self.size_chars = None;
-        self.path = self.directory.to_string_lossy().into_owned();
         self.selected = None;
         self.error = None;
         self.entries.clear();
@@ -267,13 +275,11 @@ impl TerminalApp {
         if local.is_some() {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
-            let mut shown = format!("{}{}", files.path, std::path::MAIN_SEPARATOR);
-            if files.path.ends_with(std::path::is_separator) {
-                shown.pop();
+            if !focused {
+                files.path = files.typed_path();
             }
-            let path = if focused { &mut files.path } else { &mut shown };
-            let length = path.chars().count();
-            let field = egui::TextEdit::singleline(path)
+            let length = files.path.chars().count();
+            let field = egui::TextEdit::singleline(&mut files.path)
                 .font(egui::FontId::monospace(12.))
                 .char_limit(4096);
             let (left, top) = if p.dark { (4., 4.) } else { (3., 7.) };
@@ -296,13 +302,9 @@ impl TerminalApp {
             if clear.clicked() {
                 files.path.clear();
                 response.request_focus();
-            } else if response.lost_focus() {
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    let path = crate::connection::expand_home(files.path.trim());
-                    visit = Some(files.directory.join(path));
-                } else {
-                    files.path = files.directory.to_string_lossy().into_owned();
-                }
+            } else if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                let path = crate::connection::expand_home(files.path.trim());
+                visit = Some(files.directory.join(path));
             }
             response.on_hover_text(files.directory.to_string_lossy());
         } else {

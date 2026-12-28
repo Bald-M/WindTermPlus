@@ -174,19 +174,11 @@ pub(super) fn draw(ui: &Ui, rect: Rect, style: Style, dark: bool) {
 // Blend the native glyphs with each gradient row of a light button. Dark
 // buttons, other scales and complex scripts use the ordinary text path.
 #[cfg(target_os = "macos")]
-pub(super) fn label(
-    ui: &Ui,
-    rect: Rect,
-    label: &str,
-    ink: Color32,
-    style: Style,
-    dark: bool,
-) -> bool {
+pub(super) fn label(ui: &Ui, rect: Rect, label: &str, ink: Color32, style: Style) -> bool {
     use crate::ui::{core_text::NativeText, theme::attenuate};
     let scale = ui.ctx().pixels_per_point();
     let advance = crate::ui::theme::ui_width(label.trim_start_matches('&'));
-    if dark
-        || !matches!(scale, 1. | 2.)
+    if !matches!(scale, 1. | 2.)
         || advance + 6. > rect.width()
         || rect.height() != 24.
         || !label.is_ascii()
@@ -198,7 +190,7 @@ pub(super) fn label(
     let width = natural + ((natural ^ (rect.width() * scale).round() as usize) & 1);
     let points = width as f32 / scale;
     let height = (rect.height() * scale) as usize;
-    let id = egui::Id::new(("sheet-label", label, ink, style, dark, height, width));
+    let id = egui::Id::new(("sheet-label", label, ink, style, height, width));
     let handle = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let handle = if let Some(handle) = handle {
         handle
@@ -212,7 +204,7 @@ pub(super) fn label(
         };
         let mut image = ColorImage::filled([width, height], Color32::TRANSPARENT);
         for (row, coverage) in mask.chunks_exact(width).enumerate() {
-            let face = style.face((row * 48 / height) as f32, dark);
+            let face = style.face((row * 48 / height) as f32, false);
             for (col, &a) in coverage.iter().enumerate() {
                 if a != 0 {
                     let mix = |fg, bg| attenuate(fg, a) + attenuate(bg, 255 - a);
