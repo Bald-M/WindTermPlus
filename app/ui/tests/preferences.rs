@@ -331,6 +331,51 @@ fn session_preferences_submenu_opens_both_settings_sheets() {
 }
 
 #[test]
+fn search_selection_changes_only_the_previous_and_current_provider_icons() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Settings);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(368., 165.));
+    let icons = |app: &mut TerminalApp| {
+        let frame = window_frame(&ctx, app, vec![Event::PointerGone]);
+        [
+            "Google",
+            "Bing",
+            "Github",
+            "Stackoverflow",
+            "Wikipedia",
+            "DuckDuckGo",
+        ]
+        .map(|name| {
+            let point = label_rect(&frame, name).unwrap().left_center() - vec2(14., 0.);
+            frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Mesh(mesh)
+                        if mesh.calc_bounds().size() == vec2(16., 16.)
+                            && mesh.calc_bounds().contains(point) =>
+                    {
+                        Some(mesh.texture_id)
+                    }
+                    _ => None,
+                })
+                .expect(name)
+        })
+    };
+    let initial = icons(&mut app);
+    click_label(&ctx, &mut app, "Bing");
+    let selected = icons(&mut app);
+    assert_ne!(initial[0], selected[0]);
+    assert_ne!(initial[1], selected[1]);
+    assert_eq!(initial[2..], selected[2..]);
+    click_label(&ctx, &mut app, "Google");
+    assert_eq!(initial, icons(&mut app));
+}
+
+#[test]
 fn preferences_pages_are_navigable_and_appearance_changes_are_transactional() {
     let temp = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk_in(

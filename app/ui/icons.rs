@@ -13,7 +13,7 @@ pub(super) use presets::fitted_shell;
 pub(super) mod session;
 pub(super) use engines::Engine;
 mod toolbar;
-pub(super) use toolbar::{Symbol, draw, grip};
+pub(super) use toolbar::{Symbol, draw, grip, table_sign};
 
 #[derive(Clone, Copy, Hash)]
 pub(super) enum WindowControl {

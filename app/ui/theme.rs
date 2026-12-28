@@ -437,7 +437,18 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
     let x = |n: usize| (session.vertices[n * 4].pos.x - session.vertices[0].pos.x) * 2.;
     assert_eq!([x(1), x(2), x(3), x(4)], [14., 28., 43., 57.]);
     assert_ne!(session.vertices[2 * 4].uv, session.vertices[3 * 4].uv);
-    assert!(matches!(shapes.next(), Some(Shape::Mesh(m)) if m.vertices.len() == 13 * 4));
+    let Some(Shape::Mesh(url)) = shapes.next() else {
+        panic!("expected native URL glyphs")
+    };
+    // Both slashes in the 13-character URL share one double-width quad.
+    // The first character of the host still starts eight advances in.
+    assert_eq!(url.vertices.len(), 12 * 4);
+    let slashes = &url.vertices[6 * 4..7 * 4];
+    assert_eq!(slashes[1].pos.x - slashes[0].pos.x, 24.);
+    assert_eq!(
+        url.vertices[7 * 4].pos.x - url.vertices[0].pos.x,
+        8. * UI_ADVANCE
+    );
     for label in ["中文", "Cafe\u{0301}"] {
         assert!(matches!(shapes.next(),Some(Shape::Text(t)) if t.galley.text()==label));
     }

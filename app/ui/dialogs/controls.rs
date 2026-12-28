@@ -3,6 +3,9 @@
 use super::*;
 use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, pos2};
 
+mod table;
+pub(super) use table::property_table;
+
 pub(super) use crate::ui::widgets::mnemonic as label;
 
 fn disabled_text(p: Palette) -> Color32 {
@@ -658,100 +661,4 @@ impl Sheet<'_> {
         });
         response.on_hover_text(name);
     }
-}
-
-/// Shared header, separator and action bar for two-column property sheets.
-pub(super) fn property_table(
-    s: &Sheet<'_>,
-    table: Rect,
-    edge: f32,
-    titles: [&str; 2],
-    reorder: bool,
-) -> Rect {
-    let p = s.ui.painter();
-    let head = table.with_max_y(table.top() + 21.);
-    let foot = table.with_min_y(table.bottom() - 20.);
-    if s.p.dark {
-        // Thin header highlight, shadow and recessed column separator.
-        let mut top = head.top() + 1.;
-        for (height, level) in [
-            (0.5, 62),
-            (3., 36),
-            (4., 35),
-            (11., 34),
-            (1., 20),
-            (0.5, 33),
-        ] {
-            let strip =
-                Rect::from_min_size(egui::pos2(head.left(), top), vec2(head.width(), height));
-            p.rect_filled(strip, 0., egui::Color32::from_gray(level));
-            top += height;
-        }
-        for (dx, level) in [(-1.5, 60), (-0.5, 29)] {
-            p.rect_filled(
-                Rect::from_min_size(head.left_top() + vec2(edge + dx, 1.), vec2(1., 18.5)),
-                0.,
-                egui::Color32::from_gray(level),
-            );
-        }
-    } else {
-        p.rect_filled(head, 0., s.p.inactive_tab);
-        p.vline(
-            table.left() + edge,
-            head.y_range(),
-            Stroke::new(1_f32, s.p.line),
-        );
-    }
-    controls::outline(s.ui, table, s.p.line);
-    p.hline(
-        table.x_range(),
-        foot.top() - 0.5,
-        Stroke::new(1_f32, s.p.line),
-    );
-    label(s.ui, head.left_top() + vec2(3., 11.), titles[0], s.p.text);
-    label(
-        s.ui,
-        head.left_top() + vec2(edge + 3., 11.),
-        titles[1],
-        s.p.text,
-    );
-
-    let ink = if reorder {
-        s.p.text
-    } else {
-        s.p.text.lerp_to_gamma(s.p.canvas, 0.57)
-    };
-    for i in 0..if reorder { 4 } else { 2 } {
-        let center = foot.left_center() + vec2(10.5 + i as f32 * 19., -0.5);
-        if i < 2 {
-            p.line_segment(
-                [center - vec2(4., 0.), center + vec2(4., 0.)],
-                Stroke::new(1_f32, s.p.muted),
-            );
-            if i == 0 {
-                p.line_segment(
-                    [center - vec2(0., 4.), center + vec2(0., 4.)],
-                    Stroke::new(1_f32, s.p.muted),
-                );
-            }
-        } else {
-            let dy = if i == 2 { -2. } else { 2. };
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    center + vec2(-4., -dy),
-                    center + vec2(4., -dy),
-                    center + vec2(0., dy),
-                ],
-                s.p.muted,
-                Stroke::NONE,
-            ));
-        }
-    }
-    label(
-        s.ui,
-        foot.right_center() - vec2(53.125, 0.5),
-        s.lang.pick("&Modify", "修改"),
-        ink,
-    );
-    foot
 }

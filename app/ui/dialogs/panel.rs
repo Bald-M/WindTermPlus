@@ -13,14 +13,20 @@ pub(super) enum Style {
     Outlined,
 }
 
-/// Both themes keep 40% of the workbench color. On a Retina display
-/// the intermediate half-white layer is rounded to eight bits before
-/// the black veil is applied. A single gray pass misses the odd levels.
+/// Both themes keep about 40% of the workbench color. The two passes
+/// reproduce the intermediate eight-bit rounding on each display.
 pub(super) fn backdrop(scale: f32) -> [Color32; 2] {
     if scale == 2. {
         [
             Color32::from_white_alpha(128),
             Color32::from_black_alpha(51),
+        ]
+    } else if scale == 1. {
+        // These premultiplied grays preserve the panel, address field and
+        // toolbar shades together, including the 51 to 123 transition.
+        [
+            Color32::from_rgba_premultiplied(79, 79, 79, 92),
+            Color32::from_rgba_premultiplied(53, 53, 53, 96),
         ]
     } else {
         [
@@ -28,6 +34,18 @@ pub(super) fn backdrop(scale: f32) -> [Color32; 2] {
             Color32::TRANSPARENT,
         ]
     }
+}
+
+fn dimmed_tones(p: Palette, scale: f32) -> [u8; 3] {
+    let [wash, veil] = backdrop(scale);
+    let tones = if p.dark {
+        [p.canvas, p.field, p.text]
+    } else {
+        // The light address field is white, the same as the terminal.
+        // The other tones behind the curve are the panel and tool strokes.
+        [p.canvas, p.panel, Color32::from_gray(96)]
+    };
+    tones.map(|tone| tone.blend(wash).blend(veil).r())
 }
 
 impl Style {
@@ -44,9 +62,8 @@ impl Style {
             Self::Window => Edge::Plain,
             Self::Outlined => Edge::Outlined,
             Self::Preferences | Self::Sheet => {
-                let dark = ui.visuals().dark_mode;
-                let [wash, veil] = backdrop(ui.ctx().pixels_per_point());
-                Edge::Dimmed(Palette::new(dark).canvas.blend(wash).blend(veil).r())
+                let p = Palette::new(ui.visuals().dark_mode);
+                Edge::Dimmed(dimmed_tones(p, ui.ctx().pixels_per_point()))
             }
         }
     }
@@ -58,9 +75,52 @@ enum Edge {
     Square,
     Plain,
     Title,
-    Dimmed(u8),
-    Grip,
+    Dimmed([u8; 3]),
+    Grip(Option<[u8; 3]>),
     Outlined,
+}
+
+// Model the half-float window surface. The background is attenuated
+// before the compositor adds the covered foreground and quantizes again.
+#[cfg(target_os = "macos")]
+fn composite(ink: u8, alpha: u8, base: u8) -> u16 {
+    use half::f16;
+    let half = |v| f16::from_f32(v).to_f32();
+    let unit = |v: u8| half(f32::from(v) / 255.);
+    let a = unit(alpha);
+    let bg = half(unit(base) * (1. - a));
+    (half(unit(ink) * a + bg) * 255.).round() as u16
+}
+
+#[cfg(not(target_os = "macos"))]
+fn composite(ink: u8, alpha: u8, base: u8) -> u16 {
+    let a = u16::from(alpha);
+    (u16::from(ink) * a + u16::from(base) * (255 - a) + 127) / 255
+}
+
+// The GPU rounds the premultiplied foreground and background separately.
+// Find the closest 8-bit coverage that preserves the canvas, then the
+// adjacent surface and any text behind the curve. Only edge texels need it.
+fn dimmed_pixel(ink: Color32, alpha: u8, tones: [u8; 3]) -> Color32 {
+    if alpha == 0 || alpha == 255 {
+        return ink.gamma_multiply_u8(alpha);
+    }
+    debug_assert!(ink.r() == ink.g() && ink.g() == ink.b());
+    let background = |tone: u8, a: u8| u16::from(tone) * u16::from(255 - a);
+    let target = tones.map(|tone| composite(ink.r(), alpha, tone));
+    // Limit the change in coverage to 6/255.
+    let best = (alpha.saturating_sub(6)..=alpha.saturating_add(6))
+        .filter_map(|a| {
+            let bg = tones.map(|tone| (background(tone, a) + 127) / 255);
+            let value = target[0].checked_sub(bg[0])?;
+            let error = [1, 2].map(|i| (value + bg[i]).abs_diff(target[i]));
+            (value <= u16::from(a)).then_some((error, a.abs_diff(alpha), a, value as u8))
+        })
+        .min();
+    match best {
+        Some((_, _, a, v)) => Color32::from_rgba_premultiplied(v, v, v, a),
+        None => ink.gamma_multiply_u8(alpha),
+    }
 }
 
 // A8 strikes use four row-major quadrants in top-left, top-right,
@@ -93,28 +153,14 @@ fn corner(side: usize, fill: Color32, edge: Edge, right: bool, bottom: bool) -> 
             rim
         } else if edge == Edge::Title {
             title_gloss(fill, side, x, y)
-        } else if edge == Edge::Grip {
+        } else if matches!(edge, Edge::Grip(_)) {
             grip_dot(fill, x * 12 / side, y * 12 / side)
         } else {
             fill
         };
-        image.pixels[i] = if let Edge::Dimmed(base) = edge {
-            // The native sheet rounds its foreground and background once,
-            // together. Subtract the GPU's background term to preserve that
-            // rounding over the panel while retaining actual transparency.
-            let bg = u16::from(base) * u16::from(255 - alpha);
-            let channel = |value| {
-                let mixed = (bg + u16::from(value) * u16::from(alpha) + 127) / 255;
-                (mixed - (bg + 127) / 255) as u8
-            };
-            Color32::from_rgba_premultiplied(
-                channel(ink.r()),
-                channel(ink.g()),
-                channel(ink.b()),
-                alpha,
-            )
-        } else {
-            shadow.blend(ink.gamma_multiply_u8(alpha))
+        image.pixels[i] = match edge {
+            Edge::Dimmed(tones) | Edge::Grip(Some(tones)) => dimmed_pixel(ink, alpha, tones),
+            _ => shadow.blend(ink.gamma_multiply_u8(alpha)),
         };
     }
     image
@@ -296,12 +342,11 @@ pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Sh
     } else {
         Edge::Open
     };
-    let lower_right =
-        if matches!(style, Style::Window | Style::Preferences) && !ui.visuals().dark_mode {
-            Edge::Grip
-        } else {
-            edge
-        };
+    let lower_right = match (ui.visuals().dark_mode, style, edge) {
+        (false, Style::Window, _) => Edge::Grip(None),
+        (false, Style::Preferences, Edge::Dimmed(tones)) => Edge::Grip(Some(tones)),
+        _ => edge,
+    };
     Shape::Vec(vec![
         strip(
             ui,
@@ -511,17 +556,106 @@ mod tests {
     }
 
     #[test]
+    fn standard_density_backdrop_keeps_address_and_tool_edges() {
+        let [wash, veil] = backdrop(1.);
+        for (base, shade) in [(51, 123), (96, 140), (135, 156), (161, 166), (187, 177)] {
+            let tone = Color32::from_gray(base).blend(wash).blend(veil);
+            assert_eq!(tone.r(), shade, "base {base}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn light_sheet_preserves_toolbar_ink_at_standard_density() {
+        let tones = dimmed_tones(Palette::new(false), 1.);
+        for (a, tone, expected) in [(68, 140, 166), (192, 156, 216)] {
+            let pixel = dimmed_pixel(Color32::from_gray(236), a, tones);
+            assert_eq!(Color32::from_gray(tone).blend(pixel).r(), expected);
+        }
+    }
+
+    #[test]
     fn plain_sheet_rounds_after_compositing_over_the_dimmed_panel() {
         let base = Color32::from_gray(113);
-        let cap = corner(12, Color32::from_gray(51), Edge::Dimmed(113), false, false);
+        let cap = corner(
+            12,
+            Color32::from_gray(51),
+            Edge::Dimmed(dimmed_tones(Palette::new(true), 1.)),
+            false,
+            false,
+        );
         assert_eq!(base.blend(cap[(9, 0)]).r(), 58);
         assert_eq!(base.blend(cap[(10, 0)]).r(), 55);
     }
 
     #[test]
+    fn preference_corners_mix_once_over_both_canvas_and_address_field() {
+        for (side, canvas, field) in [(12, 113, 123), (24, 114, 122)] {
+            let tones = dimmed_tones(Palette::new(true), side as f32 / 12.);
+            assert_eq!(tones, [canvas, field, 177]);
+            for (right, bottom) in [(false, false), (true, false), (true, true), (false, true)] {
+                let mask = corner(side, Color32::WHITE, Edge::Plain, right, bottom);
+                let cap = corner(
+                    side,
+                    Color32::from_gray(28),
+                    Edge::Dimmed(tones),
+                    right,
+                    bottom,
+                );
+                for (coverage, pixel) in mask.pixels.iter().zip(&cap.pixels) {
+                    let a = u16::from(coverage.a());
+                    for tone in [canvas, field] {
+                        let expected = if cfg!(target_os = "macos") && a == 141 && tone == 123 {
+                            71 // Half-float rounding at the 1× address field.
+                        } else {
+                            (28 * a + u16::from(tone) * (255 - a) + 127) / 255
+                        };
+                        assert_eq!(
+                            Color32::from_gray(tone).blend(*pixel).r(),
+                            expected as u8,
+                            "side {side}, background {tone}, coverage {a}"
+                        );
+                    }
+                }
+                for row in cap.pixels.chunks(side) {
+                    assert!(row.windows(2).all(|v| v[0].a() <= v[1].a()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn light_corners_retain_compositor_rounding_on_both_window_surfaces() {
+        for (panel, alpha, canvas_value, panel_value) in [
+            (196, 68, 212, 207),
+            (196, 214, 231, 229),
+            (197, 12, 205, 199),
+            (197, 156, 223, 221),
+            (197, 206, 230, 228),
+            (197, 252, 236, 235),
+        ] {
+            let pixel = dimmed_pixel(Color32::from_gray(236), alpha, [204, panel, 122]);
+            for (tone, expected) in [(204, canvas_value), (panel, panel_value)] {
+                assert_eq!(
+                    Color32::from_gray(tone).blend(pixel).r(),
+                    expected,
+                    "coverage {alpha} over {tone}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn resize_grip_is_embossed_inside_the_curve() {
         for scale in [1, 2] {
-            let corner = corner(12 * scale, Color32::from_gray(236), Edge::Grip, true, true);
+            let corner = corner(
+                12 * scale,
+                Color32::from_gray(236),
+                Edge::Grip(None),
+                true,
+                true,
+            );
             assert_eq!(corner[(0, 0)], Color32::TRANSPARENT);
             assert_eq!(corner[(2 * scale, 11 * scale)], Color32::from_gray(186));
             assert_eq!(corner[(2 * scale, 10 * scale)], Color32::from_gray(243));

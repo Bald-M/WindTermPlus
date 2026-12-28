@@ -16,54 +16,50 @@ fn engines(s: &mut Sheet<'_>) {
     let p = s.ui.painter().clone();
     s.caption(0., 17., l.pick("Search &Engines", "搜索引擎"));
     let table = Rect::from_min_size(s.at(0., 31.), vec2(s.width(), 244.));
-    let edge = (s.width() * 0.495).round();
-    let foot = controls::property_table(
+    let hairline = (1. / s.ui.ctx().pixels_per_point()).clamp(0.5, 1.);
+    let (foot, edge) = controls::property_table(
         s,
         table,
-        edge,
         [l.pick("Engine", "引擎"), l.pick("Query URL", "查询网址")],
         true,
     );
     let id = s.ui.make_persistent_id("engine");
     let selected = s.ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-    let rule = if s.p.dark {
-        theme::hex(0x171717)
-    } else {
-        s.p.line
-    };
-    for (i, (provider, name, url)) in [
-        (Engine::Google, "Google", "https://google.com/search?q=%s"),
-        (Engine::Bing, "Bing", "https://bing.com/search?q=%s"),
-        (Engine::Github, "Github", "https://github.com/search?q=%s"),
+    let rule = egui::Color32::from_gray(if s.p.dark { 23 } else { 197 });
+    // These are the original read-only URL templates. Selecting a row
+    // changes only its highlight and never sends a search request.
+    let providers = [
+        (Engine::Google, "Google", "https://google.com/search?q={q}"),
+        (Engine::Bing, "Bing", "https://bing.com/search?q={q}"),
+        (Engine::Github, "Github", "https://github.com/search?q={q}"),
         (
             Engine::Stackoverflow,
             "Stackoverflow",
-            "https://stackoverflow.com/search?q=%s",
+            "http://stackoverflow.com/search?q={q}",
         ),
         (
             Engine::Wikipedia,
             "Wikipedia",
-            "https://en.wikipedia.org/wiki/Special:Search?search=%s",
+            "https://en.wikipedia.org/wiki/{q}",
         ),
         (
             Engine::DuckDuckGo,
             "DuckDuckGo",
-            "https://duckduckgo.com/?q=%s",
+            "https://duckduckgo.com/?q={q}",
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    let rows = providers.len() as f32;
+    for (i, (provider, name, url)) in providers.into_iter().enumerate() {
         let y = 51. + i as f32 * 20.;
         let row = Rect::from_min_size(s.at(1., y), vec2(s.width() - 2., 20.));
         let response = hit(s.ui, row, name);
         if response.clicked() {
             s.ui.data_mut(|d| d.insert_temp(id, i));
         }
-        let bg = if i == selected && s.p.dark {
-            theme::hex(0x2e2e2e)
-        } else if i == selected || response.hovered() {
-            s.p.hover
+        let bg = if response.hovered() {
+            if s.p.dark { s.p.hover } else { s.p.line }
+        } else if i == selected {
+            egui::Color32::from_gray(if s.p.dark { 46 } else { 207 })
         } else {
             s.p.canvas
         };
@@ -74,34 +70,44 @@ fn engines(s: &mut Sheet<'_>) {
                 .with_min_x(table.left() + start)
                 .with_max_x(table.left() + end);
             p.rect_filled(cell, 0., bg);
-            p.rect_filled(
-                Rect::from_min_size(cell.right_top(), vec2(0.5, cell.height() + 0.5)),
-                0.,
-                rule,
-            );
         }
         p.rect_filled(
-            Rect::from_min_size(row.left_bottom(), vec2(row.width() - 1., 0.5)),
+            Rect::from_min_size(row.left_bottom(), vec2(row.width() - 1., hairline)),
             0.,
             rule,
         );
-        provider.paint(s.ui, row.left_center() + vec2(12.5, 0.), bg);
+        provider.paint(s.ui, row.left_center() + vec2(13., 0.), i == selected);
+        let ink = if !s.p.dark && i == selected {
+            egui::Color32::from_gray(68)
+        } else {
+            s.p.text
+        };
         clipped(
             s.ui,
             row.with_min_x(row.left() + 27.)
                 .with_max_x(table.left() + edge),
             name,
             12.,
-            s.p.text,
+            ink,
         );
-        clipped(
-            s.ui,
-            row.with_min_x(table.left() + edge + 6.)
-                .with_max_x(row.right() - 1.),
-            url,
-            12.,
-            s.p.text,
-        );
+        let query = row
+            .with_min_x(table.left() + edge + 6.)
+            .with_max_x(row.right() - 1.);
+        // Elide these ASCII templates in logical columns. Egui rounds
+        // advances differently on the 1x and 2x grids.
+        let columns = ((query.width() - 5.) / theme::UI_ADVANCE) as usize;
+        let short;
+        let label = if url.len() > columns {
+            short = format!("{url:.count$}…", count = columns.saturating_sub(1));
+            &short
+        } else {
+            url
+        };
+        clipped(s.ui, query, label, 12., ink);
+    }
+    for x in [edge, s.width() - 2.] {
+        let line = Rect::from_min_size(s.at(x, 52.), vec2(hairline, 20. * rows - 1. + hairline));
+        p.rect_filled(line, 0., rule);
     }
     s.explain(foot, s.note());
 }

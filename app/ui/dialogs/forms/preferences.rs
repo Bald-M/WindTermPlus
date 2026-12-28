@@ -10,7 +10,7 @@ impl Sheet<'_> {
         // A centered caption in the integral-width rectangle provided by the group box.
         let phase = if name.is_ascii() {
             let n = name.len() as f32;
-            ((n * 7.2).floor() - n * theme::UI_ADVANCE) * 0.5
+            ((n * 7.2).floor() - theme::ui_width(name)) * 0.5
         } else {
             0.
         };

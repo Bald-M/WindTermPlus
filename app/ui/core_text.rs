@@ -12,10 +12,11 @@ use objc2_core_graphics::{
 use objc2_core_text::CTFont;
 use std::ptr::{NonNull, null};
 
-// 97 glyphs at two phases. This grid keeps both axes under the 2048-pixel
+// 97 glyphs and a double-width ligature at two phases, under the 2048-pixel
 // limit, even at 32 pt on a Retina display or with all eight dialog inks.
-const COLS: usize = 28;
+const COLS: usize = 29;
 const ROWS: usize = 7;
+const URL_SLOT: usize = 2 * 97;
 const TINTS: [Color32; 8] = [
     Color32::WHITE,
     Color32::from_gray(187),
@@ -54,7 +55,7 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
     let font = unsafe { CTFont::with_graphics_font(&face, px as f64, null(), None) };
     let cell_height = px * 3 / 2;
     let (width, height) = (px * COLS, cell_height * ROWS);
-    let bgra = glyph_bitmap(width, height, |bitmap| {
+    let mut bgra = glyph_bitmap(width, height, |bitmap| {
         for ch in (' '..='~').chain(['…', '∞']) {
             let mut letter = ch as u16;
             let mut glyph = 0;
@@ -87,6 +88,28 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
         }
         Some(())
     })?;
+    // The UI face joins the two slashes in a URL. The regular terminal
+    // face has no contextual alternates. Keep the two native A8 strikes
+    // in the same atlas so the normal ink and clipping rules apply.
+    if matches!(px, 12 | 24) {
+        const SMALL: usize = 2 * 24 * 18;
+        const PAIR: &[u8; SMALL + 2 * 48 * 36] =
+            include_bytes!("../../assets/fonts/url-slashes.a8");
+        let masks = if px == 12 {
+            &PAIR[..SMALL]
+        } else {
+            &PAIR[SMALL..]
+        };
+        for (phase, mask) in masks.chunks_exact(2 * px * cell_height).enumerate() {
+            let slot = URL_SLOT + phase * 2;
+            let start = slot / COLS * cell_height * width + slot % COLS * px;
+            for (y, line) in mask.chunks_exact(2 * px).enumerate() {
+                for (x, &a) in line.iter().enumerate() {
+                    bgra[4 * (start + y * width + x)] = 255 - a;
+                }
+            }
+        }
+    }
     // Pre-multiply the standard UI inks before compositing. Rounding each
     // component to 8 bits here keeps subpixel edges consistent with Core Text.
     let mut pixels = Vec::with_capacity(width * height * tints(px).len());
@@ -105,12 +128,23 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
         } else {
             None
         };
-        for pixel in bgra.as_chunks::<4>().0 {
-            let a = 255 - pixel[0];
+        // The 256 coverage values repeat across glyphs and phases.
+        let ramp: [Color32; 256] = std::array::from_fn(|alpha| {
+            let a = alpha as u8;
             let mut ink = tint.gamma_multiply_u8(a);
             if let Some(bg) = background {
-                let gpu = bg.gamma_multiply_u8(255 - a).r();
-                let delta = gpu.saturating_sub(super::theme::attenuate(bg.r(), 255 - a));
+                let rounding = |bg: Color32| {
+                    let gpu = bg.gamma_multiply_u8(255 - a).r();
+                    gpu.saturating_sub(super::theme::attenuate(bg.r(), 255 - a))
+                };
+                let mut delta = rounding(bg);
+                if !dark && tint == paper.text {
+                    // The light bands of table headers have different
+                    // rounding boundaries. These corrections preserve white.
+                    for tone in [239, 247] {
+                        delta = delta.max(rounding(Color32::from_gray(tone)));
+                    }
+                }
                 if tint == super::theme::ONE_KEY_INK {
                     // The blue channel is zero. Adjust coverage instead of
                     // subtracting from ink, keeping the dark panel unchanged.
@@ -122,8 +156,14 @@ fn rasterize(px: usize, dark: bool) -> Option<ColorImage> {
                     ink = Color32::from_rgba_premultiplied(v, v, v, a - delta);
                 }
             }
-            pixels.push(ink);
-        }
+            ink
+        });
+        pixels.extend(
+            bgra.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| ramp[255 - pixel[0] as usize]),
+        );
     }
     Some(ColorImage::new([width, height * tints(px).len()], pixels))
 }
@@ -325,25 +365,45 @@ impl NativeText {
         // have independent origins supplied by the fixed column grid.
         let mut pen = origin - left;
         let cell = vec2(px as f32, (px * 3 / 2) as f32) / self.scale;
-        for glyph in &row.glyphs {
+        // Both characters keep their own advance. Anchor the combined
+        // outline on the second slash, as in the contextual substitution.
+        let mut join_next = false;
+        for (index, glyph) in row.glyphs.iter().enumerate() {
             let phase = (pen * 2.).floor() as usize;
             pen += super::theme::glyph_advance(glyph.chr, size) * self.scale;
             if glyph.chr == ' ' {
                 continue;
             }
-            let slot = glyph_index(glyph.chr)? * 2 + phase % 2;
+            if glyph.chr == '/'
+                && size == 12.
+                && index > 0
+                && row.glyphs[index - 1].chr == ':'
+                && row.glyphs.get(index + 1).is_some_and(|g| g.chr == '/')
+            {
+                join_next = true;
+                continue;
+            }
+            let (slot, span, offset) = if std::mem::take(&mut join_next) {
+                (URL_SLOT + (phase % 2) * 2, 2., px)
+            } else {
+                (glyph_index(glyph.chr)? * 2 + phase % 2, 1., px / 6)
+            };
             let uv = Rect::from_min_size(
                 pos2(
                     (slot % COLS) as f32 / COLS as f32,
                     (slot / COLS + tone * ROWS) as f32 / rows,
                 ),
-                vec2(1. / COLS as f32, 1. / rows),
+                vec2(span / COLS as f32, 1. / rows),
             );
             let at = pos2(
-                left + (phase / 2) as f32 - (px / 6) as f32,
+                left + (phase / 2) as f32 - offset as f32,
                 baseline - px as f32,
             ) / self.scale;
-            mesh.add_rect_with_uv(Rect::from_min_size(at, cell), uv, color);
+            mesh.add_rect_with_uv(
+                Rect::from_min_size(at, vec2(cell.x * span, cell.y)),
+                uv,
+                color,
+            );
         }
         Some(mesh)
     }
@@ -423,6 +483,27 @@ fn colored_labels_preblend_over_either_sheet_without_changing_the_glyph() {
 }
 
 #[test]
+fn url_solidus_pair_has_two_native_phases_without_touching_the_infinity_glyph() {
+    for px in [12, 24] {
+        let image = rasterize(px, true).unwrap();
+        let mut counts = [0; 2];
+        for (phase, count) in counts.iter_mut().enumerate() {
+            let start = URL_SLOT + 2 * phase;
+            let x = start % COLS * px;
+            let y = start / COLS * (px * 3 / 2);
+            assert!(x + 2 * px <= image.width());
+            assert!(y + px * 3 / 2 <= ROWS * (px * 3 / 2));
+            for j in y..y + px * 3 / 2 {
+                for i in x..x + 2 * px {
+                    *count += usize::from(image[(i, j)].a() != 0);
+                }
+            }
+        }
+        assert!(counts.iter().all(|&n| n > 2 * px));
+    }
+}
+
+#[test]
 fn the_log_size_and_elided_labels_have_their_own_glyphs() {
     let pixels = rasterize(24, false).unwrap();
     for ch in ['…', '∞'] {
@@ -450,6 +531,26 @@ fn selected_list_ink_tracks_the_background_without_darkening_hints() {
                 expected,
                 "{bg}, {a}"
             );
+        }
+    }
+}
+
+#[test]
+fn table_text_rounds_on_the_header_highlight_as_well_as_the_panel() {
+    for px in [12, 24] {
+        let image = rasterize(px, false).unwrap();
+        let plane = COLS * ROWS * px * (px * 3 / 2);
+        for (mask, ink) in image.pixels[..plane].iter().zip(&image.pixels[2 * plane..]) {
+            let a = mask.a();
+            for bg in [236, 239, 245, 247, 255] {
+                let expected =
+                    super::theme::attenuate(51, a) + super::theme::attenuate(bg, 255 - a);
+                assert_eq!(
+                    Color32::from_gray(bg).blend(*ink).r(),
+                    expected,
+                    "alpha {a} on {bg}"
+                );
+            }
         }
     }
 }

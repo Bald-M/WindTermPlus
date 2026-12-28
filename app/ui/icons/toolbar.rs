@@ -1,7 +1,7 @@
 //! Symbols use one 24-point canvas. Small native strikes retain thin strokes
 //! at 1x and 2x. Other scales are rasterized directly from the outlines.
 use super::*;
-use crate::ui::theme::attenuate;
+use crate::ui::theme::{Palette, attenuate};
 use egui::Vec2;
 use std::f32::consts::{PI, TAU};
 
@@ -501,6 +501,68 @@ fn image(symbol: Symbol, side: usize, ink: Color32, dark: bool) -> egui::ColorIm
     super::tint(super::mask(pen.raster, side), ink)
 }
 
+fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::ColorImage {
+    let disabled = !add && !populated;
+    let ink = if disabled {
+        Color32::from_gray(if dark { 152 } else { 93 })
+    } else {
+        Palette::new(dark).tool_ink()
+    };
+    // The light search list has a heavier 1x sign spanning the full box.
+    if side == 24 && !dark && populated {
+        let mut sign = egui::ColorImage::filled([side; 2], Color32::TRANSPARENT);
+        for i in 0..16 {
+            let alpha = match i {
+                0 => 126,
+                15 => 146,
+                7 | 8 if add => 254,
+                _ => 252,
+            };
+            for k in [10, 11] {
+                sign[(4 + i, k)] = ink.gamma_multiply_u8(alpha);
+                if add {
+                    sign[(k + 1, 18 - i)] = ink.gamma_multiply_u8(alpha);
+                }
+            }
+        }
+        return sign;
+    }
+    // The disabled variant uses the untinted mask in either theme.
+    let mut sign = image(Symbol::Plus, side, ink, dark && !disabled);
+    if !add {
+        // Continue the horizontal stroke through the intersection.
+        let mid = side / 2;
+        for y in 0..side {
+            for x in [mid - 1, mid] {
+                sign[(x, y)] = sign[(mid - 2, y)];
+            }
+        }
+        if dark && disabled {
+            // The disabled dark icon truncates its premultiplied channel.
+            for pixel in &mut sign.pixels {
+                let a = pixel.a();
+                let v = (u16::from(ink.r()) * u16::from(a) / 255) as u8;
+                *pixel = Color32::from_rgba_premultiplied(v, v, v, a);
+            }
+        }
+    }
+    sign
+}
+
+pub(in crate::ui) fn table_sign(ui: &Ui, at: Pos2, add: bool, populated: bool) {
+    let scale = ui.ctx().pixels_per_point();
+    let side = if scale <= 1. { 24 } else { 48 };
+    let dark = ui.visuals().dark_mode;
+    let id = egui::Id::new(("table-sign", add, side, populated, dark));
+    let center = (at * scale).round() / scale;
+    super::bitmap(
+        ui,
+        Rect::from_center_size(center, vec2(24., 24.)),
+        id,
+        || sign_image(side, dark, add, populated),
+    );
+}
+
 pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
     let scale = ui.ctx().pixels_per_point();
     let center = (at * scale).round() / scale;
@@ -513,6 +575,25 @@ pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
         key,
         || image(symbol, side, ink, dark),
     );
+}
+
+#[test]
+fn disabled_table_minus_keeps_a_single_horizontal_stroke_at_both_scales() {
+    for (side, dark, start, end, edge, center) in [
+        (24, true, 8, 15, 76, 89),
+        (24, false, 8, 15, 192, 175),
+        (48, true, 17, 31, 150, 150),
+        (48, false, 17, 31, 96, 96),
+    ] {
+        let minus = sign_image(side, dark, false, false);
+        let bg = Color32::from_gray(if dark { 28 } else { 255 });
+        let row = side / 2 - 2;
+        let tone = |x| bg.blend(minus[(x, row)]).r();
+        assert_eq!(tone(side / 2), center, "side {side}, dark {dark}");
+        assert_eq!(tone(end), edge);
+        assert_ne!(tone(start), bg.r());
+        assert_eq!(minus[(side / 2, row - 1)], Color32::TRANSPARENT);
+    }
 }
 
 #[test]

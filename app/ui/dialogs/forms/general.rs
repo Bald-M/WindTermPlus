@@ -455,16 +455,18 @@ pub(super) fn process(s: &mut Sheet<'_>, form: &mut ConnectionForm, defaults: bo
         true,
     );
     s.caption(0., 224., l.pick("&Environment variables:", "环境变量:"));
-    let env = Rect::from_min_max(s.at(0., 238.), s.at(s.width(), 524.));
+    // The light form starts three points lower. Keep the table footer
+    // aligned with the bottom of the navigation tree in either theme.
+    let bottom = if s.p.dark { 524. } else { 521. };
+    let env = Rect::from_min_max(s.at(0., 238.), s.at(s.width(), bottom));
     controls::property_table(
         s,
         env,
-        (s.width() * 0.495).round(),
         [l.pick("Variable", "变量"), l.pick("Value", "值")],
         false,
     );
     s.explain(
-        Rect::from_min_max(s.at(0., 239.), s.at(s.width(), 524.)),
+        env,
         l.pick("Inherited from the local shell.", "继承本地 Shell 环境。"),
     );
 }
