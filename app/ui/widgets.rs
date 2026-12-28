@@ -78,7 +78,9 @@ fn clipped_label(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32, fa
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
-    ui.painter_at(rect).galley(
+    // Outlines can start slightly before the origin of the text.
+    let clip = rect.with_min_x(rect.left() - 1.);
+    ui.painter_at(clip).galley(
         pos2(rect.left(), rect.center().y - galley.size().y / 2.),
         galley,
         fallback,

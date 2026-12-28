@@ -306,12 +306,13 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         "Roboto Mono".into(),
         FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf")).into(),
     );
+    fonts.font_data.insert(
+        "Fira Code".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/FiraCode-Symbols.ttf")).into(),
+    );
     for family in [Monospace, Proportional] {
-        fonts
-            .families
-            .entry(family)
-            .or_default()
-            .insert(0, "Roboto Mono".into());
+        let names = fonts.families.entry(family).or_default();
+        names.splice(0..0, ["Roboto Mono".into(), "Fira Code".into()]);
     }
     fonts.font_data.insert(
         "Roboto Mono Terminal".into(),
@@ -456,7 +457,7 @@ fn small_differences_in_advance_can_move_the_next_glyph_across_a_pixel() {
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
-fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
+fn native_text_uses_half_pixel_phases_and_shapes_marks() {
     use egui::{Align2, RawInput, Shape, pos2};
     let ctx = egui::Context::default();
     setup(&ctx, Theme::Dark);
@@ -523,5 +524,15 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
         panic!("expected native Chinese glyphs")
     };
     assert_eq!(chinese.vertices.len(), 2 * 4);
-    assert!(matches!(shapes.next(), Some(Shape::Text(t)) if t.galley.text() == "Cafe\u{0301}"));
+    // The mark joins the letter before it: three prepared glyphs and "é".
+    let Some(Shape::Vec(accent)) = shapes.next() else {
+        panic!("expected a composed letter")
+    };
+    let counts = [3, 1].map(|n| n * 4);
+    assert!(
+        accent
+            .iter()
+            .zip(counts)
+            .all(|(shape, count)| matches!(shape, Shape::Mesh(m) if m.vertices.len() == count))
+    );
 }

@@ -246,19 +246,23 @@ done
 
 ### 界面像素核对
 
-在 1× 和 2× 的显示器上分别运行桌面示例，按截图的原始尺寸逐通道比较。先对齐主题、活动标签、焦点和会话标记，再核对圆角。记录截图的色彩配置和是否包含原生窗口阴影。Display P3 与 sRGB 下的蓝色按钮需要转换到同一色彩空间后再比较。原生窗口单独截取时，边缘含透明像素，整窗实拍则包含后方界面的颜色。比较这两类截图时要单独记录透明区域。身份文件一律使用示例路径。
+在 1× 和 2× 的显示器上分别运行桌面示例，用 `WINDTERM_PLUS_TEST_POSITION="x,y"` 指定窗口的起始位置，按截图的原始尺寸逐通道比较。先对齐主题、活动标签、焦点和会话标记，再核对圆角。记录截图的色彩配置和是否包含原生窗口阴影。Display P3 与 sRGB 下的蓝色按钮需要转换到同一色彩空间后再比较。原生窗口单独截取时，边缘含透明像素，整窗实拍则包含后方界面的颜色。比较这两类截图时要单独记录透明区域。身份文件一律使用示例路径。
 
 - `edit-auth.png` 和 `edit-auth-active.png` 分别在主区为空和打开本地标签时展示同一张属性页。检查按钮边框、渐变、快捷键下划线以及四个角的透色。
 - `icon-picker.png` 展示完整图标面板。核对彩色标记、预设图标和选中状态。
 - `protocols` 和 `protocols-light` 在 Shell → Process 页分别保存 `v-process.png`、`white-process.png`。核对空环境变量表的分栏线、加号以及禁用的减号和修改按钮。
 - `engines` 和 `engines-light` 分别在深色和浅色主题下打开搜索引擎列表，依次选中六行，再回到首行。初始画面为 `engines.png` 和 `white-engines.png`。切换后的文件名以 `engine-0.png` 至 `engine-5.png` 表示选中行，浅色文件带 `white-` 前缀。核对表头渐变、图标的半透明边缘、网址中的双斜杠和省略号。此示例不会发送搜索请求。
-- `fonts` 和 `fonts-light` 在 Authentication 页的身份文件框中依次输入一短一长两个示例路径，分别保存获得焦点（`path-focus.png`、`path-long-focus.png`）和失去焦点（`path.png`、`path-long.png`）的画面。`terminal-text.png` 在终端打印中文、框线、字母和数字。核对文字起点、光标、滚动位置和字形。
+- `fonts` 和 `fonts-light` 在 Authentication 页的身份文件框中依次输入一短一长两个示例路径，分别保存获得焦点（`path-focus.png`、`path-long-focus.png`）和失去焦点（`path.png`、`path-long.png`）的画面。`terminal-text.png` 在终端打印中文、框线、字母和数字，`terminal-symbols.png` 打印表情、阿拉伯文、组合符号、箭头和全角字符。核对文字起点、光标、滚动位置和字形。
 - `buttons` 和 `buttons-light` 分别在深色和浅色主题下悬停标题栏按钮，再按住「取消」和「编辑默认设置」并移到按钮外松开。检查关闭与缩放图标、悬停渐变、按下时的实色和松开后保留的焦点边框。随后核对勾选认证方式、切换平台、点击路径输入框和返回 macOS 时的导航选中行、文件选择按钮与输入框描边。
 - `white-general.png`、`white-bell.png` 和 `white-ssh.png` 分别用于检查浅色主题的开关、单选框和展开箭头。`white-logging.png`、`white-ciphers.png` 和 `white-x11.png` 用于核对禁用控件、列表选中行和边缘灰度。`white-preferences-resized.png` 和 `white-resized.png` 展示拖动偏好设置和新建会话窗口右下角后的结果。
 
-应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 上，单行文字通过 Core Text 按原版的规则栅格化：以名义字号绘制再放大，字形按半个设备像素定位。界面文字按字体中每个字形的前进宽度排版，连字符和小写 `f` 比其他 ASCII 字形多一个字体单位。字体缺少的中文、日文、韩文和符号由系统界面字体及其回退列表补全。组合字符、表情和输入法预编辑仍由 egui 处理。新建窗口标题使用系统标题字体。
+应用内嵌 [Roboto Mono Regular 2.002](https://github.com/google/fonts/tree/5338537ef835a3d9ccf8faf386399f13a30605e2/apache/robotomono)（© 2015 Google Inc.），[Apache License 2.0](../assets/fonts/LICENSE.txt) 随 macOS 应用一同打包。在 macOS 上，单行文字通过 Core Text 按原版的规则栅格化：以名义字号绘制再放大，字形按设备像素的几分之一定位。界面文字按字体中每个字形的前进宽度排版，连字符和小写 `f` 比其他 ASCII 字形多一个字体单位。输入法预编辑仍由 egui 处理。新建窗口标题使用系统标题字体。
 
-终端和发送窗口使用另一份字体。[RobotoMono-Terminal.ttf](../assets/fonts/RobotoMono-Terminal.ttf) 由 [terminal_font.py](../tools/terminal_font.py) 从原版附带的 RobotoMono Nerd Font（Roboto Mono 3.000，Nerd Fonts 3.3.0）中提取，包含内嵌常规字体的全部字符以及框线和方块字符，不含图标。许可见 [NerdFonts-LICENSE.txt](../assets/fonts/NerdFonts-LICENSE.txt)。终端始终按固定列宽定位。
+Core Graphics 按字号的 3% 划分像素内的位置。12 到 16.6 设备像素的文字有 3 个位置，到 33.3 为止有 2 个，更大的只有 1 个。原版的 Qt 在字体第一次绘制时确定位置数，之后换到其他倍率的显示器也不再改变。因此在 1× 显示器上启动和从 2× 显示器移过来的窗口，字形边缘略有不同，应用按同样的规则处理。换显示器时只重建字形图像，旧纹理随即释放。比较截图前先确认两边的文字首次绘制在同一倍率的显示器上。
+
+字体缺少的字符依次由 Fira Code、系统界面字体及其回退列表补全。[FiraCode-Symbols.ttf](../assets/fonts/FiraCode-Symbols.ttf) 由 [symbol_font.py](../tools/symbol_font.py) 从原版附带的 Fira Code Retina 1.205 中提取，只含 Roboto Mono 没有的箭头、数学符号等字符，Windows 和 Linux 也使用，许可见 [FiraCode-OFL.txt](../assets/fonts/FiraCode-OFL.txt)。字母与组合符号先合成为一个字符。阿拉伯文、希伯来文、泰文、天城文和表情按整段交给 Core Text 排版，表情保留彩色，不随文字颜色变化。含有应用图标字体或控制字符的文字仍由 egui 绘制。自动换行的文字和多行编辑框遇到组合符号、复杂文字或表情时同样如此，使光标与文字对齐。
+
+终端和发送窗口使用另一份字体。[RobotoMono-Terminal.ttf](../assets/fonts/RobotoMono-Terminal.ttf) 由 [terminal_font.py](../tools/terminal_font.py) 从原版附带的 RobotoMono Nerd Font（Roboto Mono 3.000，Nerd Fonts 3.3.0）中提取，包含内嵌常规字体的全部字符、框线和方块字符，以及几个常见提示符用到的括号，不含图标。许可见 [NerdFonts-LICENSE.txt](../assets/fonts/NerdFonts-LICENSE.txt)。终端始终按固定列宽定位。
 
 单行输入框由 [line_edit.rs](../app/ui/line_edit.rs) 按 `QLineEdit` 的规则滚动、绘制选区和光标，编辑、剪贴板和输入法仍由 egui 负责。
 

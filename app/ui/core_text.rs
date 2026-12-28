@@ -1,5 +1,5 @@
-//! Native, half-pixel-positioned Roboto Mono for macOS. Layout, selection,
-//! accessibility, fallback fonts and the IME remain owned by egui.
+//! Native Roboto Mono for macOS, positioned like Qt does it. Layout, selection,
+//! accessibility and the IME remain owned by egui.
 use eframe::egui::{
     self, Color32, ColorImage, Mesh, Rect, Shape, TextureHandle, TextureOptions,
     epaint::{ImageDelta, TextShape},
@@ -15,12 +15,31 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     ptr::{NonNull, null},
+    sync::Arc,
 };
 
-// 97 glyphs at two phases, under the 2048-pixel limit even at 32 pt on a
+// 97 glyphs at every phase, under the 2048-pixel limit even at 32 pt on a
 // Retina display or with all eight dialog inks.
 const COLS: usize = 30;
-const ROWS: usize = 7;
+fn rows(phases: usize) -> usize {
+    (97 * phases).div_ceil(COLS)
+}
+
+/// Core Graphics draws glyphs of `px` pixels at steps of 3% of their size,
+/// so small text has more distinct positions inside a pixel.
+fn phases(px: f32) -> usize {
+    (100. / (3. * px)).ceil().clamp(1., 5.) as usize
+}
+
+/// The pixel and phase to draw a glyph at. Qt counts the phases when it first
+/// draws a font and rounds down to them ever after, also on other displays:
+/// `steps` is that count and `phases` the one of the current size.
+fn snap(x: f32, steps: usize, phases: usize) -> (usize, usize) {
+    // Positions are 26.6 fixed-point numbers.
+    let x = (x * 64. + 0.01) as usize;
+    let phase = x % 64 / (64 / steps) * phases / steps;
+    (x / 64 + phase / phases, phase % phases)
+}
 const TINTS: [Color32; 8] = [
     Color32::WHITE,
     Color32::from_gray(187),
@@ -50,6 +69,8 @@ fn tints(face: Face, px: usize) -> &'static [Color32] {
 // The terminal of WindTerm has its own release of Roboto Mono, with other outlines.
 const TERMINAL_FONT: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Terminal.ttf");
 const FONT: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf");
+// Named after Roboto Mono by the themes of WindTerm, for the interface and the terminal.
+const SYMBOL_FONT: &[u8] = include_bytes!("../../assets/fonts/FiraCode-Symbols.ttf");
 const LIGATURE_FONT: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Ligatures.ttf");
 
 // In glyph order, after the letters Core Text aligns small sizes with and the
@@ -112,6 +133,11 @@ impl Face {
     }
 }
 
+/// A position well inside the step that Core Graphics rounds down.
+fn middle(phase: usize, phases: usize) -> f64 {
+    (phase as f64 + 0.5) / phases as f64
+}
+
 fn load_font(data: &[u8], size: f32) -> Option<CFRetained<CTFont>> {
     let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(data)))?;
     let face = CGFont::with_data_provider(&provider)?;
@@ -119,7 +145,7 @@ fn load_font(data: &[u8], size: f32) -> Option<CFRetained<CTFont>> {
     Some(unsafe { CTFont::with_graphics_font(&face, size.into(), null(), None) })
 }
 
-// Two samples per glyph. Padding leaves room for descenders and overhangs.
+// One sample per phase. Padding leaves room for descenders and overhangs.
 // Like Qt, scale the drawing and not the font: Core Text rounds the outlines
 // at the nominal size, which shows in the curves.
 fn rasterize(face: Face, scale: f32, dark: bool) -> Option<ColorImage> {
@@ -127,7 +153,8 @@ fn rasterize(face: Face, scale: f32, dark: bool) -> Option<ColorImage> {
     let scale = f64::from(scale);
     let font = face.load()?;
     let cell_height = px * 3 / 2;
-    let (width, height) = (px * COLS, cell_height * ROWS);
+    let phases = phases(face.size * scale as f32);
+    let (width, height) = (px * COLS, cell_height * rows(phases));
     let bgra = glyph_bitmap(width, height, |bitmap| {
         CGContext::scale_ctm(Some(bitmap), scale, scale);
         for ch in (' '..='~').chain(['…', '∞']) {
@@ -139,13 +166,13 @@ fn rasterize(face: Face, scale: f32, dark: bool) -> Option<ColorImage> {
             } {
                 return None;
             }
-            for phase in 0..2 {
-                let index = glyph_index(ch)? * 2 + phase;
+            for phase in 0..phases {
+                let index = glyph_index(ch)? * phases + phase;
                 let x = index % COLS * px + px / 6;
                 let baseline = index / COLS * cell_height + px;
                 CGContext::set_text_position(
                     Some(bitmap),
-                    (x as f64 + phase as f64 * 0.5) / scale,
+                    (x as f64 + middle(phase, phases)) / scale,
                     (height - baseline) as f64 / scale,
                 );
                 let mut origin = CGPoint::ZERO;
@@ -304,7 +331,8 @@ pub(super) fn window_title(label: &str, scale: usize) -> Option<ColorImage> {
 // Retain just the coverage plane for labels which must be composited
 // with a colored surface before the final display-space conversion.
 fn label_alpha(atlas: &ColorImage, px: usize) -> Vec<u8> {
-    atlas.pixels[..atlas.width() * (px * 3 / 2) * ROWS]
+    let planes = tints(Face::UI, px).len();
+    atlas.pixels[..atlas.pixels.len() / planes]
         .iter()
         .map(Color32::a)
         .collect()
@@ -332,10 +360,16 @@ fn row_inks(alpha: &[u8], px: usize) -> ColorImage {
         .iter()
         .flat_map(|ramp| alpha.iter().map(|&a| ramp[a as usize]))
         .collect();
-    ColorImage::new([px * COLS, ROWS * (px * 3 / 2) * 2], pixels)
+    ColorImage::new([px * COLS, alpha.len() / (px * COLS) * 2], pixels)
 }
 
-fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
+fn centered_mask(
+    alpha: &[u8],
+    label: &str,
+    height: usize,
+    width: usize,
+    steps: usize,
+) -> Option<Vec<u8>> {
     if !matches!(height, 24 | 48) {
         return None;
     }
@@ -344,13 +378,14 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
     let px = height / 2;
     let cell_height = px * 3 / 2;
     let scale = px as f32 / 12.;
+    let phases = phases(px as f32);
     let start = (width as f32 - super::theme::ui_width(label) * scale) / 2.;
     if !label.is_ascii()
         || label.is_empty()
         || label.contains('&')
         || !join(&label.chars().collect::<Vec<_>>()).is_empty()
         || start < (px / 6) as f32
-        || alpha.len() != COLS * px * cell_height * ROWS
+        || alpha.len() != COLS * px * cell_height * rows(phases)
     {
         return None;
     }
@@ -358,12 +393,11 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
     let top = (px as f32 * 0.375).round() as usize;
     let mut x = start;
     for (i, ch) in label.chars().enumerate() {
-        let mut phase = (x * 2.).floor() as usize;
-        x += super::theme::glyph_advance(ch, 12.) * scale;
+        let (mut at, mut phase) = snap(x, steps, phases);
         if shortcut && i == 0 {
-            phase &= !1;
+            (at, phase) = (x.floor() as usize, 0);
             let scale = height / 24;
-            let x = (phase / 2) / scale * scale;
+            let x = at / scale * scale;
             let y = 19 * scale;
             result[y * width + x..y * width + x + 7 * scale].fill(if scale == 1 {
                 147
@@ -371,8 +405,9 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
                 255
             });
         }
-        let slot = glyph_index(ch)? * 2 + phase % 2;
-        let left = phase / 2 - px / 6;
+        x += super::theme::glyph_advance(ch, 12.) * scale;
+        let slot = glyph_index(ch)? * phases + phase;
+        let left = at - px / 6;
         let src = (slot / COLS * cell_height * COLS + slot % COLS) * px;
         let n = px.min(width - left);
         for y in 0..cell_height {
@@ -389,7 +424,7 @@ fn centered_mask(alpha: &[u8], label: &str, height: usize, width: usize) -> Opti
     Some(result)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Glyph {
     /// A slot of the prepared atlas.
     Ascii(usize),
@@ -397,6 +432,8 @@ enum Glyph {
     Ligature(usize),
     /// Accents and CJK text, drawn with the font the system falls back to.
     Other(char),
+    /// Emoji, combining marks and joining scripts, shaped by Core Text.
+    Run(Arc<str>, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -417,17 +454,41 @@ type Run = (Vec<(Glyph, f32)>, Vec<f32>);
 
 /// Shape a run in points. Returns each glyph with its origin, and the
 /// position before every character followed by the total advance.
-fn shape(
-    text: &[char],
-    face: Face,
-    ligatures: bool,
-    mut other: impl FnMut(char) -> Option<f32>,
-) -> Option<Run> {
+fn shape(text: &[char], face: Face, ligatures: bool, advances: &mut Advances) -> Option<Run> {
     let joined = if ligatures { join(text) } else { Vec::new() };
     let mut stops = Vec::with_capacity(text.len() + 1);
     let mut glyphs = Vec::with_capacity(text.len());
     let mut pen = 0.;
-    for (i, &ch) in text.iter().enumerate() {
+    let mut i = 0;
+    while let Some(&ch) = text.get(i) {
+        let end = run_end(text, i, |ch| advances.plain(ch, face));
+        if end > i {
+            let run: String = text[i..end].iter().collect();
+            let composed = compose(&run);
+            if composed.chars().all(|ch| advances.plain(ch, face)) {
+                // Spread the original characters over the composed ones.
+                let start = glyphs.len();
+                let mut edges = vec![pen];
+                for ch in composed.chars() {
+                    let glyph = glyph_index(ch).map_or(Glyph::Other(ch), Glyph::Ascii);
+                    glyphs.push((glyph, pen));
+                    pen += match glyph_index(ch) {
+                        Some(_) => face.advance(ch),
+                        None => advances.other(ch, face)?,
+                    };
+                    edges.push(pen);
+                }
+                let count = glyphs.len() - start;
+                stops.extend((0..end - i).map(|n| edges[(n * count).div_ceil(end - i)]));
+            } else {
+                let (offsets, colored) = advances.run(&run, face)?;
+                stops.extend(offsets[..end - i].iter().map(|x| pen + x));
+                glyphs.push((Glyph::Run(run.into(), colored), pen));
+                pen += offsets[end - i];
+            }
+            i = end;
+            continue;
+        }
         stops.push(pen);
         let (glyph, advance) = match joined.get(i) {
             Some(Joined::Blank) => (None, super::theme::advance(1229., face.size)),
@@ -437,11 +498,14 @@ fn shape(
             ),
             _ => match glyph_index(ch) {
                 Some(slot) => ((ch != ' ').then_some(Glyph::Ascii(slot)), face.advance(ch)),
-                None => (Some(Glyph::Other(ch)), other(ch)?),
+                // The original ignores a variation selector it has no use for.
+                None if ch == SELECTOR => (None, 0.),
+                None => (Some(Glyph::Other(ch)), advances.other(ch, face)?),
             },
         };
         glyphs.extend(glyph.map(|glyph| (glyph, pen)));
         pen += advance;
+        i += 1;
     }
     stops.push(pen);
     Some((glyphs, stops))
@@ -468,6 +532,7 @@ fn join(text: &[char]) -> Vec<Joined> {
             let run = at..at + name.len();
             if name.chars().eq(text[run.clone()].iter().copied())
                 && joined[run.clone()].iter().all(|&j| j == Joined::Plain)
+                && !text.get(run.end).is_some_and(|&ch| is_mark(ch))
             {
                 joined[run.clone()].fill(Joined::Blank);
                 joined[run.end - 1] = Joined::Glyph(id);
@@ -480,13 +545,198 @@ fn join(text: &[char]) -> Vec<Joined> {
     joined
 }
 
+const SELECTOR: char = '\u{fe0f}';
+
+fn is_mark(ch: char) -> bool {
+    matches!(ch, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20ff}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+fn is_picture(ch: char) -> bool {
+    matches!(ch, '\u{200d}' | '\u{2300}'..='\u{2bff}' | SELECTOR | '\u{1f000}'..='\u{1faff}'
+        | '\u{e0020}'..='\u{e007f}')
+}
+
+fn is_right_to_left(ch: char) -> bool {
+    matches!(ch, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+}
+
+/// Whether an emoji goes on with the next character.
+fn joins_picture(text: &[char], next: usize) -> bool {
+    let flag = |ch: &char| matches!(ch, '\u{1f1e6}'..='\u{1f1ff}');
+    matches!(text[next], '\u{200d}' | SELECTOR | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}')
+        || text[next - 1] == '\u{200d}'
+        // Flags are pairs of letters.
+        || flag(&text[next]) && text[..next].iter().rev().take_while(|ch| flag(ch)).count() % 2 == 1
+}
+
+/// The left and right edge of a character in a shaped row.
+fn extent(text: &[char], glyphs: &[(Glyph, f32)], stops: &[f32], i: usize) -> (f32, f32) {
+    let backward = |i: usize| text.get(i).is_some_and(|&ch| is_right_to_left(ch));
+    let (start, next) = (stops[i], stops[i + 1]);
+    if !backward(i) && start <= next {
+        // The stop of a backward character is its right edge.
+        let run = glyphs.iter().map(|&(_, pen)| pen).find(|&pen| pen > start);
+        (start, run.filter(|_| backward(i + 1)).unwrap_or(next))
+    } else if backward(i + 1) || text.get(i + 1) == Some(&' ') && backward(i + 2) {
+        (next, start)
+    } else {
+        // The last character ends at the left edge of its run.
+        let pens = glyphs.iter().map(|&(_, pen)| pen);
+        (
+            pens.take_while(|&pen| pen < start).last().unwrap_or(0.),
+            start,
+        )
+    }
+}
+
+/// The end of the characters to shape together from `start` on, or `start`
+/// for a character that has a glyph of its own.
+fn run_end(text: &[char], start: usize, mut plain: impl FnMut(char) -> bool) -> usize {
+    let first = text[start];
+    let marks = |mut end: usize| {
+        while text.get(end).is_some_and(|&ch| is_mark(ch)) {
+            end += 1;
+        }
+        end
+    };
+    if first == SELECTOR || plain(first) {
+        let end = marks(start + 1);
+        return if end > start + 1 { end } else { start };
+    }
+    let mut end = start + 1;
+    while let Some(&ch) = text.get(end) {
+        let spaced = ch == ' '
+            && is_right_to_left(text[end - 1])
+            && text.get(end + 1).is_some_and(|&ch| is_right_to_left(ch));
+        let apart = if is_picture(first) {
+            !joins_picture(text, end)
+        } else {
+            is_picture(ch) || plain(ch)
+        };
+        if !spaced && apart {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// Join letters with their marks where Unicode has one character for both.
+fn compose(text: &str) -> String {
+    use objc2_core_foundation::{CFMutableString, CFString, CFStringNormalizationForm};
+    let source = CFString::from_str(text);
+    let Some(result) = CFMutableString::new_copy(None, 0, Some(&source)) else {
+        return text.to_owned();
+    };
+    // SAFETY: The string is live and mutable, and the form is a valid constant.
+    unsafe { CFMutableString::normalize(Some(&result), CFStringNormalizationForm::C) };
+    result.to_string()
+}
+
+fn shape_run(text: &str, size: f32) -> Option<CFRetained<objc2_core_text::CTLine>> {
+    use objc2_core_foundation::{CFAttributedString, CFDictionary, CFString};
+    use objc2_core_text::{CTFontUIFontType, CTLine, kCTFontAttributeName};
+    let text = CFString::from_str(text);
+    // SAFETY: Core Text retains the attributed string and its font.
+    unsafe {
+        let font = CTFont::new_ui_font_for_language(CTFontUIFontType::System, size.into(), None)?;
+        let attrs = CFDictionary::from_slices(&[kCTFontAttributeName], &[&*font]);
+        let run = CFAttributedString::new(None, Some(&text), Some(attrs.as_opaque()))?;
+        Some(CTLine::with_attributed_string(&run))
+    }
+}
+
+/// Whether a line has colored glyphs, or nothing if a glyph is missing.
+fn is_colored(line: &objc2_core_text::CTLine) -> Option<bool> {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFString};
+    use objc2_core_text::{CTFontSymbolicTraits, CTRun, kCTFontAttributeName};
+    let mut colored = false;
+    // SAFETY: A line holds runs, and the font attribute of a run is a font.
+    unsafe {
+        let runs: CFRetained<CFArray<CTRun>> = CFRetained::cast_unchecked(line.glyph_runs());
+        for run in runs.iter() {
+            let attributes: CFRetained<CFDictionary<CFString, CTFont>> =
+                CFRetained::cast_unchecked(run.attributes());
+            let font = attributes.get(kCTFontAttributeName)?;
+            if font.post_script_name().to_string().contains("LastResort") {
+                return None;
+            }
+            colored |= font
+                .symbolic_traits()
+                .contains(CTFontSymbolicTraits::TraitColorGlyphs);
+        }
+    }
+    Some(colored)
+}
+
+/// Measured offsets of a run and whether it has colors.
+type RunMetrics = (Vec<f32>, bool);
+
+/// Widths measured so far, in points.
+#[derive(Default)]
+struct Advances {
+    chars: HashMap<(char, FaceKey), Option<f32>>,
+    /// The offset of every character, followed by the width of the run.
+    runs: HashMap<(String, u32), Option<RunMetrics>>,
+}
+
+impl Advances {
+    fn other(&mut self, ch: char, face: Face) -> Option<f32> {
+        *self
+            .chars
+            .entry((ch, face.key()))
+            .or_insert_with(|| other_glyph(ch, face).map(|(_, _, advance)| advance))
+    }
+
+    fn plain(&mut self, ch: char, face: Face) -> bool {
+        glyph_index(ch).is_some() || self.other(ch, face).is_some()
+    }
+
+    fn run(&mut self, text: &str, face: Face) -> Option<RunMetrics> {
+        // Icons come from a font of egui, which also places control characters.
+        let foreign =
+            |ch: char| ch.is_control() || matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..);
+        if text.contains(foreign) {
+            return None;
+        }
+        // File names pass through here, so do not keep every one of them.
+        if self.runs.len() > 1024 {
+            self.runs.clear();
+        }
+        self.runs
+            .entry((text.to_owned(), face.size.to_bits()))
+            .or_insert_with(|| {
+                use std::ptr::null_mut;
+                let line = shape_run(text, face.size)?;
+                let colored = is_colored(&line)?;
+                let mut unit = 0;
+                // SAFETY: The line is live, and the optional results are null.
+                unsafe {
+                    let mut offsets: Vec<f32> = text
+                        .chars()
+                        .map(|ch| {
+                            let x = line.offset_for_string_index(unit, null_mut());
+                            unit += ch.len_utf16() as isize;
+                            x as f32
+                        })
+                        .collect();
+                    offsets
+                        .push(line.typographic_bounds(null_mut(), null_mut(), null_mut()) as f32);
+                    Some((offsets, colored))
+                }
+            })
+            .clone()
+    }
+}
+
 /// Scripts with one glyph per character and no reordering. Combining marks,
-/// joining scripts and emoji stay with egui.
+/// joining scripts and emoji are shaped as a run.
 fn stands_alone(ch: char) -> bool {
     matches!(ch,
-        '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{24f}' | '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}'
-        | '\u{1e00}'..='\u{1eff}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}'
-        | '\u{20a0}'..='\u{20bf}' | '\u{2100}'..='\u{27bf}' | '\u{2e80}'..='\u{3029}'
+        '\u{a0}'..='\u{ac}' | '\u{ae}'..='\u{24f}' | '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}'
+        | '\u{1e00}'..='\u{1eff}' | '\u{2010}'..='\u{2027}' | '\u{202f}'..='\u{205f}'
+        | '\u{2070}'..='\u{20bf}' | '\u{2100}'..='\u{2bff}' | '\u{2e80}'..='\u{3029}'
         | '\u{3030}'..='\u{3098}' | '\u{309b}'..='\u{312f}' | '\u{31a0}'..='\u{31ff}'
         | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}'
         | '\u{fe30}'..='\u{fe4f}' | '\u{ff01}'..='\u{ffee}' | '\u{20000}'..='\u{323af}')
@@ -494,8 +744,8 @@ fn stands_alone(ch: char) -> bool {
 
 type Fonts = Vec<CFRetained<CTFont>>;
 
-// Qt completes Roboto Mono with the system font and its cascade, in the order
-// of the user's languages.
+// Qt completes Roboto Mono with Fira Code, then the system font and its cascade,
+// in the order of the user's languages.
 fn load_fallbacks(face: Face) -> Option<Fonts> {
     use objc2_core_foundation::{CFArray, CFLocale};
     use objc2_core_text::{CTFontDescriptor, CTFontUIFontType};
@@ -506,14 +756,17 @@ fn load_fallbacks(face: Face) -> Option<Fonts> {
         let system = CTFont::new_ui_font_for_language(CTFontUIFontType::System, size.into(), None)?;
         let cascade = system.default_cascade_list_for_languages(languages.as_deref())?;
         let cascade: CFRetained<CFArray<CTFontDescriptor>> = CFRetained::cast_unchecked(cascade);
-        let mut fonts = vec![face.load()?, system];
+        let mut fonts = vec![face.load()?, load_font(SYMBOL_FONT, size)?, system];
         if !face.terminal {
             fonts.insert(0, load_font(LIGATURE_FONT, size)?);
         }
+        // Qt prefers Menlo to this copy of Apple Symbols. The list ends with
+        // the font itself.
         fonts.extend(
             cascade
                 .iter()
-                .map(|font| CTFont::with_font_descriptor(&font, size.into(), null())),
+                .map(|font| CTFont::with_font_descriptor(&font, size.into(), null()))
+                .filter(|font| font.post_script_name().to_string() != ".AppleSymbolsFB"),
         );
         Some(fonts)
     }
@@ -615,10 +868,59 @@ impl Page {
         if let Some(cell) = self.cells.get(&key) {
             return Some(*cell);
         }
-        let (glyph, phase, tone) = glyph;
+        let (glyph, phase, tone) = &key.0;
+        let (phase, tone) = (*phase, *tone);
         let size = face.size;
         let px = (size * scale).ceil() as usize;
-        let (font, mut id, inset, width) = match glyph {
+        if let &Glyph::Run(ref text, picture) = glyph {
+            let line = shape_run(text, size)?;
+            // SAFETY: The line is live, and the optional results are null.
+            let advance = unsafe {
+                line.typographic_bounds(
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            let inset = px / 2;
+            let width = advance as f32 * scale;
+            let end = if picture {
+                // The original cuts a color glyph off at its bounds, 1.25 em
+                // after the bearing. Each has the same advance.
+                let bounds = 1.27875 * size * scale;
+                let count = (width / bounds).round().max(1.);
+                (width - width / count + bounds).round() as usize
+            } else {
+                width.ceil() as usize + 1 + inset
+            };
+            let dims = [inset + end, px * 2];
+            if dims[0] > 2048 {
+                return None;
+            }
+            let draw = |bitmap: &CGContext| {
+                let zoom = f64::from(scale);
+                CGContext::scale_ctm(Some(bitmap), zoom, zoom);
+                CGContext::set_text_position(
+                    Some(bitmap),
+                    (inset as f64 + phase as f64 / phases(size * scale) as f64) / zoom,
+                    (dims[1] - page_baseline(px)) as f64 / zoom,
+                );
+                // SAFETY: The retained line and the bitmap are live.
+                unsafe { line.draw(bitmap) };
+            };
+            let pixels = if picture {
+                symbol_bitmap(dims, draw)?.pixels
+            } else {
+                let bgra = glyph_bitmap(dims[0], dims[1], |bitmap| {
+                    draw(bitmap);
+                    Some(())
+                })?;
+                ink(&bgra, face, px, tone, dark)
+            };
+            return self.place(key, dims, inset, pixels, updates);
+        }
+        let (font, mut id, inset, width) = match *glyph {
+            Glyph::Run(..) => return None,
             Glyph::Ligature(index) => {
                 let inset = (LIGATURES[index].len() - 1) * px * 3 / 5 + 2;
                 let id = FIRST_LIGATURE + index as u16;
@@ -647,18 +949,11 @@ impl Page {
         };
         let scale = f64::from(scale);
         let height = px * 2;
-        if self.next[0] + width > self.side {
-            self.next = [0, self.next[1] + self.row];
-            self.row = 0;
-        }
-        if width > self.side || self.next[1] + height > self.side {
-            return None;
-        }
         let bgra = glyph_bitmap(width, height, |bitmap| {
             CGContext::scale_ctm(Some(bitmap), scale, scale);
             CGContext::set_text_position(
                 Some(bitmap),
-                (inset as f64 + phase as f64 * 0.5) / scale,
+                (inset as f64 + middle(phase, phases(size * scale as f32))) / scale,
                 (height - page_baseline(px)) as f64 / scale,
             );
             let mut origin = CGPoint::ZERO;
@@ -673,16 +968,33 @@ impl Page {
             };
             Some(())
         })?;
-        let ramp = match tone {
-            Tone::Ink(tone) => ramp(tints(face, px)[tone], dark),
-            Tone::Row(hovered) => row_ramp(hovered),
-            Tone::Selected => selected_ramp(),
-        };
-        let pixels = bgra.as_chunks::<4>().0;
-        let pixels = pixels.iter().map(|p| ramp[255 - p[0] as usize]).collect();
+        let pixels = ink(&bgra, face, px, tone, dark);
+        self.place(key, [width, height], inset, pixels, updates)
+    }
+
+    fn place(
+        &mut self,
+        key: (GlyphKey, FaceKey),
+        size: [usize; 2],
+        inset: usize,
+        pixels: Vec<Color32>,
+        updates: &mut egui::TexturesDelta,
+    ) -> Option<Cell> {
+        let [width, height] = size;
+        if self.next[0] + width > self.side {
+            self.next = [0, self.next[1] + self.row];
+            self.row = 0;
+        }
+        if width > self.side || self.next[1] + height > self.side {
+            if width > self.side && self.side < 2048 {
+                // Start over with a larger page.
+                self.next[1] = self.side;
+            }
+            return None;
+        }
         let cell = Cell {
             at: self.next,
-            size: [width, height],
+            size,
             inset,
         };
         updates.set.push((
@@ -700,6 +1012,16 @@ impl Page {
     }
 }
 
+fn ink(bgra: &[u8], face: Face, px: usize, tone: Tone, dark: bool) -> Vec<Color32> {
+    let ramp = match tone {
+        Tone::Ink(tone) => ramp(tints(face, px)[tone], dark),
+        Tone::Row(hovered) => row_ramp(hovered),
+        Tone::Selected => selected_ramp(),
+    };
+    let pixels = bgra.as_chunks::<4>().0;
+    pixels.iter().map(|p| ramp[255 - p[0] as usize]).collect()
+}
+
 #[derive(Default)]
 pub(super) struct NativeText {
     scale: f32,
@@ -709,15 +1031,28 @@ pub(super) struct NativeText {
     label_alpha: Vec<u8>,
     highlight: Option<TextureHandle>,
     page: Option<Page>,
-    advances: HashMap<(char, FaceKey), Option<f32>>,
+    advances: Advances,
+    /// The phases of a font where it was first drawn, by face and shaping.
+    steps: HashMap<(FaceKey, bool), usize>,
 }
 
 impl NativeText {
-    pub(super) fn button_mask(&self, label: &str, height: usize, width: usize) -> Option<Vec<u8>> {
+    pub(super) fn button_mask(
+        &mut self,
+        label: &str,
+        height: usize,
+        width: usize,
+    ) -> Option<Vec<u8>> {
         if height as f32 != self.scale * 24. {
             return None;
         }
-        centered_mask(&self.label_alpha, label, height, width)
+        let steps = self.steps(Face::UI, true);
+        centered_mask(&self.label_alpha, label, height, width, steps)
+    }
+
+    fn steps(&mut self, face: Face, shaped: bool) -> usize {
+        let count = phases(face.size * self.scale);
+        *self.steps.entry((face.key(), shaped)).or_insert(count)
     }
 
     /// Caret positions in points for a field drawn with these glyphs.
@@ -727,9 +1062,7 @@ impl NativeText {
         let shaped = font.family == egui::FontFamily::Proportional;
         let face = Face::new(font);
         let text: Vec<char> = galley.rows[0].glyphs.iter().map(|g| g.chr).collect();
-        let advances = &mut self.advances;
-        let other = |ch| other_advance(advances, ch, face);
-        shape(&text, face, shaped, other).map(|(_, stops)| stops)
+        shape(&text, face, shaped, &mut self.advances).map(|(_, stops)| stops)
     }
 
     fn glyphs(&mut self, t: &TextShape, updates: &mut egui::TexturesDelta) -> Option<Shape> {
@@ -740,6 +1073,9 @@ impl NativeText {
         let face = Face::new(&format.font_id);
         let size = face.size;
         let px = (size * self.scale).ceil() as usize;
+        let phases = phases(size * self.scale);
+        let shaped = format.font_id.family == egui::FontFamily::Proportional;
+        let steps = self.steps(face, shaped);
         let atlas = self.atlases.iter().find(|(n, _)| *n == face)?.1.as_ref()?;
         if t.angle != 0.
             || t.opacity_factor != 1.
@@ -778,6 +1114,8 @@ impl NativeText {
             let color = if tone != 0 { Color32::WHITE } else { color };
             (atlas.id(), Tone::Ink(tone), tints.len(), color)
         };
+        let wrap = &t.galley.job.wrap;
+        let wrapped = wrap.max_width.is_finite() && wrap.max_rows != 1;
         let page = self.page.as_mut()?;
         let advances = &mut self.advances;
         let mut shapes = Vec::new();
@@ -795,9 +1133,12 @@ impl NativeText {
                 _ => return None,
             };
             let text: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
-            let shaped = format.font_id.family == egui::FontFamily::Proportional;
-            let (glyphs, stops) =
-                shape(&text, face, shaped, |ch| other_advance(advances, ch, face))?;
+            // The caret of a wrapped text follows the positions of egui.
+            let mut plain = |ch| advances.plain(ch, face);
+            if wrapped && (0..text.len()).any(|i| run_end(&text, i, &mut plain) > i) {
+                return None;
+            }
+            let (glyphs, stops) = shape(&text, face, shaped, advances)?;
             let origin = (t.pos.x + row.pos.x) * self.scale;
             let left = origin.floor();
             let middle = t.pos.y + row.pos.y + row.size.y * 0.5;
@@ -807,13 +1148,16 @@ impl NativeText {
                 // Find the characters covered by egui's own positions, then
                 // place the edges where the native run puts them. Qt widens
                 // the highlight to whole points.
-                let edge = |x: f32| {
-                    let i = row.glyphs.partition_point(|g| g.pos.x < x - 0.01);
-                    let past = (x - row.size.x).max(0.);
-                    t.pos.x + row.pos.x + stops[i] + past
-                };
-                let from = edge(selection.left()).floor() * self.scale;
-                let to = edge(selection.right()).ceil() * self.scale;
+                let index = |x: f32| row.glyphs.partition_point(|g| g.pos.x < x - 0.01);
+                let (first, last) = (index(selection.left()), index(selection.right()));
+                let (left, right) = (first..last)
+                    .map(|i| extent(&text, &glyphs, &stops, i))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                    .unwrap_or((stops[first], stops[last]));
+                let past = (selection.right() - row.size.x).max(0.);
+                let origin = t.pos.x + row.pos.x;
+                let from = ((origin + left).floor() * self.scale).round();
+                let to = ((origin + right + past).ceil() * self.scale).round();
                 let ink = mesh.vertices[range]
                     .iter()
                     .map(|v| v.color)
@@ -840,9 +1184,12 @@ impl NativeText {
             // Round the drawing position, never the pen itself. Terminal cells
             // have independent origins supplied by the fixed column grid.
             for (glyph, pen) in glyphs {
-                let phase = ((origin - left + pen * self.scale) * 2.).floor() as usize;
+                let (at, phase) = snap(origin - left + pen * self.scale, steps, phases);
                 for &(from, to, color) in &spans {
-                    let (texture, tone, planes, tint) = plane(color);
+                    let (texture, tone, planes, mut tint) = plane(color);
+                    if matches!(glyph, Glyph::Run(_, true)) {
+                        tint = Color32::from_white_alpha(color.a());
+                    }
                     let prepared_plane = match tone {
                         Tone::Ink(tone) => Some(tone),
                         Tone::Row(hovered) => Some(usize::from(hovered)),
@@ -852,20 +1199,23 @@ impl NativeText {
                         glyph
                         && let Some(plane) = prepared_plane
                     {
-                        let slot = index * 2 + phase % 2;
+                        let slot = index * phases + phase;
                         prepared.texture_id = texture;
                         let cell = [px, px * 3 / 2];
                         (
                             &mut prepared,
-                            [slot % COLS * px, (slot / COLS + plane * ROWS) * cell[1]],
+                            [
+                                slot % COLS * px,
+                                (slot / COLS + plane * rows(phases)) * cell[1],
+                            ],
                             cell,
                             px / 6,
                             px,
-                            vec2((COLS * px) as f32, (ROWS * planes * cell[1]) as f32),
+                            vec2((COLS * px) as f32, (rows(phases) * planes * cell[1]) as f32),
                         )
                     } else {
                         let cell = page.cell(
-                            (glyph, phase % 2, tone),
+                            (glyph.clone(), phase, tone),
                             face,
                             self.scale,
                             self.dark,
@@ -881,7 +1231,7 @@ impl NativeText {
                             sheet,
                         )
                     };
-                    let x = left + (phase / 2) as f32 - inset as f32;
+                    let x = left + at as f32 - inset as f32;
                     let (from, to) = (from.max(x), to.min(x + size[0] as f32));
                     if from >= to {
                         continue;
@@ -914,16 +1264,6 @@ impl NativeText {
             Shape::Vec(shapes)
         })
     }
-}
-
-fn other_advance(
-    advances: &mut HashMap<(char, FaceKey), Option<f32>>,
-    ch: char,
-    face: Face,
-) -> Option<f32> {
-    *advances
-        .entry((ch, face.key()))
-        .or_insert_with(|| other_glyph(ch, face).map(|(_, _, advance)| advance))
 }
 
 impl egui::Plugin for NativeText {
@@ -1006,9 +1346,8 @@ fn colored_labels_preblend_over_either_sheet_without_changing_the_glyph() {
     let orange = Color32::from_rgb(255, 140, 0);
     for px in [12, 24] {
         let image = rasterize(Face::UI, px as f32 / 12., false).unwrap();
-        let plane = image.width() * ROWS * (px * 3 / 2);
+        let plane = image.pixels.len() / 8;
         assert!(image.width() <= 2048 && image.height() <= 2048);
-        assert!(image.height() >= ROWS * (px * 3 / 2) * 8);
         for i in 0..plane {
             let alpha = image.pixels[i].a();
             let ink = image.pixels[7 * plane + i];
@@ -1033,7 +1372,7 @@ fn the_log_size_and_elided_labels_have_their_own_glyphs() {
         let i = glyph_index(ch).unwrap();
         assert!(i > glyph_index('~').unwrap());
         for slot in [i * 2, i * 2 + 1] {
-            assert!(slot < ROWS * COLS);
+            assert!(slot < rows(2) * COLS);
             let (x, y) = (slot % COLS * 24, slot / COLS * 36);
             assert!((y..y + 36).any(|j| (x..x + 24).any(|k| pixels[(k, j)].a() != 0)));
         }
@@ -1077,7 +1416,7 @@ fn highlighted_text_preserves_the_glyph_mask_for_the_row_color() {
         // Alpha 47 must yield 170 on a focused row. Reusing the panel's
         // preblended ink gives 169, and tinting a white mask loses precision.
         assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
-        assert_eq!(image.size, [px * COLS, px * 3 * ROWS]);
+        assert_eq!(image.size, [px * COLS, px * 3 * rows(phases(px as f32))]);
         let glyphs = rasterize(Face::UI, px as f32 / 12., false).unwrap();
         let (active, hover) = image.pixels.split_at(image.pixels.len() / 2);
         for ((mask, pixel), hovered) in glyphs.pixels.iter().zip(active).zip(hover) {
@@ -1095,7 +1434,7 @@ fn highlighted_text_preserves_the_glyph_mask_for_the_row_color() {
 
 #[test]
 fn selected_list_ink_tracks_the_background_without_darkening_hints() {
-    let plane = COLS * ROWS * 24 * 36;
+    let plane = COLS * rows(2) * 24 * 36;
     for (dark, bg) in [
         (false, 223),
         (false, 236),
@@ -1120,7 +1459,7 @@ fn selected_list_ink_tracks_the_background_without_darkening_hints() {
 fn table_text_rounds_on_the_header_highlight_as_well_as_the_panel() {
     for px in [12, 24] {
         let image = rasterize(Face::UI, px as f32 / 12., false).unwrap();
-        let plane = COLS * ROWS * px * (px * 3 / 2);
+        let plane = COLS * rows(phases(px as f32)) * px * (px * 3 / 2);
         for (mask, ink) in image.pixels[..plane].iter().zip(&image.pixels[2 * plane..]) {
             let a = mask.a();
             for bg in [220, 236, 239, 241, 245, 247, 255] {
@@ -1139,7 +1478,7 @@ fn table_text_rounds_on_the_header_highlight_as_well_as_the_panel() {
 #[test]
 fn light_ink_rounds_correctly_on_the_panel_and_on_white_paper() {
     let image = rasterize(Face::UI, 2., false).unwrap();
-    let plane = COLS * ROWS * 24 * 36;
+    let plane = COLS * rows(2) * 24 * 36;
     let i = image.pixels[..plane]
         .iter()
         .position(|p| p.a() == 47)
@@ -1159,14 +1498,14 @@ fn light_ink_rounds_correctly_on_the_panel_and_on_white_paper() {
 fn centered_label_uses_the_native_half_pixel_phase() {
     let atlas = rasterize(Face::UI, 2., true).unwrap();
     let alpha = label_alpha(&atlas, 24);
-    let mask = centered_mask(&alpha, "Save", 48, 80).unwrap();
+    let mask = centered_mask(&alpha, "Save", 48, 80, 2).unwrap();
     assert!(mask[..15 * 80].iter().all(|&a| a == 0));
     assert!(mask[15 * 80..16 * 80].iter().any(|&a| a != 0));
     assert!(mask[33 * 80..34 * 80].iter().any(|&a| a != 0));
     assert!(mask[34 * 80..].iter().all(|&a| a == 0));
-    assert!(centered_mask(&alpha, "保存", 48, 80).is_none());
-    assert!(centered_mask(&alpha, "too wide", 48, 8).is_none());
-    let view = centered_mask(&alpha, "&View", 48, 80).unwrap();
+    assert!(centered_mask(&alpha, "保存", 48, 80, 2).is_none());
+    assert!(centered_mask(&alpha, "too wide", 48, 8, 2).is_none());
+    let view = centered_mask(&alpha, "&View", 48, 80, 2).unwrap();
     assert_eq!(
         view[38 * 80..39 * 80].iter().filter(|&&a| a == 255).count(),
         14
@@ -1238,7 +1577,7 @@ pub(super) fn emoji(ch: char, scale: usize) -> Option<ColorImage> {
     if glyphs[0] == 0 {
         return None;
     }
-    symbol_bitmap(24 * scale, |bitmap| {
+    symbol_bitmap([24 * scale; 2], |bitmap| {
         // The status glyph has a 14.5-point advance. Mask the fractional
         // overhang before uploading so it cannot bleed into the label.
         let limit = (4 * scale + 29 * scale / 2) as f64;
@@ -1339,7 +1678,7 @@ pub(super) fn file_symbol(file: Option<(&str, bool)>, scale: usize) -> Option<Co
             .or_else(|| artwork.CGImageForProposedRect_context_hints(&mut proposed, None, None))?
     };
     let destination = CGRect::new(CGPoint::ZERO, CGSize::new(side as f64, side as f64));
-    let image = symbol_bitmap(side, |canvas| {
+    let image = symbol_bitmap([side; 2], |canvas| {
         CGContext::draw_image(Some(canvas), destination, Some(&icon));
     })?;
     let image = if document {
@@ -1364,8 +1703,8 @@ pub(super) fn file_symbol(file: Option<(&str, bool)>, scale: usize) -> Option<Co
     Some(image)
 }
 
-fn symbol_bitmap(side: usize, draw: impl FnOnce(&CGContext)) -> Option<ColorImage> {
-    let mut pixels = vec![0u8; side * side * 4];
+fn symbol_bitmap([width, height]: [usize; 2], draw: impl FnOnce(&CGContext)) -> Option<ColorImage> {
+    let mut pixels = vec![0u8; width * height * 4];
     let flags = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
     {
         // SAFETY: The context uses a valid sRGB color space and a four-byte
@@ -1374,10 +1713,10 @@ fn symbol_bitmap(side: usize, draw: impl FnOnce(&CGContext)) -> Option<ColorImag
             let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB))?;
             CGBitmapContextCreate(
                 pixels.as_mut_ptr().cast(),
-                side,
-                side,
+                width,
+                height,
                 8,
-                4 * side,
+                4 * width,
                 Some(&space),
                 flags,
             )?
@@ -1385,7 +1724,7 @@ fn symbol_bitmap(side: usize, draw: impl FnOnce(&CGContext)) -> Option<ColorImag
         draw(&bitmap);
     }
     Some(ColorImage::new(
-        [side; 2],
+        [width, height],
         pixels
             .as_chunks::<4>()
             .0
@@ -1432,7 +1771,12 @@ fn every_ligature_has_its_glyph_in_the_bundled_font() {
 #[test]
 fn fields_and_the_terminal_draw_no_ligatures() {
     let text: Vec<char> = "a//b".chars().collect();
-    let count = |ligatures| shape(&text, Face::UI, ligatures, |_| None).unwrap().0.len();
+    let count = |ligatures| {
+        shape(&text, Face::UI, ligatures, &mut Advances::default())
+            .unwrap()
+            .0
+            .len()
+    };
     assert_eq!([count(true), count(false)], [3, 4]);
 }
 
@@ -1448,7 +1792,7 @@ fn the_terminal_has_its_own_outlines_and_box_drawing() {
     };
     let draw = |face| rasterize(face, 2., false).unwrap().pixels;
     // The two faces prepare a different number of inks. The first is white.
-    let plane = COLS * ROWS * 26 * 39;
+    let plane = COLS * rows(2) * 26 * 39;
     assert_ne!(draw(terminal)[..plane], draw(interface)[..plane]);
     // A fallback font would not fit the column.
     let (_, _, advance) = other_glyph('│', terminal).unwrap();
@@ -1456,9 +1800,287 @@ fn the_terminal_has_its_own_outlines_and_box_drawing() {
 }
 
 #[test]
-fn fallback_covers_chinese_but_leaves_emoji_and_marks_to_egui() {
+fn fallback_covers_chinese_but_leaves_emoji_and_marks_to_runs() {
     assert!(other_glyph('中', Face::UI).is_some());
     assert!(other_glyph('é', Face::UI).is_some());
+    assert!(other_glyph('⁴', Face::UI).is_some());
+    assert!(other_glyph('⠋', Face::UI).is_some());
+    assert!(other_glyph('⬛', Face::UI).is_some());
     assert!(other_glyph('\u{301}', Face::UI).is_none());
     assert!(other_glyph('🔒', Face::UI).is_none());
+}
+
+#[test]
+fn symbols_come_from_fira_code_before_the_system_font() {
+    let terminal = Face {
+        size: 13.,
+        terminal: true,
+    };
+    // SAFETY: The fonts are live.
+    let glyphs = |font: &CTFont| unsafe { font.glyph_count() };
+    for face in [Face::UI, terminal] {
+        let fira = load_font(SYMBOL_FONT, face.size).unwrap();
+        for ch in "→↑✓".chars() {
+            let (font, _, _) = other_glyph(ch, face).unwrap();
+            assert_eq!(glyphs(&font), glyphs(&fira), "{ch}");
+        }
+    }
+}
+
+#[test]
+fn bundled_fonts_place_outlines_by_their_side_bearings() {
+    // Subsetting can clear this flag, and Core Text then moves some glyphs.
+    for font in [TERMINAL_FONT, SYMBOL_FONT] {
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let head = font[12..]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .take(tables)
+            .find(|table| table.starts_with(b"head"))
+            .unwrap();
+        let at = u32::from_be_bytes(head[8..12].try_into().unwrap()) as usize;
+        assert_ne!(font[at + 17] & 2, 0);
+    }
+}
+
+#[test]
+fn small_text_has_more_phases() {
+    assert_eq!(
+        [6., 9., 12., 16.6, 16.7, 24., 33.3, 33.4, 64.].map(phases),
+        [5, 4, 3, 3, 2, 2, 2, 1, 1]
+    );
+    // Every plane of every size fits the texture that all adapters support.
+    for tenths in 80..=640 {
+        let px = tenths as f32 / 10.;
+        let cells = px.ceil() as usize;
+        for terminal in [false, true] {
+            let inks = tints(Face { size: px, terminal }, cells).len();
+            assert!(cells * COLS <= 2048 && rows(phases(px)) * (cells * 3 / 2) * inks <= 2048);
+        }
+    }
+}
+
+#[test]
+fn positions_round_down_to_the_phases_of_the_first_display() {
+    // First drawn at 1x, where 12-point text has three phases.
+    assert_eq!(snap(5.32, 3, 3), (5, 0));
+    assert_eq!(snap(5.33, 3, 3), (5, 1));
+    assert_eq!(snap(5.66, 3, 3), (5, 2));
+    // The last 26.6 step is past the last third.
+    assert_eq!(snap(5.99, 3, 3), (6, 0));
+    // Moved from a display at 2x, only the two halves are left.
+    assert_eq!(snap(5.49, 2, 3), (5, 0));
+    assert_eq!(snap(5.5, 2, 3), (5, 1));
+    assert_eq!(snap(5.99, 2, 3), (5, 1));
+    // And the other way round.
+    assert_eq!(snap(5.34, 3, 2), (5, 0));
+    assert_eq!(snap(5.66, 3, 2), (5, 1));
+}
+
+/// The output of a frame at `scale` that draws one label at (33, 46).
+#[cfg(test)]
+fn draw(ctx: &egui::Context, scale: f32, label: &str, color: Color32) -> egui::FullOutput {
+    let mut raw = egui::RawInput::default();
+    raw.viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .native_pixels_per_point = Some(scale);
+    ctx.run(raw, |ctx| {
+        ctx.debug_painter().text(
+            pos2(33., 46.),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.),
+            color,
+        );
+    })
+}
+
+#[test]
+fn moving_to_another_display_draws_new_glyphs_at_the_first_positions() {
+    let color = Color32::from_gray(187);
+    // The last letter starts 35.9375 points after the first.
+    let show = |ctx: &egui::Context, scale: f32| {
+        let output = draw(ctx, scale, "xxxxxA", color);
+        let Shape::Mesh(mesh) = &output.shapes[0].shape else {
+            panic!("expected native glyphs")
+        };
+        let [first, last] = [0, 5].map(|n| mesh.vertices[n * 4]);
+        ((last.pos.x - first.pos.x) * scale, last.uv, mesh.texture_id)
+    };
+    let new = || {
+        let ctx = egui::Context::default();
+        super::theme::setup(&ctx, crate::settings::Theme::Dark);
+        ctx
+    };
+    let (cold, moved) = (new(), new());
+    let first = show(&cold, 1.);
+    show(&moved, 2.);
+    let second = show(&moved, 1.);
+    // The same pixel with another image: two thirds against one half.
+    assert_eq!([first.0, second.0], [35., 35.]);
+    assert_ne!(first.1, second.1);
+    // Both displays have sharp glyphs of their own, and moving back repeats
+    // the first picture.
+    let large = show(&cold, 2.);
+    assert_ne!(large.2, first.2);
+    let back = show(&cold, 1.);
+    assert_eq!((back.0, back.1), (first.0, first.1));
+}
+
+#[test]
+fn a_display_change_frees_the_textures_of_the_old_scale() {
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    let bytes = |scale| {
+        // Freed textures leave at the end of the next frame.
+        for _ in 0..2 {
+            draw(&ctx, scale, "Session 中 😀", Color32::WHITE);
+        }
+        ctx.tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, meta)| meta.name.starts_with("Roboto Mono"))
+            .map(|(_, meta)| meta.bytes_used())
+            .sum::<usize>()
+    };
+    let first = [bytes(1.), bytes(2.)];
+    for _ in 0..3 {
+        assert_eq!([bytes(1.), bytes(2.)], first);
+    }
+}
+
+#[test]
+fn marks_scripts_and_emoji_are_shaped_as_runs() {
+    let mut advances = Advances::default();
+    let mut runs = |text: &str| {
+        let text: Vec<char> = text.chars().collect();
+        let (glyphs, stops) = shape(&text, Face::UI, false, &mut advances).unwrap();
+        // Every character keeps a caret position of its own.
+        assert_eq!(stops.len(), text.len() + 1);
+        assert!(stops.is_sorted() || text.contains(&'\u{645}'));
+        glyphs
+            .into_iter()
+            .map(|(glyph, _)| match glyph {
+                Glyph::Run(text, _) => text.to_string(),
+                Glyph::Other(ch) => ch.to_string(),
+                _ => ".".into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    // Letters with marks become the one character for both.
+    assert_eq!(runs("Cafe\u{301}x"), [".", ".", ".", "é", "."]);
+    assert_eq!(runs("\u{1112}\u{1161}\u{11ab}"), ["한"]);
+    // An Arabic phrase is one run, with its space but without those around it.
+    let arabic = "\u{645}\u{631} \u{645}\u{631}";
+    assert_eq!(runs(&format!("a{arabic}b")), [".", arabic, "."]);
+    // So is a family, but not the text beside it.
+    let family = "👨\u{200d}👩\u{200d}👧";
+    assert_eq!(runs(&format!("中{family}中")), ["中", family, "中"]);
+}
+
+#[test]
+fn emoji_keep_their_colors_whatever_the_ink() {
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    let output = draw(&ctx, 2., "😀", Color32::from_gray(187));
+    let Shape::Mesh(mesh) = &output.shapes[0].shape else {
+        panic!("expected a picture")
+    };
+    assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
+    let colorful = output.textures_delta.set.iter().any(|(id, delta)| {
+        let egui::ImageData::Color(image) = &delta.image;
+        *id == mesh.texture_id
+            && delta.pos.is_some()
+            && image
+                .pixels
+                .iter()
+                .any(|p| p.a() == 255 && p.r() > p.b() + 80)
+    });
+    assert!(colorful);
+}
+
+#[test]
+fn icons_and_control_characters_stay_with_egui() {
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    for label in ["\u{e4e0} 高风险", "\u{f115}", "a\tb"] {
+        let output = draw(&ctx, 2., label, Color32::WHITE);
+        assert!(
+            matches!(&output.shapes[0].shape, Shape::Text(_)),
+            "{label:?}"
+        );
+    }
+}
+
+#[test]
+fn symbols_without_colors_take_the_ink() {
+    let mut advances = Advances::default();
+    let mut colored = |text: &str| advances.run(text, Face::UI).unwrap().1;
+    assert!(colored("😀"));
+    assert!(!colored("\u{2b22}"));
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    let output = draw(&ctx, 2., "\u{2b22}", Color32::from_gray(187));
+    let brightest = output.textures_delta.set.iter().filter_map(|(_, delta)| {
+        let egui::ImageData::Color(image) = &delta.image;
+        delta.pos?;
+        image.pixels.iter().map(|p| p.r()).max()
+    });
+    assert_eq!(brightest.max(), Some(187));
+}
+
+#[test]
+fn right_to_left_selection_covers_the_selected_characters() {
+    let text: Vec<char> = "a\u{645}\u{631}\u{62d}b".chars().collect();
+    let (glyphs, stops) = shape(&text, Face::UI, false, &mut Advances::default()).unwrap();
+    let extents: Vec<_> = (0..5).map(|i| extent(&text, &glyphs, &stops, i)).collect();
+    assert!(extents.iter().all(|(left, right)| left < right));
+    // The Arabic letters fill the space between "a" and "b", from the right.
+    assert_eq!(extents[1].1, extents[4].0);
+    assert_eq!(extents[2].1, extents[1].0);
+    assert_eq!(extents[3], (extents[0].1, extents[2].0));
+}
+
+#[test]
+fn wrapped_text_keeps_runs_where_its_caret_is() {
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    let is_text = |text: &str| {
+        let mut text = text.to_owned();
+        let mut raw = egui::RawInput::default();
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(2.);
+        let output = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut text).frame(false));
+            });
+        });
+        output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(_)))
+    };
+    assert!(is_text("😀😀x"));
+    assert!(is_text("e\u{301}x"));
+    assert!(!is_text("echo 中文 é"));
+}
+
+#[test]
+fn a_ligature_leaves_its_characters_to_a_following_mark() {
+    let joined = join(&['=', '=', '\u{338}']);
+    assert!(joined.iter().all(|&j| j == Joined::Plain));
+}
+
+#[test]
+fn a_wide_run_moves_to_a_larger_page() {
+    let ctx = egui::Context::default();
+    super::theme::setup(&ctx, crate::settings::Theme::Dark);
+    let text = "\u{645}\u{631}\u{62d}\u{628}\u{627} ".repeat(25);
+    draw(&ctx, 2., text.trim(), Color32::WHITE);
+    let output = draw(&ctx, 2., text.trim(), Color32::WHITE);
+    assert!(matches!(&output.shapes[0].shape, Shape::Mesh(_)));
 }
