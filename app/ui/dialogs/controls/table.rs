@@ -9,7 +9,7 @@ pub(in crate::ui::dialogs) fn property_table(
 ) -> (Rect, f32) {
     let p = s.ui.painter();
     // Leave one point for each outer border and the recessed divider.
-    let edge = ((table.width() - 3.) * 0.5).floor();
+    let edge = ((table.width() - 3.) * 0.5).round();
     let head = table.with_max_y(table.top() + 21.);
     let foot = table.with_min_y(table.bottom() - 20.);
     p.rect_filled(table, 0., s.p.canvas);

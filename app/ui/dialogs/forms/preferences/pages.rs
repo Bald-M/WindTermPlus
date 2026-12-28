@@ -29,7 +29,7 @@ fn security(s: &mut Sheet<'_>) {
     s.group_box(l.pick("Login Wizard", "登录向导"), 104., 192.);
     s.caption(
         12.,
-        142.5,
+        l.at(142.5, 143.),
         l.pick("&Username echo mode:", "用户名回显模式:(&U)"),
     );
     let r = s.pref(12., 157.);

@@ -580,7 +580,7 @@ impl TerminalApp {
                     lang.pick("Connect", "连接")
                 };
                 let submit = if ready {
-                    controls::preference_button(ui, p, right, action).clicked() || enter
+                    controls::button(ui, p, right, action, true, true).clicked() || enter
                 } else {
                     controls::button(ui, p, right, action, true, false);
                     false
@@ -658,7 +658,7 @@ impl TerminalApp {
                 } else {
                     lang.pick("Close", "关闭")
                 };
-                let submit = controls::preference_button(ui, p, button, name).clicked();
+                let submit = controls::button(ui, p, button, name, true, true).clicked();
                 if (!changed && submit)
                     || (changed
                         && controls::button(

@@ -58,10 +58,6 @@ pub(super) fn button(
     styled_button(ui, p, r, name, style, enabled)
 }
 
-pub(super) fn preference_button(ui: &mut Ui, p: Palette, r: Rect, name: &str) -> Response {
-    styled_button(ui, p, r, name, bevel::Style::Preference, true)
-}
-
 fn styled_button(
     ui: &mut Ui,
     p: Palette,
@@ -86,7 +82,7 @@ fn styled_button(
         bevel::Style::Pressed
     } else {
         let style = if enabled && style == bevel::Style::Normal && response.has_focus() {
-            bevel::Style::Preference
+            bevel::Style::Default
         } else {
             style
         };

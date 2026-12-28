@@ -26,9 +26,10 @@ impl Sheet<'_> {
             let width = name.len() as f32 * 7.2 - 0.02 * name.matches(' ').count() as f32;
             (width.floor() - theme::ui_width(name)) * 0.5
         } else {
-            0.
+            // A Chinese character advances 11.5 points.
+            -0.25 * (name.chars().count() % 2) as f32
         };
-        let middle = if name.is_ascii() { 10. } else { 9.5 };
+        let middle = if name.is_ascii() { 10. } else { 9. };
         self.caption(4. + phase, y + middle, name);
         let r = Rect::from_min_max(self.at(1., y + 20.), self.at(self.width(), end));
         group::paint(self.ui, r, self.p.dark);

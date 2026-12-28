@@ -66,7 +66,7 @@ impl TerminalApp {
                 ]
             });
         let field_width = |ui: &Ui, field: &String| (label_width(ui, field) + 22.).ceil();
-        let date = chrono::Local::now().format("%Y/%-m/%-d %H:%M").to_string();
+        let date = chrono::Local::now().format("%Y/%-m/%-d %-H:%M").to_string();
         let english = lang == crate::Language::English;
         // In a narrow window the margin, the date and the link give way
         // before the fields do.

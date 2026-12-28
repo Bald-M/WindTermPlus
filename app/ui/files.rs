@@ -271,16 +271,11 @@ impl TerminalApp {
             let input = edit.with_max_x(edit.right() - 24.);
             // A path that fits starts further in than one scrolled to its end.
             let fits = files.path.width() as f32 * theme::UI_ADVANCE < input.width();
-            let cut = if ui.ctx().pixels_per_point() == 1. {
-                1.
-            } else {
-                0.
-            };
             let input = input.translate(match (focused || fits, p.dark) {
                 (true, true) => vec2(2., 2.),
                 (true, false) => vec2(1., 5.),
-                (false, true) => vec2(-0.9 - cut, 2.),
-                (false, false) => vec2(-0.65 - cut, 5.),
+                (false, true) => vec2(-0.9, 2.),
+                (false, false) => vec2(-0.65, 5.),
             });
             let mut short = String::new();
             if !focused {

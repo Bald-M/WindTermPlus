@@ -10,8 +10,6 @@ pub(super) enum Style {
     Disabled,
     Default,
     DefaultHover,
-    Preference,
-    PreferenceHover,
 }
 
 impl Style {
@@ -19,22 +17,13 @@ impl Style {
         match self {
             Self::Normal => Self::Hover,
             Self::Default => Self::DefaultHover,
-            Self::Preference => Self::PreferenceHover,
             _ => self,
         }
     }
 
-    fn converted(self) -> bool {
-        matches!(self, Self::Default | Self::DefaultHover)
-    }
-
     fn edge(self, dark: bool) -> Color32 {
         match self {
-            Self::Default
-            | Self::DefaultHover
-            | Self::Preference
-            | Self::PreferenceHover
-            | Self::Pressed => Color32::from_rgb(90, 158, 230),
+            Self::Default | Self::DefaultHover | Self::Pressed => Color32::from_rgb(90, 158, 230),
             Self::Disabled => Color32::from_gray(if dark { 23 } else { 201 }),
             _ => Color32::from_gray(if dark { 20 } else { 169 }),
         }
@@ -52,8 +41,8 @@ impl Style {
         }
         let t = (row - 3.5) / 40.;
         let ramp = |start: f32, end: f32| (start + (end - start) * t).round() as u8;
-        let primary = matches!(self, Self::Default | Self::Preference);
-        let lifted = matches!(self, Self::DefaultHover | Self::PreferenceHover);
+        let primary = self == Self::Default;
+        let lifted = self == Self::DefaultHover;
         match (dark, primary) {
             (true, _) if lifted => {
                 Color32::from_rgb(ramp(54.72, 46.13), ramp(60.78, 51.27), ramp(68.07, 57.41))
@@ -77,35 +66,6 @@ impl Style {
             (false, false) => Color32::from_gray(ramp(252.602, 233.932)),
         }
     }
-}
-
-// The saved-session accent is specified in Display P3. Convert after
-// compositing the two strokes, since their coverage is in display space.
-fn sheet_accent(color: Color32) -> Color32 {
-    use egui::epaint::ecolor::{
-        gamma_u8_from_linear_f32 as gamma, linear_f32_from_gamma_u8 as linear,
-    };
-    // Calibrated 8-bit swatches for the low-contrast part of the ramp
-    // (including neutral ink blended over it). The continuous matrix
-    // alone rounds these colors one level away from the native palette.
-    let rgb = [color.r(), color.g(), color.b()];
-    match rgb {
-        [40, 53, 67] => return Color32::from_rgb(36, 54, 68),
-        [47, 53, 59] => return Color32::from_rgb(45, 53, 60),
-        [49, 55, 61] => return Color32::from_rgb(47, 55, 62),
-        [58, 64, 69] => return Color32::from_rgb(56, 64, 70),
-        [62, 67, 72] => return Color32::from_rgb(61, 67, 72),
-        [70, 74, 79] => return Color32::from_rgb(69, 74, 79),
-        [81, 86, 90] => return Color32::from_rgb(80, 86, 91),
-        [87, 90, 95] => return Color32::from_rgb(86, 90, 95),
-        _ => {}
-    }
-    let [r, g, b] = rgb.map(linear);
-    Color32::from_rgb(
-        gamma(1.224745 * r - 0.224904 * g),
-        gamma(1.042081 * g - 0.042058 * r),
-        gamma(1.098537 * b - 0.078655 * g - 0.019642 * r),
-    )
 }
 
 // One octant of the two 1 pt strokes at 2x. Each stroke has a 2 pt
@@ -136,8 +96,6 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
     let width = height / 2;
     let mut pixels = Vec::with_capacity(width * height);
     let edge = style.edge(dark);
-    // Only the high-resolution saved sheet uses the Display P3 accent.
-    let accent = dark && style.converted() && height == 48;
     // The native 1x control samples the even texels of the 2x bevel.
     for row in 0..height {
         let sample = row * 48 / height;
@@ -166,11 +124,7 @@ fn surface(style: Style, height: usize, dark: bool) -> ColorImage {
                 .gamma_multiply_u8(coverage)
                 .blend(outline)
                 .blend(Color32::from_white_alpha(30).gamma_multiply_u8(highlight));
-            pixels.push(if accent && ink.a() != 0 {
-                sheet_accent(Color32::from_gray(28).blend(ink))
-            } else {
-                ink
-            });
+            pixels.push(ink);
         }
     }
     ColorImage::new([width, height], pixels)
@@ -217,8 +171,8 @@ pub(super) fn draw(ui: &Ui, rect: Rect, style: Style, dark: bool) {
     }
 }
 
-// Blend the native glyphs with each gradient row before the last color
-// conversion. Other scales and complex scripts use the ordinary text path.
+// Blend the native glyphs with each gradient row of a light button. Dark
+// buttons, other scales and complex scripts use the ordinary text path.
 #[cfg(target_os = "macos")]
 pub(super) fn label(
     ui: &Ui,
@@ -231,7 +185,7 @@ pub(super) fn label(
     use crate::ui::{core_text::NativeText, theme::attenuate};
     let scale = ui.ctx().pixels_per_point();
     let advance = crate::ui::theme::ui_width(label.trim_start_matches('&'));
-    if (dark && (!style.converted() || scale != 2.))
+    if dark
         || !matches!(scale, 1. | 2.)
         || advance + 6. > rect.width()
         || rect.height() != 24.
@@ -267,7 +221,7 @@ pub(super) fn label(
                         mix(ink.g(), face.g()),
                         mix(ink.b(), face.b()),
                     );
-                    image[(col, row)] = if dark { sheet_accent(color) } else { color };
+                    image[(col, row)] = color;
                 }
             }
         }
@@ -299,11 +253,8 @@ mod tests {
             surface(Style::Disabled, 24, false)[(6, 0)],
             Color32::from_gray(201)
         );
-        let save = surface(Style::Default, 48, true);
-        let prefs = surface(Style::Preference, 48, true);
-        assert_eq!(save[(12, 0)].to_array(), [62, 160, 236, 255]);
-        assert_eq!(save[(12, 19)].to_array(), [47, 55, 62, 255]);
-        assert_eq!(save[(12, 29)].to_array(), [45, 53, 60, 255]);
+        let prefs = surface(Style::Default, 48, true);
+        assert_eq!(prefs[(12, 0)].to_array(), [90, 158, 230, 255]);
         assert_eq!(prefs[(12, 19)].to_array(), [49, 55, 61, 255]);
         assert_eq!(prefs[(3, 20)].to_array(), [73, 79, 84, 255]);
         let light = surface(Style::Normal, 48, false);
@@ -352,18 +303,16 @@ mod tests {
                 ],
             ),
         ] {
-            assert!(Style::Preference.hovered() == Style::PreferenceHover);
             assert!(Style::Default.hovered() == Style::DefaultHover);
-            let image = surface(Style::PreferenceHover, height, dark);
+            let image = surface(Style::DefaultHover, height, dark);
             let normal = surface(Style::Default, height, dark);
-            let native = surface(Style::DefaultHover, height, dark);
             assert_eq!(image[(6, 0)], Color32::from_rgb(90, 158, 230));
             for (y, [r, g, b]) in rows {
                 let sample = (y * 48 / height) as f32;
-                let face = Style::PreferenceHover.face(sample, dark);
+                let face = Style::DefaultHover.face(sample, dark);
                 assert_eq!(face, Color32::from_rgb(r, g, b), "row {y}");
                 assert_eq!(image[(height / 4, y)], face);
-                assert_ne!(native[(height / 4, y)], normal[(height / 4, y)]);
+                assert_ne!(image[(height / 4, y)], normal[(height / 4, y)]);
             }
         }
     }
