@@ -72,6 +72,7 @@ pub struct Settings {
     pub paste_to_command_bar: bool,
     pub private_commands: bool,
     pub save_command_history: bool,
+    pub ai: crate::ai::AiSettings,
 }
 
 impl Default for Settings {
@@ -91,6 +92,7 @@ impl Default for Settings {
             paste_to_command_bar: false,
             private_commands: false,
             save_command_history: false,
+            ai: crate::ai::AiSettings::default(),
         }
     }
 }
@@ -121,6 +123,7 @@ impl Settings {
             )
         })?;
         config.interface.normalize();
+        config.ai.normalize();
         config.font_size = config.font_size.clamp(10., 32.);
         config.scrollback = config.scrollback.clamp(100, 100_000);
         Ok(config)

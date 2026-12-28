@@ -5,7 +5,7 @@ use controls::Sheet;
 mod pages;
 
 impl Sheet<'_> {
-    fn group_box(&self, name: &str, y: f32, end: f32) {
+    pub(super) fn group_box(&self, name: &str, y: f32, end: f32) {
         // A centered caption in the integral-width rectangle provided by the group box.
         let phase = if name.is_ascii() {
             let n = name.len() as f32;
@@ -36,10 +36,10 @@ impl Sheet<'_> {
             egui::StrokeKind::Inside,
         );
     }
-    fn pref(&self, x: f32, y: f32) -> Rect {
+    pub(super) fn pref(&self, x: f32, y: f32) -> Rect {
         self.row(x, y, self.width() - x - 12.)
     }
-    fn pref_check(&mut self, y: f32, name: &str, option: &mut bool) {
+    pub(super) fn pref_check(&mut self, y: f32, name: &str, option: &mut bool) {
         self.check_at(self.pref(12., y), name, option);
     }
     fn pref_locked(&mut self, y: f32, name: &str, checked: bool, hint: &str) {
@@ -315,6 +315,7 @@ pub(in crate::ui::dialogs) fn preferences(
     cfg: &mut Settings,
     page: &mut Page,
     error: &str,
+    form: &mut AssistantForm,
 ) {
     let l = Language::current(ui.ctx());
     use Page::*;
@@ -338,6 +339,7 @@ pub(in crate::ui::dialogs) fn preferences(
         (Widgets, l.pick("Widgets", "小部件")),
         (Files, l.pick("Filer", "文件管理器")),
         (QuickBar, l.pick("Quick Bar", "快捷栏")),
+        (Assistant, l.pick("AI Assistant", "AI 助手")),
     ];
     let height = (ui.ctx().content_rect().height() - 80.).clamp(160., 528.)
         - if error.is_empty() { 0. } else { 44. };
@@ -351,6 +353,7 @@ pub(in crate::ui::dialogs) fn preferences(
                 General => 356.,
                 Tabs => 389.,
                 Completion => 442.,
+                Assistant => assistant::HEIGHT,
                 Terminal | Text => 351.,
                 _ => 285.,
             },
@@ -360,6 +363,7 @@ pub(in crate::ui::dialogs) fn preferences(
             LocalDefaults => local_defaults(s, cfg),
             Appearance => appearance(s, cfg),
             Tabs => tabs(s, cfg),
+            Assistant => form.show(s, &mut cfg.ai),
             _ => pages::show(s, cfg, page),
         }
     });

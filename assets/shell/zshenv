@@ -1,0 +1,16 @@
+# Loaded through a temporary ZDOTDIR. Restore the user's own directory before
+# reading any of their files, then add the WindTermPlus hooks.
+_windterm_dir=${${(%):-%x}:h}
+if (( ${+WINDTERM_ZDOTDIR} )); then
+    export ZDOTDIR=$WINDTERM_ZDOTDIR
+    unset WINDTERM_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+if [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]]; then
+    source ${ZDOTDIR:-$HOME}/.zshenv
+fi
+if [[ -o interactive ]]; then
+    source $_windterm_dir/windterm.zsh
+fi
+unset _windterm_dir

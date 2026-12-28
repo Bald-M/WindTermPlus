@@ -1,3 +1,4 @@
+mod ai;
 mod connection;
 mod input;
 mod language;
@@ -10,6 +11,7 @@ mod transfer;
 mod ui;
 mod workspace;
 
+pub use ai::{AiSettings, Service};
 pub use connection::{
     KeyAction, Protocol, Server, SessionIcon, SessionOptions, Shell, TerminalOptions,
 };

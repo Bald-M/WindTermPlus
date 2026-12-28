@@ -214,12 +214,16 @@ impl TerminalApp {
                 }
             }
             if let Ok(s) = &mut pane.session {
+                let serial = s.serial;
                 let response = screen::show(
                     ui,
                     id,
                     body,
                     s,
                     screen::Display {
+                        ghost: (self.last_focus == Some(id))
+                            .then(|| self.suggestions.ghost(serial))
+                            .flatten(),
                         palette: p.terminal(self.cfg.theme),
                         preferences: &self.cfg.interface,
                         font_size: self.cfg.font_size,

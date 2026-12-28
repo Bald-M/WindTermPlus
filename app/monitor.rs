@@ -87,8 +87,52 @@ fn parse(output: &str) -> Option<Snapshot> {
 }
 
 fn probe(socket: &Path) -> Option<Snapshot> {
+    parse(&run(socket, SCRIPT)?)
+}
+
+/// What a command generator needs to know about a remote host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Host {
+    pub system: String,
+    pub shell: String,
+    pub name: String,
+}
+
+const IDENTIFY: &str = "uname -s; echo \"${SHELL##*/}\"; uname -n; \
+[ -r /etc/os-release ] && . /etc/os-release && echo \"$PRETTY_NAME\"";
+
+/// Ask over the existing connection. Never types into the interactive shell.
+pub(crate) fn identify(socket: &Path) -> Option<Host> {
+    describe(&run(socket, &format!("{IDENTIFY}; true"))?)
+}
+
+fn describe(output: &str) -> Option<Host> {
+    let mut lines = output.lines().map(|line| -> String {
+        line.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || " ._-+()/".contains(*c))
+            .take(60)
+            .collect()
+    });
+    let kernel = lines.next().filter(|s| !s.is_empty())?;
+    let shell = lines.next()?;
+    let name = lines.next().unwrap_or_default();
+    let system = match (kernel.as_str(), lines.next()) {
+        ("Darwin", _) => "macOS".into(),
+        (_, Some(distribution)) if !distribution.is_empty() => {
+            format!("{kernel} ({distribution})")
+        }
+        _ => kernel,
+    };
+    Some(Host {
+        system,
+        shell,
+        name,
+    })
+}
+
+fn run(socket: &Path, script: &str) -> Option<String> {
     // Quote the fixed script for the login shell. No host or UI data enters it.
-    let script = format!("sh -c '{}'", SCRIPT.replace('\'', "'\"'\"'"));
+    let script = format!("sh -c '{}'", script.replace('\'', "'\"'\"'"));
     let mut child = Command::new("/usr/bin/ssh")
         .args(["-F", "/dev/null", "-T", "-S"])
         .arg(socket)
@@ -117,7 +161,7 @@ fn probe(socket: &Path) -> Option<Snapshot> {
     while result.is_ok() && Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => {
-                return parse(&String::from_utf8_lossy(&result.ok()?));
+                return Some(String::from_utf8_lossy(&result.ok()?).into_owned());
             }
             Ok(Some(_)) => return None,
             Ok(None) => thread::sleep(Duration::from_millis(10)),
@@ -170,6 +214,12 @@ impl Monitor {
             directory,
             ..Default::default()
         }))
+    }
+
+    /// The control socket, once the user has signed in.
+    pub(crate) fn socket(&self) -> Option<std::path::PathBuf> {
+        let socket = self.directory.as_ref()?.path().join("mux");
+        socket.exists().then_some(socket)
     }
 
     pub fn poll(&mut self, ctx: &eframe::egui::Context) {
@@ -303,6 +353,18 @@ mod tests {
         assert_eq!(m.interface, "eth1");
         assert_eq!(m.rates.len(), 60);
         assert_eq!(m.latency.len(), 60);
+    }
+
+    #[test]
+    fn host_details_are_reduced_to_plain_names() {
+        let host = describe("Linux\nbash\nweb-01\nUbuntu 22.04.4 LTS\u{1b}[2J`x`\n").unwrap();
+        assert_eq!(host.system, "Linux (Ubuntu 22.04.4 LTS2Jx)");
+        assert_eq!(
+            (host.shell.as_str(), host.name.as_str()),
+            ("bash", "web-01")
+        );
+        assert_eq!(describe("Darwin\nzsh\nmac\n").unwrap().system, "macOS");
+        assert_eq!(describe(""), None);
     }
 
     #[test]

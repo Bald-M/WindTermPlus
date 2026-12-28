@@ -7,7 +7,7 @@ const MAX_ENTRIES: usize = 500;
 const MAX_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Scope {
+pub(in crate::ui) enum Scope {
     Local(Shell),
     Remote {
         protocol: Protocol,

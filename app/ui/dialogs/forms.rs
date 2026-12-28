@@ -44,6 +44,7 @@ pub(in crate::ui) enum Page {
     Highlight,
     Wrap,
     QuickBar,
+    Assistant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,6 +161,7 @@ fn columns(
                             | Page::Modem
                             | Page::AppProxy
                             | Page::SearchEngines
+                            | Page::Assistant
                     );
                 if !root && collapsed {
                     continue;
@@ -218,11 +220,13 @@ fn columns(
         });
 }
 
+mod assistant;
 mod authentication;
 mod general;
 mod preferences;
 mod session;
 mod terminal;
 mod transport;
+pub(in crate::ui) use assistant::AssistantForm;
 pub(super) use preferences::preferences;
 pub(super) use session::connection;

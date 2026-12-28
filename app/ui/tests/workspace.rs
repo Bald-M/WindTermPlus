@@ -83,6 +83,7 @@ fn shallow_dock_keeps_the_active_terminal_visible_and_restores_nested_splits() {
         let id = app.desk.active_id().unwrap();
         app.desk.panes.get_mut(&id).unwrap().session = Session::spawn(
             Launch {
+                env: Vec::new(),
                 profile: Default::default(),
                 program: "/bin/cat".into(),
                 args: vec![],
@@ -298,6 +299,7 @@ fn resources_toggle_preserves_the_underlying_docks() {
         .as_mut()
         .unwrap()
         .monitor = crate::monitor::Monitor::prepare(&mut Launch {
+        env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/ssh".into(),
         args: vec![],

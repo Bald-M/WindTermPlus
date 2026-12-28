@@ -131,6 +131,13 @@ impl Native {
             None,
             false,
         )?;
+        add(
+            &edit,
+            lang.pick("AI Command...", "AI 命令…"),
+            Assistant,
+            None,
+            false,
+        )?;
         add(&edit, lang.pick("Copy", "复制"), Command::Copy, None, false)?;
         add(
             &edit,

@@ -1,0 +1,207 @@
+//! Real shells with a temporary home directory. No personal profile is read.
+use super::{prompt::Input, *};
+use crate::connection::Launch;
+use std::{fs, path::Path, time::Duration};
+
+pub(crate) fn launch(shell: &str, home: &Path, integrated: bool) -> Launch {
+    let mut launch = Launch {
+        profile: Default::default(),
+        program: format!("/bin/{shell}"),
+        args: vec!["-l".into()],
+        cwd: home.into(),
+        env: Vec::new(),
+    };
+    if integrated {
+        integration::prepare(&mut launch, &home.join("integration"));
+    }
+    launch.env.retain(|(key, _)| key != "WINDTERM_ZDOTDIR");
+    launch.env.extend([
+        ("HOME".into(), home.to_string_lossy().into_owned()),
+        ("HISTFILE".into(), "/dev/null".into()),
+        ("INPUTRC".into(), "/dev/null".into()),
+        ("BASH_SILENCE_DEPRECATION_WARNING".into(), "1".into()),
+    ]);
+    launch
+}
+
+fn open(shell: &str, home: &Path, integrated: bool) -> Session {
+    Session::spawn(
+        launch(shell, home, integrated),
+        size(80, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap()
+}
+
+fn wait(s: &mut Session, what: &str, until: impl Fn(&Session) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        s.update_test();
+        if until(s) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{what}: {:?}\n{}", s.console(), s.text());
+}
+
+fn line(text: &str) -> impl Fn(&Session) -> bool {
+    let expected = Console::Line(Input {
+        text: text.into(),
+        at_end: true,
+        confirmed: true,
+    });
+    move |s| s.console() == expected
+}
+
+fn exercise(shell: &str, integrated: bool) {
+    let home = tempfile::tempdir().unwrap();
+    // An unfamiliar prompt can only be located through the integration.
+    let (zsh, bash) = if integrated {
+        ("PROMPT='[%1~] go: '\n", "PS1='[\\W] go: '\n")
+    } else {
+        ("PROMPT='test %% '\n", "PS1='test \\$ '\n")
+    };
+    fs::write(home.path().join(".zshrc"), zsh).unwrap();
+    fs::write(home.path().join(".profile"), bash).unwrap();
+    let mut s = open(shell, home.path(), integrated);
+    wait(&mut s, "empty prompt", line(""));
+    s.input("echo 中文e\u{301}".into());
+    wait(&mut s, "wide text", line("echo 中文e\u{301}"));
+    // A moved cursor is not at the end of the line.
+    s.input(b"\x1b[D".to_vec());
+    wait(
+        &mut s,
+        "cursor left",
+        |s| matches!(s.console(), Console::Line(line) if !line.at_end),
+    );
+    s.input(b"\x05\x15".to_vec());
+    wait(&mut s, "cleared", line(""));
+    let long = format!("echo {}", "abcdefghi ".repeat(12).trim_end());
+    s.input(long.clone().into_bytes());
+    wait(&mut s, "soft wrap", line(&long));
+    s.resize(size(57, 20));
+    wait(&mut s, "resized", line(&long));
+    s.input(b"\r".to_vec());
+    wait(&mut s, "next prompt", line(""));
+    // Silent and canonical reads belong to a program, even inside the shell itself.
+    s.input(b"read -s x\r".to_vec());
+    wait(&mut s, "silent read", |s| s.console() == Console::Busy);
+    s.input(b"hunter2".to_vec());
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(s.console(), Console::Busy);
+    s.input(b"\r".to_vec());
+    wait(&mut s, "after read", line(""));
+    s.input(b"/bin/cat\r".to_vec());
+    wait(&mut s, "foreground program", |s| {
+        s.console() == Console::Busy
+    });
+    s.input(b"$ fake\r".to_vec());
+    wait(&mut s, "echo", |s| s.text().matches("$ fake").count() == 2);
+    assert_eq!(s.console(), Console::Busy);
+    s.input(b"\x04".to_vec());
+    wait(&mut s, "after cat", line(""));
+    s.input(b"/usr/bin/vim -Nu NONE -n -i NONE\r".to_vec());
+    wait(&mut s, "vim", |s| s.mode().contains(TermMode::ALT_SCREEN));
+    assert_eq!(s.console(), Console::Busy);
+    s.input(b"\x1b:q!\r".to_vec());
+    wait(&mut s, "after vim", line(""));
+    if integrated {
+        let dir = home.path().join("a %b 中");
+        fs::create_dir(&dir).unwrap();
+        s.input(b"cd a*\r".to_vec());
+        wait(&mut s, "directory", |s| {
+            s.directory().is_some_and(|d| d.ends_with("/a %b 中")) && line("")(s)
+        });
+        s.input(b"(exit 7)\r".to_vec());
+        wait(&mut s, "status", |s| {
+            s.last_exit() == Some(7) && line("")(s)
+        });
+    }
+}
+
+#[test]
+fn zsh_reports_its_edit_buffer() {
+    exercise("zsh", true);
+}
+
+#[test]
+fn bash_marks_the_end_of_any_prompt() {
+    exercise("bash", true);
+}
+
+#[test]
+fn familiar_prompts_work_without_integration() {
+    exercise("zsh", false);
+}
+
+#[test]
+fn bash_without_integration() {
+    exercise("bash", false);
+}
+
+#[test]
+fn zsh_keeps_the_users_own_startup_files_and_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let custom = home.path().join("cfg");
+    fs::create_dir(&custom).unwrap();
+    fs::write(home.path().join(".zshenv"), "ZDOTDIR=$HOME/cfg\nFROM=env\n").unwrap();
+    fs::write(
+        custom.join(".zshrc"),
+        "PROMPT='%% '\nprecmd() { USER_HOOK=$? }\nzle-line-init() { INIT=yes }\nzle -N zle-line-init\n",
+    )
+    .unwrap();
+    let mut s = open("zsh", home.path(), true);
+    wait(&mut s, "prompt", line(""));
+    s.input(b"(exit 3)\r".to_vec());
+    wait(&mut s, "exit", |s| s.last_exit() == Some(3));
+    s.input(b"echo $FROM:${ZDOTDIR:t}:$USER_HOOK:$INIT:${WINDTERM_ZDOTDIR-none}.\r".to_vec());
+    wait(&mut s, "user files", |s| {
+        s.text().contains("env:cfg:3:yes:none.")
+    });
+}
+
+#[test]
+fn bash_does_not_pass_the_hook_to_child_processes() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join(".profile"), "PS1='$ '\n").unwrap();
+    let mut s = open("bash", home.path(), true);
+    wait(&mut s, "prompt", line(""));
+    s.input(b"env | grep -c -e WINDTERM_ -e PROMPT_COMMAND; echo END\r".to_vec());
+    wait(&mut s, "clean", |s| s.text().contains("0\nEND"));
+}
+
+#[test]
+fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
+    let s = |script: &str| {
+        let mut s = super::tests::shell(script);
+        // Simulate an SSH client: there is no local shell to inspect.
+        s.foreground = None;
+        s
+    };
+    for text in [
+        "[sudo] password for demo: ",
+        "Password:",
+        "mysql> ",
+        "user@host's password: ",
+    ] {
+        let mut s = s(&format!("printf '%s' \"{text}\"; sleep 5"));
+        wait(&mut s, text, |s| !s.text().trim().is_empty());
+        assert_eq!(s.console(), Console::Unknown, "{text}");
+    }
+    let mut remote = s("printf 'user@host:~$ git sta'; sleep 5");
+    wait(&mut remote, "prompt", |s| s.text().contains("sta"));
+    assert_eq!(
+        remote.console(),
+        Console::Line(Input {
+            text: "git sta".into(),
+            at_end: true,
+            confirmed: false
+        })
+    );
+    // A grey suggestion drawn by the remote shell takes precedence over ours.
+    let mut hint = s("printf '$ git sta\\033[90mtus\\033[3D'; sleep 5");
+    wait(&mut hint, "hint", |s| s.text().contains("status"));
+    assert!(matches!(hint.console(), Console::Line(line) if !line.at_end));
+}

@@ -7,7 +7,8 @@ use egui::{
     text::{CCursor, CCursorRange},
     vec2,
 };
-use history::{History, Scope};
+use history::History;
+pub(super) use history::Scope;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -107,6 +108,10 @@ impl Bar {
         active
             .and_then(|id| self.drafts.get(&id))
             .map_or(28., |d| (d.height + 10.).clamp(28., 100.))
+    }
+
+    pub fn commands<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a str> {
+        self.saved.as_ref().unwrap_or(&self.memory).list(scope)
     }
 
     fn history(&mut self) -> &mut History {

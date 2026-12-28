@@ -10,7 +10,7 @@ use egui::{
     Align, Align2, Button, Frame, Layout, Margin, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as ico;
-pub(super) use forms::{ConnectionForm, Page};
+pub(super) use forms::{AssistantForm, ConnectionForm, Page};
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
     let lang = crate::Language::current(ui.ctx());
@@ -209,6 +209,10 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
             lang.pick("Run / New Line / History", "执行 / 插入换行 / 历史"),
             lang.pick("Enter   /   ⇧Enter   /   ↑↓", "回车   /   ⇧回车   /   ↑↓"),
         ),
+        (
+            lang.pick("AI Command / Accept Suggestion", "AI 命令 / 采用预测"),
+            "⌘I   /   Tab  →",
+        ),
         (lang.pick("Interrupt Command", "中断当前命令"), "⌃C"),
     ] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
@@ -383,6 +387,9 @@ impl TerminalApp {
             {
                 self.dialog = Some(*parent);
             }
+            if preferences {
+                AssistantForm::forget(ctx);
+            }
             ctx.request_repaint();
         }
     }
@@ -544,22 +551,27 @@ impl TerminalApp {
                 }
             }
             Dialog::Preferences {
-                draft, error, page, ..
+                draft,
+                error,
+                page,
+                assistant,
             } => {
                 let failed = (!error.is_empty()).then(|| {
                     (
                         draft.start_dir.clone(),
                         draft.session_defaults.ssh.jump_host.clone(),
                         draft.interface.columns.clone(),
+                        draft.ai.clone(),
                     )
                 });
-                forms::preferences(ui, p, draft, page, error);
-                let changed = *draft != self.cfg;
-                if failed.is_some_and(|(dir, alias, cols)| {
+                forms::preferences(ui, p, draft, page, error, assistant);
+                let changed = *draft != self.cfg || assistant.has_key();
+                if failed.is_some_and(|(dir, alias, cols, ai)| {
                     !changed
                         || dir != draft.start_dir
                         || alias != draft.session_defaults.ssh.jump_host
                         || cols != draft.interface.columns
+                        || ai != draft.ai
                 }) {
                     error.clear();
                     ctx.request_repaint();
@@ -653,6 +665,16 @@ impl TerminalApp {
                     {
                         *page = Page::LocalDefaults;
                         *error = reason;
+                        return;
+                    }
+                    if (draft.ai != self.cfg.ai || assistant.has_key())
+                        && let Err(reason) = draft
+                            .ai
+                            .validate()
+                            .and_then(|()| assistant.store_key(&draft.ai))
+                    {
+                        *page = Page::Assistant;
+                        *error = reason.text(lang);
                         return;
                     }
                     match self.save(ctx, draft.clone()) {

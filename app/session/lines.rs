@@ -7,13 +7,13 @@ use alacritty_terminal::term::{
 use chrono::NaiveTime;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-fn wraps(cells: &[Cell]) -> bool {
+pub(super) fn wraps(cells: &[Cell]) -> bool {
     cells
         .last()
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
-fn prompt(cells: &[Cell]) -> Option<usize> {
+pub(super) fn prompt(cells: &[Cell]) -> Option<usize> {
     let mark = cells
         .windows(2)
         .take(128)

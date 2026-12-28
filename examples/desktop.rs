@@ -79,6 +79,67 @@ impl Smoke {
                 click(events, 371., 416.);
                 Some("white-auth")
             }
+            ("ai" | "ai-light", 0) => {
+                events.push(Event::Text("echo 中文 suggestion".into()));
+                None
+            }
+            ("ai" | "ai-light", 1) => {
+                events.push(enter);
+                None
+            }
+            ("ai" | "ai-light", 2) => {
+                events.push(Event::Text("echo 中".into()));
+                Some("ai-ghost")
+            }
+            ("ai" | "ai-light", 3 | 7) => {
+                events.push(key(Key::U, Modifiers::CTRL));
+                None
+            }
+            ("ai" | "ai-light", 4) => {
+                events.push(key(Key::I, cmd));
+                Some("ai-ask")
+            }
+            ("ai" | "ai-light", 5) => {
+                line("在opt创建目录test1");
+                Some("ai-ready")
+            }
+            ("ai" | "ai-light", 6) => {
+                events.push(key(Key::Tab, plain));
+                Some("ai-inserted")
+            }
+            ("ai" | "ai-light", 8) => {
+                events.push(key(Key::I, cmd));
+                None
+            }
+            ("ai" | "ai-light", 9) => {
+                line("清空 build 目录并重启 nginx");
+                None
+            }
+            ("ai" | "ai-light", 10) => {
+                events.push(enter);
+                Some("ai-risky")
+            }
+            ("ai" | "ai-light", 11) => {
+                events.push(esc);
+                None
+            }
+            ("ai" | "ai-light", 12) => {
+                events.push(key(Key::Comma, cmd));
+                None
+            }
+            ("ai" | "ai-light", 13) => {
+                click(events, 368., 549.);
+                Some("ai-preferences")
+            }
+            ("ai" | "ai-light", n) => {
+                events.push(Event::PointerMoved(egui::pos2(700., 400.)));
+                events.push(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -330.),
+                    modifiers: plain,
+                });
+                Some(["ai-preferences-2", "ai-preferences-3"][n - 14])
+            }
             ("defaults", 0) => {
                 click(events, 22., 16.);
                 Some("session-actions")
@@ -209,6 +270,7 @@ impl Smoke {
                     "p-widgets",
                     "p-filer",
                     "p-quick",
+                    "p-assistant",
                 ][n];
                 click(events, 368., 93. + 24. * n as f32);
                 Some(name)
@@ -706,13 +768,14 @@ impl eframe::App for Smoke {
         };
         if !self.waiting && self.since.elapsed() >= Duration::from_millis(delay) {
             let end = match self.scenario.as_str() {
+                "ai" | "ai-light" => 16,
                 "protocols" => 14,
                 "localized" => 10,
                 "compact" => 5,
                 "defaults" => 9,
                 "white" => 6,
                 "mixed" => 3,
-                "settings" => 19,
+                "settings" => 20,
                 "advanced" => 21,
                 "edit" => 5,
                 "auth" => 5,
@@ -756,6 +819,43 @@ impl eframe::App for Smoke {
         }
         ctx.request_repaint_after(Duration::from_millis(30));
     }
+}
+
+/// A loopback stand-in for an OpenAI-compatible service. No real one is contacted.
+fn model_service() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let steps = if String::from_utf8_lossy(&body).contains("nginx") {
+                r#"{"steps":[{"command":"rm -rf build/*","explanation":"删除 build 目录中的所有内容。"},{"command":"nginx -s reload","explanation":"重新加载 nginx。"}]}"#
+            } else {
+                r#"{"steps":[{"command":"mkdir -p /opt/test1","explanation":"创建目录 /opt/test1，上级目录不存在时一并创建。"}]}"#
+            };
+            let reply = format!(
+                r#"{{"choices":[{{"message":{{"content":"{}"}}}}]}}"#,
+                steps.replace('"', "\\\"")
+            );
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    url
 }
 
 fn main() -> eframe::Result {
@@ -808,6 +908,17 @@ fn main() -> eframe::Result {
             .into_owned(),
         ..Settings::default()
     };
+    if scenario.starts_with("ai") {
+        cfg.shell = Shell::Zsh;
+        cfg.ai.service = windterm_plus::Service::Custom;
+        cfg.ai.base_url = model_service();
+        cfg.ai.model = "scripted".into();
+        if scenario == "ai" {
+            cfg.language = windterm_plus::Language::SimplifiedChinese;
+        } else {
+            cfg.theme = Theme::Light;
+        }
+    }
     if scenario == "edit" {
         cfg.servers.push(Server {
             name: "Example".into(),
@@ -883,6 +994,8 @@ fn main() -> eframe::Result {
             | "white"
             | "mixed"
             | "commands"
+            | "ai"
+            | "ai-light"
     ) {
         [1160., 740.]
     } else if scenario == "demo" {

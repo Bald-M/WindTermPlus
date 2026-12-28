@@ -1,0 +1,176 @@
+//! Decide whether the cursor sits in an editable shell line, using only echoed
+//! cells and the state of the terminal device. Keystrokes are never inspected,
+//! so a password that is not echoed cannot be seen here.
+use super::{
+    lines::{prompt, wraps},
+    marks::Phase,
+    *,
+};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use rustix::termios::{LocalModes, tcgetattr, tcgetpgrp};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Input {
+    pub text: String,
+    /// The cursor is after the last character and nothing else follows it.
+    pub at_end: bool,
+    /// The shell itself, rather than just a familiar looking prompt, was identified.
+    pub confirmed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Console {
+    Line(Input),
+    /// A program owns the terminal, or a command is still running.
+    Busy,
+    Unknown,
+}
+
+/// The local shell behind this PTY. An SSH client says nothing about the far end.
+pub(super) struct Foreground {
+    pub tty: std::fs::File,
+    pub pid: i32,
+}
+
+impl Foreground {
+    // Line editors turn canonical input off. `read -s`, sudo and ssh password
+    // prompts either keep it on or belong to a different process group.
+    fn edits_line(&self) -> bool {
+        tcgetpgrp(&self.tty).is_ok_and(|group| group.as_raw_nonzero().get() == self.pid)
+            && tcgetattr(&self.tty).is_ok_and(|tty| !tty.local_modes.contains(LocalModes::ICANON))
+    }
+}
+
+fn push(cells: &[Cell], text: &mut String) -> bool {
+    for cell in cells {
+        if cell.flags.contains(Flags::HIDDEN) {
+            return false;
+        }
+        if !cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            text.push(cell.c);
+            if let Some(extra) = cell.zerowidth() {
+                text.extend(extra);
+            }
+        }
+    }
+    true
+}
+
+impl Session {
+    pub(crate) fn console(&self) -> Console {
+        self.read_console().unwrap_or(Console::Unknown)
+    }
+
+    fn read_console(&self) -> Option<Console> {
+        if self.exited() {
+            return Some(Console::Busy);
+        }
+        let term = self.grid.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN)
+            || term.mode().intersects(TermMode::MOUSE_MODE)
+            || self.foreground.as_ref().is_some_and(|f| !f.edits_line())
+        {
+            return Some(Console::Busy);
+        }
+        let marks = self.marks.lock().unwrap();
+        if marks.phase == Phase::Running {
+            return Some(Console::Busy);
+        }
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        if grid.cursor.input_needs_wrap {
+            return None;
+        }
+        let mut start = cursor.line;
+        while start > term.topmost_line()
+            && cursor.line - start < 40
+            && wraps(&grid[start - 1i32][..])
+        {
+            start -= 1i32;
+        }
+        let row = &grid[cursor.line][..];
+        let first = &grid[start][..];
+        let blank = |cells: &[Cell]| cells.iter().all(|c| c.c == ' ');
+        let from = |column: usize| {
+            let mut text = String::new();
+            let mut line = start;
+            let mut column = column;
+            while line < cursor.line {
+                if !push(grid[line][..].get(column..)?, &mut text) {
+                    return None;
+                }
+                column = 0;
+                line += 1i32;
+            }
+            push(row.get(column..cursor.column.0)?, &mut text).then_some(text)
+        };
+        let input = match &marks.report {
+            Some(report) => {
+                let report = report.as_ref()?;
+                // The report precedes the redraw it describes.
+                if report.at_end && !from(0)?.ends_with(&report.text) {
+                    return None;
+                }
+                Input {
+                    text: report.text.clone(),
+                    at_end: report.at_end,
+                    confirmed: true,
+                }
+            }
+            None => {
+                let column = match marks.column {
+                    Some(column) => column,
+                    None => prompt(first)? + 2,
+                };
+                let text = from(column)?;
+                // Readline replaces the prompt during a history search.
+                if text.contains("i-search)") {
+                    return None;
+                }
+                let next = cursor.line + 1i32;
+                Input {
+                    text,
+                    at_end: blank(&row[cursor.column.0..])
+                        && (!wraps(row) || next > term.bottommost_line() || blank(&grid[next][..])),
+                    confirmed: self.foreground.is_some() || marks.phase != Phase::Unknown,
+                }
+            }
+        };
+        Some(Console::Line(input))
+    }
+
+    pub(crate) fn directory(&self) -> Option<String> {
+        self.marks.lock().unwrap().directory.clone()
+    }
+
+    pub(crate) fn last_exit(&self) -> Option<i32> {
+        self.marks.lock().unwrap().exit
+    }
+
+    /// The most recent visible output, for a request the user explicitly attached it to.
+    pub(crate) fn recent_output(&self, rows: i32) -> String {
+        let term = self.grid.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return String::new();
+        }
+        let end = term.grid().cursor.point;
+        let start = term.topmost_line().max(end.line - rows);
+        let mut text = String::new();
+        let mut line = start;
+        while line <= end.line {
+            let cells = &term.grid()[line][..];
+            let mut row = String::new();
+            if push(cells, &mut row) {
+                text.push_str(if wraps(cells) { &row } else { row.trim_end() });
+            }
+            if !wraps(cells) {
+                text.push('\n');
+            }
+            line += 1i32;
+        }
+        text.trim_end().into()
+    }
+}

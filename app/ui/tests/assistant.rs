@@ -1,0 +1,732 @@
+use super::*;
+use crate::{
+    AiSettings,
+    ai::{
+        credentials::Secret,
+        mock::{Answer, Mock, content},
+    },
+    session::Console,
+};
+use std::path::Path;
+
+/// A real interactive zsh with the bundled integration and nothing of the user's.
+fn zsh(home: &Path, ai: AiSettings) -> (Context, TerminalApp) {
+    let (ctx, mut app) = desk("/bin/cat", &[], home.into());
+    app.cfg.ai = ai;
+    app.desk.integration = Some(home.join("integration"));
+    replace(&ctx, &mut app, home);
+    ready(&ctx, &mut app);
+    (ctx, app)
+}
+
+fn shell(ctx: &Context, app: &TerminalApp, home: &Path) -> Session {
+    std::fs::write(home.join(".zshrc"), "PROMPT='%% '\nunsetopt beep\n").unwrap();
+    let mut launch = Launch {
+        env: Vec::new(),
+        profile: Default::default(),
+        program: "/bin/zsh".into(),
+        args: vec!["-i".into()],
+        cwd: home.into(),
+    };
+    crate::session::integration::prepare(&mut launch, &home.join("integration"));
+    launch
+        .env
+        .push(("WINDTERM_ZDOTDIR".into(), home.to_string_lossy().into()));
+    launch
+        .env
+        .push(("HOME".into(), home.to_string_lossy().into()));
+    Session::spawn(launch, size(100, 24), &app.cfg, ctx).unwrap()
+}
+
+fn replace(ctx: &Context, app: &mut TerminalApp, home: &Path) {
+    let session = shell(ctx, app, home);
+    let id = app.desk.active_id().unwrap();
+    let pane = app.desk.panes.get_mut(&id).unwrap();
+    pane.target = Target::Local(Shell::Zsh, home.into(), Default::default());
+    pane.session = Ok(session);
+}
+
+fn until(
+    ctx: &Context,
+    app: &mut TerminalApp,
+    what: &str,
+    done: impl Fn(&TerminalApp) -> bool,
+) -> egui::FullOutput {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = window_frame(ctx, app, vec![]);
+        if done(app) {
+            return output;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out: {what}\n{}",
+            app.active().map(Session::text).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn line(app: &TerminalApp) -> Option<String> {
+    match app.active()?.console() {
+        Console::Line(input) => Some(input.text),
+        _ => None,
+    }
+}
+
+fn ready(ctx: &Context, app: &mut TerminalApp) {
+    until(ctx, app, "prompt", |app| {
+        app.settled_line().is_some_and(|l| l.text.is_empty())
+    });
+}
+
+fn ghost(app: &TerminalApp) -> Option<String> {
+    let serial = app.active()?.serial;
+    Some(app.suggestions.ghost(serial)?.text.to_owned())
+}
+
+fn press(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn hit(ctx: &Context, app: &mut TerminalApp, key: Key) {
+    window_frame(ctx, app, vec![press(key, Modifiers::NONE)]);
+}
+
+fn write(ctx: &Context, app: &mut TerminalApp, text: &str) {
+    for c in text.chars() {
+        window_frame(ctx, app, vec![Event::Text(c.to_string())]);
+    }
+}
+
+fn run_line(ctx: &Context, app: &mut TerminalApp, text: &str) {
+    write(ctx, app, text);
+    until(ctx, app, text, |app| {
+        app.settled_line().is_some_and(|l| l.text == text)
+    });
+    hit(ctx, app, Key::Enter);
+    ready(ctx, app);
+}
+
+fn open(ctx: &Context, app: &mut TerminalApp) {
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::MAC_CMD | Modifiers::COMMAND
+    } else {
+        Modifiers::CTRL | Modifiers::SHIFT
+    };
+    window_frame(ctx, app, vec![press(Key::I, modifiers)]);
+}
+
+fn ask(ctx: &Context, app: &mut TerminalApp, text: &str) {
+    window_frame(ctx, app, vec![Event::Text(text.into())]);
+    window_frame(ctx, app, vec![enter()]);
+}
+
+fn answer(steps: &[(&str, &str)]) -> String {
+    let steps: Vec<_> = steps
+        .iter()
+        .map(|(c, e)| serde_json::json!({"command": c, "explanation": e}))
+        .collect();
+    content(&serde_json::json!({ "steps": steps }).to_string())
+}
+
+fn configured(mock: &Mock) -> AiSettings {
+    AiSettings {
+        service: crate::Service::Custom,
+        base_url: mock.url.clone(),
+        model: "test".into(),
+        ..Default::default()
+    }
+}
+
+fn wait_label(ctx: &Context, app: &mut TerminalApp, label: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = window_frame(ctx, app, vec![]);
+        if label_rect(&output, label).is_some() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "missing {label}");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn panel(app: &TerminalApp) -> bool {
+    app.assistant.is_open()
+}
+
+#[test]
+fn history_predictions_work_without_a_service() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    run_line(&ctx, &mut app, "echo first-choice");
+    run_line(&ctx, &mut app, "echo first-other");
+    write(&ctx, &mut app, "echo fi");
+    let output = until(&ctx, &mut app, "ghost", |app| ghost(app).is_some());
+    assert_eq!(ghost(&app).as_deref(), Some("rst-other"));
+    // The ghost is painted, but it is neither in the grid nor in the shell's line.
+    assert!(label_rect(&output, "1/2").is_some());
+    assert_eq!(line(&app).as_deref(), Some("echo fi"));
+
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowDown, Modifiers::ALT)]);
+    assert_eq!(ghost(&app).as_deref(), Some("rst-choice"));
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowUp, Modifiers::ALT)]);
+    assert_eq!(ghost(&app).as_deref(), Some("rst-other"));
+
+    // Escape hides it until the line changes, and is not sent to the shell.
+    hit(&ctx, &mut app, Key::Escape);
+    window_frame(&ctx, &mut app, vec![]);
+    assert_eq!(ghost(&app), None);
+    write(&ctx, &mut app, "r");
+    until(&ctx, &mut app, "ghost", |app| ghost(app).is_some());
+
+    // Tab takes all of it without running it, Right does the same.
+    let before = app.active().unwrap().text().matches("first-other").count();
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "accept", |app| {
+        line(app).as_deref() == Some("echo first-other")
+    });
+    let after = app.active().unwrap().text().matches("first-other").count();
+    assert_eq!(after, before + 1);
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "echo first-c");
+    until(&ctx, &mut app, "ghost", |app| ghost(app).is_some());
+    hit(&ctx, &mut app, Key::ArrowRight);
+    until(&ctx, &mut app, "accept", |app| {
+        line(app).as_deref() == Some("echo first-choice")
+    });
+}
+
+#[test]
+fn tab_completes_natively_without_a_suggestion_and_when_the_assistant_is_off() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("uniquefile"), "").unwrap();
+    for enabled in [true, false] {
+        let (ctx, mut app) = zsh(home.path(), Default::default());
+        run_line(&ctx, &mut app, "ls uniquef-old");
+        app.cfg.ai.enabled = enabled;
+        write(&ctx, &mut app, if enabled { "ls -d un" } else { "ls un" });
+        let typed = if enabled { "ls -d un" } else { "ls un" };
+        until(&ctx, &mut app, typed, |app| {
+            line(app).as_deref() == Some(typed)
+        });
+        assert_eq!(ghost(&app), None);
+        hit(&ctx, &mut app, Key::Tab);
+        until(&ctx, &mut app, "completion", |app| {
+            line(app).is_some_and(|l| l.contains("uniquefile"))
+        });
+        if !enabled {
+            open(&ctx, &mut app);
+            assert!(!panel(&app));
+        }
+    }
+}
+
+#[test]
+fn hidden_input_and_full_screen_programs_get_no_suggestions() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, content(r#"{"commands":["secret-value-x"]}"#)));
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            cloud_prediction: true,
+            delay: 100,
+            ..configured(&mock)
+        },
+    );
+    run_line(&ctx, &mut app, "echo secret-echo");
+    let asked = mock.count();
+    for (start, inside) in [
+        ("read -s x", None),
+        ("cat", None),
+        ("/usr/bin/vim -Nu NONE -n -i NONE", Some("~")),
+    ] {
+        write(&ctx, &mut app, start);
+        until(&ctx, &mut app, start, |app| {
+            line(app).as_deref() == Some(start)
+        });
+        // Stop here rather than let the pause ask the model about this line.
+        hit(&ctx, &mut app, Key::Enter);
+        until(&ctx, &mut app, "busy", |app| {
+            app.active().unwrap().console() == Console::Busy
+                && inside.is_none_or(|s| app.active().unwrap().text().contains(s))
+        });
+        let asked = mock.count();
+        if inside.is_none() {
+            write(&ctx, &mut app, "echo se");
+        }
+        let rest = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < rest {
+            window_frame(&ctx, &mut app, vec![]);
+            assert_eq!(ghost(&app), None, "{start}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mock.count(), asked, "{start}");
+        // The prefix belongs to the program too.
+        window_frame(&ctx, &mut app, vec![Event::Text("#".into())]);
+        assert!(!panel(&app));
+        if inside.is_some() {
+            window_frame(&ctx, &mut app, vec![Event::Text(":q!".into()), enter()]);
+        } else {
+            window_frame(&ctx, &mut app, vec![press(Key::C, Modifiers::CTRL)]);
+        }
+        ready(&ctx, &mut app);
+    }
+    let _ = asked;
+    // What was typed into those programs is not remembered as a command.
+    let serial = app.active().unwrap().serial;
+    assert!(
+        app.suggestions
+            .recent(serial)
+            .all(|c| c.starts_with("echo secret-echo")
+                || c.starts_with("read")
+                || c == "cat"
+                || c.starts_with("/usr"))
+    );
+}
+
+#[test]
+fn a_request_is_previewed_and_tab_inserts_it_without_running() {
+    let home = tempfile::tempdir().unwrap();
+    let mock =
+        Mock::start(|_| Answer::Json(200, answer(&[("mkdir -p opt/test1", "创建目录 test1。")])));
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    app.assistant
+        .vault
+        .set(&mock.url, &Secret::new("sk-test-key").unwrap())
+        .unwrap();
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "在opt创建目录test1");
+    wait_label(&ctx, &mut app, "创建目录 test1。");
+    wait_label(&ctx, &mut app, "mkdir -p opt/test1");
+    // Neither the request nor the result has reached the shell.
+    assert_eq!(line(&app).as_deref(), Some(""));
+    assert!(!app.active().unwrap().text().contains("test1"));
+    {
+        let requests = mock.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].authorization.as_deref(),
+            Some("Bearer sk-test-key")
+        );
+        let home = home.path().to_string_lossy();
+        assert!(!requests[0].body.contains(&*home) && !requests[0].body.contains("shared"));
+    }
+    hit(&ctx, &mut app, Key::Tab);
+    assert!(!panel(&app));
+    until(&ctx, &mut app, "insert", |app| {
+        line(app).as_deref() == Some("mkdir -p opt/test1")
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!home.path().join("opt").exists());
+    // The terminal has the keyboard again, and Enter is the user's decision.
+    hit(&ctx, &mut app, Key::Enter);
+    let made = home.path().join("opt/test1");
+    until(&ctx, &mut app, "directory", |_| made.is_dir());
+}
+
+#[test]
+fn risky_commands_need_a_second_confirmation() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("victim"), "").unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, answer(&[("rm victim", "删除文件。")])));
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    // The prefix opens the panel on an empty line and is not typed.
+    window_frame(&ctx, &mut app, vec![Event::Text("#".into())]);
+    assert!(panel(&app));
+    ask(&ctx, &mut app, "删除 victim");
+    wait_label(&ctx, &mut app, "删除文件。");
+    let warning = format!("{} 高风险：删除数据", egui_phosphor::regular::WARNING);
+    wait_label(&ctx, &mut app, &warning);
+    hit(&ctx, &mut app, Key::Enter);
+    hit(&ctx, &mut app, Key::Enter);
+    wait_label(&ctx, &mut app, "请核对命令，再次按回车确认执行");
+    assert!(panel(&app) && home.path().join("victim").exists());
+    assert_eq!(line(&app).as_deref(), Some(""));
+    std::thread::sleep(Duration::from_millis(650));
+    // Changing the command withdraws the confirmation.
+    window_frame(&ctx, &mut app, vec![Event::Text(" -f".into())]);
+    hit(&ctx, &mut app, Key::Enter);
+    assert!(panel(&app));
+    std::thread::sleep(Duration::from_millis(650));
+    // Holding Enter down is not a decision.
+    let mut held = enter();
+    if let Event::Key { repeat, .. } = &mut held {
+        *repeat = true;
+    }
+    window_frame(&ctx, &mut app, vec![held]);
+    assert!(panel(&app) && home.path().join("victim").exists());
+    hit(&ctx, &mut app, Key::Enter);
+    let victim = home.path().join("victim");
+    until(&ctx, &mut app, "removed", |_| !victim.exists());
+    assert!(!panel(&app));
+}
+
+#[test]
+fn steps_run_one_at_a_time() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| {
+        Answer::Json(
+            200,
+            answer(&[("mkdir one", "第一。"), ("mkdir one/two", "第二。")]),
+        )
+    });
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "两层目录");
+    wait_label(&ctx, &mut app, "第一。");
+    hit(&ctx, &mut app, Key::Enter);
+    let dir = home.path().join("one");
+    until(&ctx, &mut app, "first step", |_| dir.is_dir());
+    wait_label(&ctx, &mut app, "第二。");
+    ready(&ctx, &mut app);
+    // The terminal has the keyboard, so this Enter only gives a new prompt.
+    hit(&ctx, &mut app, Key::Enter);
+    ready(&ctx, &mut app);
+    assert!(!dir.join("two").exists() && panel(&app));
+    open(&ctx, &mut app);
+    hit(&ctx, &mut app, Key::Enter);
+    until(&ctx, &mut app, "second step", |_| dir.join("two").is_dir());
+    assert!(!panel(&app));
+}
+
+#[test]
+fn escape_cancels_a_request_and_returns_to_the_terminal() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Hang);
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "slow");
+    wait_label(&ctx, &mut app, "正在生成…");
+    hit(&ctx, &mut app, Key::Escape);
+    assert!(!panel(&app));
+    write(&ctx, &mut app, "echo back");
+    until(&ctx, &mut app, "typing", |app| {
+        line(app).as_deref() == Some("echo back")
+    });
+}
+
+#[test]
+fn late_answers_never_reach_another_session() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| {
+        Answer::Slow(
+            Duration::from_millis(300),
+            answer(&[("echo late-answer", "迟到。")]),
+        )
+    });
+    let (ctx, mut app) = zsh(home.path(), configured(&mock));
+    let first = app.desk.active_id().unwrap();
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "x");
+    wait_label(&ctx, &mut app, "正在生成…");
+    let second = open_main_with_cat(&ctx, &mut app, home.path());
+    assert!(second != first && !panel(&app));
+    let rest = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < rest {
+        window_frame(&ctx, &mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!panel(&app));
+    app.run(&ctx, Command::Focus(first));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(!panel(&app));
+
+    // Reconnecting the same pane starts a new session as well.
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "x");
+    wait_label(&ctx, &mut app, "正在生成…");
+    replace(&ctx, &mut app, home.path());
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(!panel(&app));
+    for pane in app.desk.panes.values() {
+        assert!(
+            !pane
+                .session
+                .as_ref()
+                .unwrap()
+                .text()
+                .contains("late-answer")
+        );
+    }
+}
+
+#[test]
+fn service_failures_leave_the_terminal_working() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(503, "{}".into()));
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            cloud_prediction: true,
+            delay: 100,
+            ..configured(&mock)
+        },
+    );
+    write(&ctx, &mut app, "echo ok");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mock.count() == 0 && Instant::now() < deadline {
+        window_frame(&ctx, &mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(mock.count(), 1);
+    // Wait for the failure, after which the service is left alone for a while.
+    until(&ctx, &mut app, "failure", |app| app.suggestions.is_paused());
+    write(&ctx, &mut app, "-again");
+    let rest = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < rest {
+        window_frame(&ctx, &mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(mock.count(), 1);
+    hit(&ctx, &mut app, Key::Enter);
+    ready(&ctx, &mut app);
+    assert!(app.active().unwrap().text().contains("\nok-again"));
+    write(&ctx, &mut app, "echo ok");
+    until(&ctx, &mut app, "history", |app| {
+        ghost(app).as_deref() == Some("-again")
+    });
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "x");
+    wait_label(&ctx, &mut app, "重试");
+}
+
+#[test]
+fn realtime_predictions_send_only_the_line_unless_context_is_shared() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, content(r#"{"commands":["docker ps --all"]}"#)));
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            cloud_prediction: true,
+            delay: 100,
+            ..configured(&mock)
+        },
+    );
+    write(&ctx, &mut app, "docker p");
+    until(&ctx, &mut app, "model ghost", |app| {
+        ghost(app).as_deref() == Some("s --all")
+    });
+    {
+        let requests = mock.requests.lock().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&requests.last().unwrap().body).unwrap();
+        let user: serde_json::Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(user["input"], "docker p");
+        assert!(user["environment"].get("shared").is_none(), "{user}");
+    }
+    // Typing on discards the model's answer for the old line.
+    write(&ctx, &mut app, "x");
+    until(&ctx, &mut app, "typed", |app| {
+        line(app).as_deref() == Some("docker px")
+    });
+    assert_eq!(ghost(&app), None);
+}
+
+#[test]
+fn history_is_kept_apart_by_target() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    let remote = |host: &str| {
+        Target::Remote(
+            Protocol::Ssh,
+            Server {
+                host: host.into(),
+                ..Default::default()
+            },
+        )
+    };
+    app.suggestions
+        .record(u64::MAX, &remote("one.test"), "deploy production");
+    write(&ctx, &mut app, "deploy");
+    until(&ctx, &mut app, "typed", |app| {
+        app.settled_line().is_some_and(|l| l.text == "deploy")
+    });
+    assert_eq!(ghost(&app), None);
+    let id = app.desk.active_id().unwrap();
+    for (host, expected) in [("two.test", None), ("one.test", Some(" production"))] {
+        app.desk.panes.get_mut(&id).unwrap().target = remote(host);
+        app.suggestions.reset();
+        until(&ctx, &mut app, host, |app| {
+            app.settled_line().is_some_and(|l| l.text == "deploy")
+        });
+        assert_eq!(ghost(&app).as_deref(), expected, "{host}");
+    }
+}
+
+#[test]
+fn keys_go_to_the_vault_and_stay_with_their_address() {
+    let temp = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|r| {
+        if r.authorization.as_deref() == Some("Bearer sk-private-value") {
+            Answer::Json(200, content("OK"))
+        } else {
+            Answer::Json(401, "{}".into())
+        }
+    });
+    let (ctx, mut app) = desk("/bin/cat", &[], temp.path().into());
+    app.path = Some(temp.path().join("settings.json"));
+    app.cfg.start_dir.clear();
+    app.cfg.ai = configured(&mock);
+    let show = |app: &mut TerminalApp| {
+        app.run(&ctx, Command::Settings);
+        if let Some(Dialog::Preferences { page, .. }) = &mut app.dialog {
+            *page = dialogs::Page::Assistant;
+        }
+        for _ in 0..3 {
+            window_frame(&ctx, app, vec![]);
+        }
+    };
+    show(&mut app);
+    click_label(&ctx, &mut app, "本地服务可留空");
+    window_frame(&ctx, &mut app, vec![Event::Text("sk-private-value".into())]);
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&output, "sk-private-value").is_none());
+    click_label(&ctx, &mut app, "测试连接");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = window_frame(&ctx, &mut app, vec![]);
+        let done = output.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("连接成功")),
+        );
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "connection test");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    click_label(&ctx, &mut app, "应用设置");
+    assert!(app.dialog.is_none());
+    let key = app.assistant.vault.get(&mock.url).unwrap();
+    assert!(key.is_some_and(|k| k.expose() == "sk-private-value"));
+    for file in std::fs::read_dir(temp.path()).unwrap().flatten() {
+        if let Ok(text) = std::fs::read_to_string(file.path()) {
+            assert!(!text.contains("sk-private-value"));
+        }
+    }
+
+    // Another address has no key, and a key typed for the old one is dropped.
+    let asked = mock.count();
+    show(&mut app);
+    wait_label(&ctx, &mut app, "已保存，输入新值可替换");
+    let other = Mock::start(|_| Answer::Json(200, content("OK")));
+    click_label(&ctx, &mut app, "已保存，输入新值可替换");
+    window_frame(&ctx, &mut app, vec![Event::Text("sk-typed".into())]);
+    if let Some(Dialog::Preferences { draft, .. }) = &mut app.dialog {
+        draft.ai.base_url = other.url.clone();
+    }
+    wait_label(&ctx, &mut app, "此地址没有保存的密钥");
+    click_label(&ctx, &mut app, "测试连接");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while other.count() == 0 && Instant::now() < deadline {
+        window_frame(&ctx, &mut app, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(other.requests.lock().unwrap()[0].authorization, None);
+    assert_eq!(mock.count(), asked);
+}
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn a_remote_shell_is_identified_and_kept_apart_from_local_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let mock = Mock::start(|_| Answer::Json(200, answer(&[("echo from-model", "输出。")])));
+    let (ctx, mut app) = desk("/bin/cat", &[], root.into());
+    app.cfg.ai = AiSettings {
+        share_context: true,
+        ..configured(&mock)
+    };
+    std::fs::write(
+        root.join("remote.zsh"),
+        crate::session::integration::script("zsh"),
+    )
+    .unwrap();
+    std::fs::write(root.join(".zshrc"), "PROMPT='%% '\nunsetopt beep\n").unwrap();
+    // A login shell for the terminal. The identification command runs as sent.
+    let folder = root.display();
+    std::fs::write(
+        root.join("login.sh"),
+        format!(
+            "if test -t 0; then cd '{folder}'; HOME='{folder}' ZDOTDIR='{folder}' exec /bin/zsh -i; fi\nSHELL=/bin/zsh exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n"
+        ),
+    )
+    .unwrap();
+    let (session, mut sshd, server) = crate::session::openssh_tests::connect(
+        root,
+        Protocol::Ssh,
+        true,
+        &format!("/bin/sh '{folder}/login.sh'"),
+        &ctx,
+    );
+    app.suggestions.record(
+        u64::MAX,
+        &Target::Local(Shell::Zsh, root.into(), Default::default()),
+        "echo local-only",
+    );
+    let id = app.desk.active_id().unwrap();
+    let pane = app.desk.panes.get_mut(&id).unwrap();
+    pane.target = Target::Remote(Protocol::Ssh, server.clone());
+    pane.session = Ok(session);
+    ready(&ctx, &mut app);
+
+    // Without the hooks the prompt is a guess, which is enough for history only.
+    assert!(!app.settled_line().unwrap().confirmed);
+    run_line(&ctx, &mut app, "echo remote-one");
+    write(&ctx, &mut app, "echo ");
+    until(&ctx, &mut app, "ghost", |app| ghost(app).is_some());
+    let serial = app.active().unwrap().serial;
+    let candidates = app.suggestions.ghost(serial).unwrap().position.1;
+    assert_eq!(
+        (ghost(&app).as_deref(), candidates),
+        (Some("remote-one"), 1)
+    );
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+
+    run_line(&ctx, &mut app, "source ./remote.zsh");
+    until(&ctx, &mut app, "hooks", |app| {
+        app.settled_line().is_some_and(|l| l.confirmed)
+    });
+    write(&ctx, &mut app, "read -s x");
+    until(&ctx, &mut app, "typed", |app| {
+        line(app).as_deref() == Some("read -s x")
+    });
+    hit(&ctx, &mut app, Key::Enter);
+    until(&ctx, &mut app, "silent read", |app| {
+        app.active().unwrap().console() == Console::Busy
+    });
+    hit(&ctx, &mut app, Key::Enter);
+    ready(&ctx, &mut app);
+
+    open(&ctx, &mut app);
+    ask(&ctx, &mut app, "say hello");
+    wait_label(&ctx, &mut app, "输出。");
+    {
+        let requests = mock.requests.lock().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&requests[0].body).unwrap();
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        let facts: serde_json::Value = serde_json::from_str(user).unwrap();
+        let environment = &facts["environment"];
+        assert_eq!(environment["session"], "ssh");
+        assert_eq!(environment["shell"], "zsh");
+        assert_ne!(environment["operating_system"], "unknown");
+        assert!(user.contains("remote-one") && !user.contains("local-only"));
+        assert!(!user.contains(&server.host) && !user.contains(&server.user));
+    }
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "insert", |app| {
+        line(app).as_deref() == Some("echo from-model")
+    });
+    let _ = sshd.kill();
+    let _ = sshd.wait();
+}
