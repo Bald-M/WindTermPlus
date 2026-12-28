@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WindTermPlus
+Comment=Terminal, SSH and SFTP client
+Comment[zh_CN]=终端、SSH 与 SFTP 客户端
+Exec=windterm-plus
+Icon=windterm-plus
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;ssh;sftp;terminal;
+StartupWMClass=WindTermPlus

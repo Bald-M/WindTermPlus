@@ -258,7 +258,6 @@ impl<'a> Sheet<'a> {
                 self.p.text
             },
         );
-        #[cfg(target_os = "macos")]
         if response.clicked() {
             let dialog = rfd::FileDialog::new();
             let path = if folder {
@@ -270,8 +269,6 @@ impl<'a> Sheet<'a> {
                 *val = path.to_string_lossy().into_owned();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = folder;
     }
     pub fn divider(&self, r: Rect, divider: f32) {
         let colors = if self.p.dark {

@@ -237,11 +237,16 @@ impl TerminalApp {
                 if let Some(home) = dirs::home_dir() {
                     private.push((home.to_string_lossy().into_owned(), "~"));
                 }
-                if let Ok(user) = std::env::var("USER") {
+                if let Ok(user) = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }) {
                     private.push((user, "USER"));
                 }
-                let name = rustix::system::uname();
-                let name = name.nodename().to_string_lossy().into_owned();
+                #[cfg(unix)]
+                let name = rustix::system::uname()
+                    .nodename()
+                    .to_string_lossy()
+                    .into_owned();
+                #[cfg(windows)]
+                let name = std::env::var("COMPUTERNAME").unwrap_or_default();
                 if let Some((short, _)) = name.split_once('.') {
                     private.push((short.into(), "HOST"));
                 }
@@ -249,6 +254,7 @@ impl TerminalApp {
                 let system = match std::env::consts::OS {
                     "macos" => "macOS",
                     "linux" => "Linux",
+                    "windows" => "Windows",
                     other => other,
                 };
                 let host = Host {

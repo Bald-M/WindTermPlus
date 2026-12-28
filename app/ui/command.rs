@@ -25,7 +25,6 @@ pub(super) enum Command {
     NewShell(Shell),
     Folder,
     Connect,
-    #[cfg(target_os = "macos")]
     ProfilesDirectory,
     EditDefaults,
     Edit(usize),
@@ -69,31 +68,33 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
     if !mods.mac_cmd && (cfg!(target_os = "macos") || !mods.ctrl || !mods.shift) {
         return None;
     }
+    // Elsewhere Ctrl+Shift stands for Command, and Alt for the additional Shift.
+    let extra = if mods.mac_cmd { mods.shift } else { mods.alt };
     Some(match key {
         Key::T => New,
         Key::N => Connect,
         Key::O => Folder,
-        Key::B if mods.shift => ToggleBottom,
+        Key::B if extra => ToggleBottom,
         Key::B => ToggleSidebar,
-        Key::F if mods.shift => FocusMode,
+        Key::F if extra => FocusMode,
         Key::F => Find,
         Key::Comma => Settings,
         Key::Slash | Key::Questionmark => Help,
         Key::Q => Quit,
-        Key::D => Split(if mods.shift { Axis::Down } else { Axis::Across }),
+        Key::D => Split(if extra { Axis::Down } else { Axis::Across }),
         Key::W => {
-            if mods.shift {
+            if extra {
                 CloseTab
             } else {
                 ClosePane
             }
         }
         Key::Enter => Maximize,
-        Key::CloseBracket => NextPane,
+        Key::CloseBracket | Key::CloseCurlyBracket => NextPane,
         Key::Equals | Key::Plus => Zoom(1),
         Key::Minus => Zoom(-1),
         Key::Num0 => Zoom(0),
-        Key::Num1 => Select(0),
+        Key::Num1 | Key::Exclamationmark => Select(0),
         Key::Num2 => Select(1),
         Key::Num3 => Select(2),
         Key::Num4 => Select(3),
@@ -111,6 +112,30 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
     })
 }
 
+/// Labels are written with macOS symbols and translated for other keyboards.
+pub(super) fn keys(label: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") {
+        return label.into();
+    }
+    other_keys(label).into()
+}
+
+fn other_keys(label: &str) -> String {
+    [
+        ("⇧⌘", "Ctrl+Shift+Alt+"),
+        ("Meta+Shift+", "Ctrl+Shift+Alt+"),
+        ("⇧⌃", "Ctrl+Shift+"),
+        ("⌘", "Ctrl+Shift+"),
+        ("Meta+", "Ctrl+Shift+"),
+        ("⌃", "Ctrl+"),
+        ("⇧", "Shift+"),
+    ]
+    .iter()
+    .fold(label.to_owned(), |text, (mac, other)| {
+        text.replace(mac, other)
+    })
+}
+
 pub(super) fn review_paste(text: &str) -> bool {
     text.contains(['\r', '\n']) || text.len() > 4096
 }
@@ -123,7 +148,6 @@ impl TerminalApp {
             New => self.open(ctx, local(&self.cfg, self.cfg.shell), None),
             NewShell(shell) => self.open(ctx, local(&self.cfg, shell), None),
             Folder => {
-                #[cfg(target_os = "macos")]
                 if let Some(dir) = rfd::FileDialog::new()
                     .set_title(lang.pick(
                         "Choose the terminal working directory",
@@ -137,8 +161,6 @@ impl TerminalApp {
                         None,
                     );
                 }
-                #[cfg(not(target_os = "macos"))]
-                self.run(ctx, Settings);
             }
             DockShell => {
                 self.desk.open_in(
@@ -205,18 +227,29 @@ impl TerminalApp {
                     });
                 }
             }
-            #[cfg(target_os = "macos")]
             ProfilesDirectory => {
+                #[cfg(windows)]
+                let opener =
+                    crate::connection::windows_path("SystemRoot", r"C:\Windows", "explorer.exe");
+                #[cfg(not(windows))]
+                let opener = if cfg!(target_os = "macos") {
+                    "/usr/bin/open"
+                } else {
+                    "xdg-open"
+                };
+                // Some openers run until the file manager closes, and Explorer always
+                // reports failure, so only a missing program is an error.
                 if let Some(dir) = self.path.as_ref().and_then(|path| path.parent())
-                    && !std::process::Command::new("/usr/bin/open")
+                    && std::process::Command::new(opener)
                         .arg(dir)
-                        .status()
-                        .is_ok_and(|status| status.success())
+                        .spawn()
+                        .map(|mut child| std::thread::spawn(move || child.wait()))
+                        .is_err()
                 {
                     self.dialog = Some(Dialog::Error(
                         lang.pick(
-                            "Could not open the profiles directory in Finder.",
-                            "无法在访达中打开配置目录。",
+                            "Could not open the profiles directory.",
+                            "无法打开配置目录。",
                         )
                         .into(),
                     ));
@@ -464,6 +497,47 @@ mod tests {
             shortcut(Key::Equals, Modifiers::MAC_CMD),
             Some(Command::Zoom(1))
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_shift_reaches_every_command_and_alt_selects_the_variant() {
+        let base = Modifiers::CTRL | Modifiers::SHIFT;
+        for (key, plain, variant) in [
+            (Key::B, Command::ToggleSidebar, Command::ToggleBottom),
+            (Key::F, Command::Find, Command::FocusMode),
+            (Key::W, Command::ClosePane, Command::CloseTab),
+            (
+                Key::D,
+                Command::Split(Axis::Across),
+                Command::Split(Axis::Down),
+            ),
+        ] {
+            assert_eq!(shortcut(key, base), Some(plain));
+            assert_eq!(shortcut(key, base | Modifiers::ALT), Some(variant));
+        }
+        // Shifted punctuation arrives as its own logical key.
+        assert_eq!(
+            shortcut(Key::CloseCurlyBracket, base),
+            Some(Command::NextPane)
+        );
+        assert_eq!(
+            shortcut(Key::Exclamationmark, base),
+            Some(Command::Select(0))
+        );
+    }
+
+    #[test]
+    fn shortcut_labels_match_other_keyboards() {
+        for (mac, other) in [
+            ("Find    ⌘F", "Find    Ctrl+Shift+F"),
+            ("⌘D   /   ⇧⌘D", "Ctrl+Shift+D   /   Ctrl+Shift+Alt+D"),
+            ("⇧⌃Tab", "Ctrl+Shift+Tab"),
+            ("Meta+Shift+W", "Ctrl+Shift+Alt+W"),
+            ("⇧Enter", "Shift+Enter"),
+        ] {
+            assert_eq!(other_keys(mac), other);
+        }
     }
 
     #[test]

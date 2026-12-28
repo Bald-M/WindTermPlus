@@ -134,10 +134,10 @@ impl Profile {
                 self.shell.row(ui, p, "Shell", None, false);
             });
         });
-        ui.label(lang.pick(
+        ui.label(command::keys(lang.pick(
             "Press ⇧⌘F to exit Focus Mode and restore your layout.",
             "按 ⇧⌘F 退出专注模式并恢复布局。",
-        ));
+        )));
         ui.horizontal(|ui| {
             ui.checkbox(
                 &mut self.ask,

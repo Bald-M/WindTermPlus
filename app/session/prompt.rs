@@ -2,11 +2,12 @@
 //! cells and the state of the terminal device. Keystrokes are never inspected,
 //! so a password that is not echoed cannot be seen here.
 use super::{
-    lines::{prompt, wraps},
+    lines::{input_column, wraps},
     marks::Phase,
     *,
 };
 use alacritty_terminal::term::cell::{Cell, Flags};
+#[cfg(unix)]
 use rustix::termios::{LocalModes, tcgetattr, tcgetpgrp};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,11 +30,24 @@ pub(crate) enum Console {
 }
 
 /// The local shell behind this PTY. An SSH client says nothing about the far end.
+#[cfg(unix)]
 pub(super) struct Foreground {
     pub tty: std::fs::File,
     pub pid: i32,
 }
 
+/// A pseudoconsole does not tell which program is reading from it.
+#[cfg(windows)]
+pub(super) enum Foreground {}
+
+#[cfg(windows)]
+impl Foreground {
+    fn edits_line(&self) -> bool {
+        match *self {}
+    }
+}
+
+#[cfg(unix)]
 impl Foreground {
     // Line editors turn canonical input off. `read -s`, sudo and ssh password
     // prompts either keep it on or belong to a different process group.
@@ -131,7 +145,7 @@ impl Session {
                     // The rows differ when the prompt wraps or the screen has moved.
                     Some((row, column)) if start.0 == row as i32 => column,
                     Some(_) => return None,
-                    None => prompt(first)? + 2,
+                    None => input_column(first)?,
                 };
                 let text = from(column)?;
                 // Readline replaces the prompt during a history search.

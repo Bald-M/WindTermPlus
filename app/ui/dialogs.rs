@@ -119,7 +119,6 @@ fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
     ui.horizontal(|ui| {
         let width = ui.available_width() - 33.;
         ui.add(field(value, hint).desired_width(width - 10.));
-        #[cfg(target_os = "macos")]
         if ui
             .add_sized(
                 [26., 23.],
@@ -221,7 +220,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
             ui,
             r.right_center(),
             Align2::RIGHT_CENTER,
-            keys,
+            &command::keys(keys),
             12.,
             p.accent,
         );
@@ -311,6 +310,8 @@ impl TerminalApp {
                 Dialog::Server { .. } => 622.,
                 Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
                 Dialog::Preferences { .. } => 558.,
+                // Spelled-out modifiers need more room than the macOS symbols.
+                Dialog::Help if !cfg!(target_os = "macos") => 570.,
                 _ => 432.,
             };
             ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));

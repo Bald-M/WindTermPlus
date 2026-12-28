@@ -60,6 +60,8 @@ fn exercise(shell: &str, integrated: bool) {
         "PROMPT='test %% '\n"
     };
     let bash = "PS1='test \\$ '\n";
+    // macOS turns this on in /etc/zshrc.
+    let zsh = format!("setopt combiningchars\n{zsh}");
     fs::write(home.path().join(".zshrc"), zsh).unwrap();
     fs::write(home.path().join(".profile"), bash).unwrap();
     let mut s = open(shell, home.path(), integrated);
@@ -80,12 +82,18 @@ fn exercise(shell: &str, integrated: bool) {
     s.input(long.clone().into_bytes());
     wait(&mut s, "soft wrap", line(&long));
     s.resize(size(57, 20));
-    wait(&mut s, "resized", line(&long));
+    // Newer versions of bash mark the prompt, but cannot tell where it went.
+    wait(&mut s, "resized", |s| {
+        line(&long)(s) || (shell == "bash" && integrated && s.console() == Console::Unknown)
+    });
     s.input(b"\r".to_vec());
     wait(&mut s, "next prompt", line(""));
     // Silent and canonical reads belong to a program, even inside the shell itself.
     s.input(b"read -s x\r".to_vec());
     wait(&mut s, "silent read", |s| s.console() == Console::Busy);
+    // Newer versions of bash report a command just before it starts.
+    let start = || std::thread::sleep(Duration::from_millis(200));
+    start();
     s.input(b"hunter2".to_vec());
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(s.console(), Console::Busy);
@@ -95,6 +103,7 @@ fn exercise(shell: &str, integrated: bool) {
     wait(&mut s, "foreground program", |s| {
         s.console() == Console::Busy
     });
+    start();
     s.input(b"$ fake\r".to_vec());
     wait(&mut s, "echo", |s| s.text().matches("$ fake").count() == 2);
     assert_eq!(s.console(), Console::Busy);

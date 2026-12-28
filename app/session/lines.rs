@@ -13,17 +13,34 @@ pub(super) fn wraps(cells: &[Cell]) -> bool {
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
-pub(super) fn prompt(cells: &[Cell]) -> Option<usize> {
+/// cmd.exe prints its directory and no space, as in C:\Users>dir.
+fn is_cmd(cells: &[Cell]) -> bool {
+    matches!(cells, [drive, colon, slash, ..]
+        if drive.c.is_ascii_uppercase() && (colon.c, slash.c) == (':', '\\'))
+}
+
+/// Where the input starts after a familiar prompt.
+pub(super) fn input_column(cells: &[Cell]) -> Option<usize> {
+    Some(prompt(cells)? + if is_cmd(cells) { 1 } else { 2 })
+}
+
+fn prompt(cells: &[Cell]) -> Option<usize> {
+    let hidden = cells.iter().any(|cell| cell.flags.contains(Flags::HIDDEN));
+    if is_cmd(cells) {
+        return cells.iter().position(|c| c.c == '>').filter(|_| !hidden);
+    }
     let mark = cells
         .windows(2)
         .take(128)
         .position(|pair| pair[1].c == ' ' && matches!(pair[0].c, '$' | '%' | '#' | '❯' | '>'))?;
-    let hidden = cells.iter().any(|cell| cell.flags.contains(Flags::HIDDEN));
     if hidden || (cells[mark].c == '%' && mark > 0 && cells[mark - 1].c.is_ascii_digit()) {
         return None;
     }
-    if cells[mark].c == '>' && !cells[..mark].iter().map(|c| c.c).eq("sftp".chars()) {
-        return None;
+    if cells[mark].c == '>' {
+        let text: String = cells[..mark].iter().map(|c| c.c).collect();
+        if text != "sftp" && !text.starts_with("PS ") {
+            return None;
+        }
     }
     // psql: `name=#`, and `name-#` or `name(#` for a continued statement.
     if cells[mark].c == '#' && mark > 0 && matches!(cells[mark - 1].c, '=' | '-' | '(' | '\'') {

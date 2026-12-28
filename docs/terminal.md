@@ -8,6 +8,27 @@
 
 运行 `./scripts/build-macos.sh` 会将当前架构的可执行文件、图标和应用信息打包到 `dist/WindTermPlus.app`，并生成 `dist/WindTermPlus.zip`。脚本会校验应用信息和本地临时签名。用 `open dist/WindTermPlus.app` 启动，不会覆盖 `/Applications/WindTerm.app`。打包版未做 Developer ID 签名和 Apple 公证。当前实机验证范围为 macOS 15.2、Apple Silicon。
 
+## Windows 和 Linux
+
+当前只构建 x86_64。两个脚本都从仓库根目录运行，读取 `Cargo.toml` 的版本号，结果写入 `dist/`。
+
+- `./scripts/build-windows.sh` 在 macOS 或 Linux 上交叉编译，需要 `cargo-xwin`、LLVM（提供 `llvm-rc`）、`makensis`、`zip` 和 Rust 目标 `x86_64-pc-windows-msvc`。首次运行会下载 Windows SDK。C 运行时静态链接，不需要安装 Visual C++ 运行库。
+- `./scripts/build-linux.sh` 在 macOS 上通过 Docker 使用 `rust:1-bullseye` 构建，兼容 glibc 2.31 以上的系统。在 x86_64 Linux 上默认直接构建，需要 `objdump` 和 `dpkg-deb`，所需的最低 glibc 取决于本机，发布时加 `--docker`。
+
+Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始菜单快捷方式和卸载项。卸载不会删除 `%APPDATA%\WindTermPlus` 中的设置。安装包没有代码签名，SmartScreen 可能提示未知发布者。Linux 的 `.deb` 安装到 `/usr/bin/windterm-plus`，用 `sudo apt install ./文件名.deb` 安装可同时补齐依赖。便携版不会安装依赖，精简系统若提示缺少 `libxkbcommon-x11.so`，请安装 `libxkbcommon-x11-0`。
+
+便携版靠程序旁的 `portable.txt` 识别，设置和保存的命令历史写入同目录的 `data/`。删除该文件后改用当前用户的配置目录。程序所在目录必须可写。
+
+与 macOS 版的差异：
+
+- 快捷键用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。例如 `Ctrl+Shift+T` 新建终端，`Ctrl+Shift+Alt+D` 上下分屏。`Ctrl+Tab` 不变。菜单和帮助窗口显示当前平台的按键。
+- 终端中的 `Ctrl+C` 中断任务，`Ctrl+Shift+C` 复制。Windows 上有选中内容时，`Ctrl+C` 先复制并取消选择，再按一次才中断。`Ctrl+V` 和 `Ctrl+Shift+V` 都是粘贴。`Alt` 加字符发送 Meta 序列。
+- Windows 的默认 Shell 是 Windows PowerShell，还会列出已安装的 PowerShell 7、命令提示符、Git Bash 和 WSL。拖入的路径按对应 Shell 的规则加引号。
+- Windows 使用系统自带的 OpenSSH 客户端（`%SystemRoot%\System32\OpenSSH`）。缺少时在「设置 → 可选功能」中安装。该客户端不支持连接复用，因此没有「服务器资源」面板。
+- 窗口不透明度和原生应用菜单仅在 macOS 上提供。显示需要 OpenGL 2.0 以上，部分远程桌面和虚拟机环境可能不满足。
+- Linux 的文件和文件夹选择窗口需要 xdg-desktop-portal 或 zenity，两者都没有时点「浏览」不会弹出窗口，可直接填写路径。
+- 中文依赖系统字体。Linux 需要安装 Noto Sans CJK 或文泉驿字体。
+
 ## 使用终端
 
 启动时，底部「Shell」会运行登录 Shell。中间主区留给新会话。按 `⌘T`，或在右侧展开 `Shell sessions` 并双击本机已安装的 Shell，即可在主区打开终端。主区和底部各自保留标签和分屏，点击终端可切换输入焦点。
@@ -99,7 +120,7 @@
 
 内置 OpenAI、DeepSeek、通义千问、智谱 AI、Ollama 和 LM Studio 的地址，也可填写其他兼容 OpenAI Chat Completions 的地址。请求由本机直接发出，不经过中转服务，也不跟随跳转。
 
-API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，不写入设置文件或日志。密钥按接口地址分别保存。更换地址后不会把旧密钥发往新地址，需要重新填写。除本机地址外，密钥只通过 HTTPS 发送。本地打包版使用临时签名，重新构建后 macOS 可能再次询问钥匙串访问权限。
+API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使用凭据管理器，Linux 使用 Secret Service（如 GNOME 密钥环，需要已登录的桌面会话），不写入设置文件或日志。密钥按接口地址分别保存。更换地址后不会把旧密钥发往新地址，需要重新填写。除本机地址外，密钥只通过 HTTPS 发送。本地打包版使用临时签名，重新构建后 macOS 可能再次询问钥匙串访问权限。
 
 #### 发送的内容
 
@@ -124,7 +145,8 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，不写入�
 - 启动文件若直接覆盖 bash 的 `PROMPT_COMMAND` 或 zsh 的 `precmd_functions`，集成不会生效。前一种情况下 `PROMPT_COMMAND` 会保留为导出变量，可在启动文件中加一行 `export -n PROMPT_COMMAND`。
 - 历史文件只读取主目录下的 `.zsh_history` 和 `.bash_history`，不支持自定义的 `HISTFILE`。
 - 在本地标签中运行 tmux 或再手动执行 `ssh` 时，应用只能看到该程序正在运行，不提供预测，也不会插入或执行命令。请用 `⌘N` 建立 SSH 会话。
-- fish 没有集成脚本，也未验证。Linux 和 Windows 上未验证。
+- fish 没有集成脚本，也未验证。
+- Windows 的 cmd 和 PowerShell 没有集成脚本，只能识别默认提示符，并且无法判断是否有程序正在读取输入，因此执行命令始终需要再按一次回车。
 
 ### 批量发送与断开
 
@@ -165,15 +187,15 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，不写入�
 
 在 `sftp>` 提示符出现后，可直接输入 `ls`、`pwd`、`cd`、`lpwd`、`lcd`、`put`、`get`、`bye` 等命令，也可以通过文件管理器或右键菜单填写上传和下载表单。拖入一个本地文件会打开上传表单。表单会插入命令，核对路径后按回车执行。请留意同名文件可能被覆盖。
 
-当前 Rust 版使用系统 OpenSSH 和 SFTP 客户端。Telnet、裸 TCP 和串口设置页仅供预览，不能连接。远程目录浏览仍使用 `sftp>` 命令。状态栏的「锁屏」显示 macOS 锁屏快捷键，「隧道」入口提示如何使用系统 SSH 配置。**Sysmon** 显示当前终端尺寸和回滚信息，默认在本地 Shell 开启、SSH 关闭。
+当前 Rust 版使用系统 OpenSSH 和 SFTP 客户端。Telnet、裸 TCP 和串口设置页仅供预览，不能连接。远程目录浏览仍使用 `sftp>` 命令。状态栏的「锁屏」显示当前系统的锁屏快捷键，「隧道」入口提示如何使用系统 SSH 配置。**Sysmon** 显示当前终端尺寸和回滚信息，默认在本地 Shell 开启、SSH 关闭。
 
 ### 本地数据
 
-偏好设置（含 AI 服务地址和模型，不含 API Key）和明确保存的连接写入 `~/Library/Application Support/WindTermPlus/settings.json`。应用记录主机、用户名、端口、协议、显示名称、分组、描述及可选身份文件路径。配置为明文 JSON，请勿在描述等字段中填写凭据。应用在 macOS 上通过同目录的 `settings.lock` 防止同时写入，并以仅当前用户可读写的权限原子替换配置。命令栏只更新本次更改的选项。损坏的配置会触发提示，本次运行不会覆盖原文件。
+偏好设置（含 AI 服务地址和模型，不含 API Key）和明确保存的连接写入 `~/Library/Application Support/WindTermPlus/settings.json`，Windows 为 `%APPDATA%\WindTermPlus\settings.json`，Linux 为 `~/.config/WindTermPlus/settings.json`。便携版写入程序旁的 `data/`，API Key 仍保存在系统凭据存储中。应用记录主机、用户名、端口、协议、显示名称、分组、描述及可选身份文件路径。配置为明文 JSON，请勿在描述等字段中填写凭据。应用通过同目录的 `settings.lock` 防止同时写入，并原子替换配置。在 macOS 和 Linux 上，配置文件仅当前用户可读写，Windows 沿用所在目录的权限。命令栏只更新本次更改的选项。损坏的配置会触发提示，本次运行不会覆盖原文件。
 
 命令历史默认仅保留在当前窗口的内存中。远程历史按协议、主机或别名、用户名和端口区分，使用连接中填写的值。本地按 Shell 选项区分。每个历史位置合计保留最近 500 条，同一目标的相同命令只保留最新一条。超过 16 KiB 的命令可发送但不记入历史。
 
-在「选项」中主动选择「保存到本机（明文）」后，命令及上述目标信息写入设置文件旁的 `command-history.json`，macOS 上仅当前用户可读写。多个窗口同时写入时，应用通过同目录的 `command-history.lock` 避免覆盖，未能写入会显示提示。切换位置不会迁移或删除已有记录。如需删除本机历史，请先在该位置清空对应目标的历史。开启「隐私模式」可暂停记录新命令。输入框不会识别命令中的密码、令牌等敏感信息，请勿在此填写凭据，登录时请使用终端中的交互提示。
+在「选项」中主动选择「保存到本机（明文）」后，命令及上述目标信息写入设置文件旁的 `command-history.json`，macOS 和 Linux 上仅当前用户可读写。多个窗口同时写入时，应用通过同目录的 `command-history.lock` 避免覆盖，未能写入会显示提示。切换位置不会迁移或删除已有记录。如需删除本机历史，请先在该位置清空对应目标的历史。开启「隐私模式」可暂停记录新命令。输入框不会识别命令中的密码、令牌等敏感信息，请勿在此填写凭据，登录时请使用终端中的交互提示。
 
 应用不采集终端中的登录密码、密钥口令和滚屏内容，也不读取原版 WindTerm 的会话库。启用历史预测时会在内存中读取本机 Shell 的历史文件，不会修改。Shell 的历史记录和 OpenSSH 的已知主机仍由相应工具管理，钥匙串中只读写应用自己的 API Key。终端的 OSC 52 剪贴板访问默认关闭。
 
@@ -190,6 +212,8 @@ python3 -B -m unittest discover -s tests -v
 默认 Rust 测试会启动临时 PTY，检查中英文、ANSI、组合字符、光标、尺寸更新、回滚、Ctrl+C、分屏和输入隔离。macOS 上还运行系统 Vim、Bash、OpenSSH 配置解析和本地 SFTP 子系统测试。
 
 AI 功能的测试使用本机模拟服务、临时配置和内存中的示例密钥，不访问真实服务。默认测试不访问钥匙串，下方 `--ignored` 命令另有一项测试会写入一条示例值，读回后立即删除。
+
+Linux 上可运行同一组命令。Windows 上依赖 `/bin/sh`、bash 或 zsh 的测试会失败，尚未改造。终端输入输出由名称以 `windows_` 开头的测试检查，需要在真实的 Windows 10 1809 或更高版本上运行，Wine 的伪控制台不完整。
 
 以下四个 macOS 集成测试需要可用的 `/usr/sbin/sshd`、`/usr/bin/ssh-keygen` 和普通用户身份。每项测试只接受一个 `127.0.0.1` 上的临时连接，在独立目录创建测试密钥并固定主机公钥，随后删除。它们检查 SSH 远端 PTY、错误主机密钥拒绝、带认证的 SFTP 文件往返，以及 SSH 会话的命令预测、系统识别和历史隔离，无需开启系统“远程登录”。
 
@@ -239,4 +263,4 @@ done
 | [workspace.rs](../app/workspace.rs)、[layout.rs](../app/layout.rs) | 标签与窗格状态、分屏树和关闭后的布局恢复 |
 | [settings.rs](../app/settings.rs) | 用户偏好与连接配置 |
 | [ui/tests/](../app/ui/tests/) | 按功能分组的界面交互测试 |
-| [desktop.rs](../examples/desktop.rs)、[build-macos.sh](../scripts/build-macos.sh) | 桌面验证和 macOS 打包 |
+| [desktop.rs](../examples/desktop.rs)、[scripts/](../scripts/)、[build.rs](../build.rs) | 桌面验证、各平台打包和 Windows 资源 |

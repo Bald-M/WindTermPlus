@@ -19,7 +19,7 @@ Before changing code, configuration, or project documentation, read and follow `
 
 ## Changes and verification
 
-- The Rust project root is the repository root. Start the app with `cargo run --locked`, and build the local app with `./scripts/build-macos.sh`. Keep `Cargo.lock`, and do not commit `target/` or `dist/`. `src/` is an upstream snapshot. Do not turn it into the Rust source directory.
+- The Rust project root is the repository root. Start the app with `cargo run --locked`, and build the local app with `./scripts/build-macos.sh`. `./scripts/build-windows.sh` and `./scripts/build-linux.sh` build the portable packages and installers. Keep `Cargo.lock`, and do not commit `target/` or `dist/`. `src/` is an upstream snapshot. Do not turn it into the Rust source directory.
 - For Rust changes, run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked --all-targets`. For changes that involve SSH, SFTP, or desktop interaction, follow the [verification guide](docs/terminal.md#验证真实会话) and use temporary configuration and local test services. Do not read, export, or commit the user's real connections or credentials.
 - A fresh clone does not contain `workspace/`. First run `python3 -B -m unittest discover -s tests -v`, which checks the tools in temporary directories. The full tests require Git and `c++filt`. For documentation changes, check relative links, commands, and cited data.
 - To change generation logic, edit the scripts under `tools/`. Default paths are defined centrally in `tools/project_paths.py`. Avoid depending on the caller's current directory. Keep `src/`, `docs/upstream/`, and `benchmarks/` as they are upstream.

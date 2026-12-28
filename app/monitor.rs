@@ -133,7 +133,7 @@ fn describe(output: &str) -> Option<Host> {
 fn run(socket: &Path, script: &str) -> Option<String> {
     // Quote the fixed script for the login shell. No host or UI data enters it.
     let script = format!("sh -c '{}'", script.replace('\'', "'\"'\"'"));
-    let mut child = Command::new("/usr/bin/ssh")
+    let mut child = Command::new(crate::connection::Protocol::Ssh.program())
         .args(["-F", "/dev/null", "-T", "-S"])
         .arg(socket)
         .args([
@@ -190,8 +190,15 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    // Win32-OpenSSH has no connection multiplexing, so there is no channel to sample.
+    #[cfg(windows)]
+    pub fn prepare(_: &mut Launch) -> Option<Box<Self>> {
+        None
+    }
+
+    #[cfg(not(windows))]
     pub fn prepare(cmd: &mut Launch) -> Option<Box<Self>> {
-        if cmd.program != "/usr/bin/ssh" {
+        if cmd.program != crate::connection::Protocol::Ssh.program() {
             return None;
         }
         // Short path for sockaddr_un, private even with a permissive umask.

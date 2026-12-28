@@ -1,3 +1,5 @@
+// A release build must not open a console window beside the application.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use eframe::egui;
 use windterm_plus::TerminalApp;
 

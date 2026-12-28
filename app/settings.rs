@@ -99,6 +99,12 @@ impl Default for Settings {
 
 impl Settings {
     pub fn path() -> Option<PathBuf> {
+        // The portable packages ship this marker beside the executable.
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(path) = portable_path(&exe)
+        {
+            return Some(path);
+        }
         dirs::config_dir().map(|base| base.join("WindTermPlus/settings.json"))
     }
 
@@ -188,6 +194,13 @@ impl Settings {
     }
 }
 
+fn portable_path(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    dir.join("portable.txt")
+        .is_file()
+        .then(|| dir.join("data/settings.json"))
+}
+
 fn unsaved_settings() -> UiError {
     UiError::new("Cannot save settings", "无法保存设置")
 }
@@ -213,6 +226,18 @@ pub(crate) fn with_write_lock<T>(
         flock(&lock, FlockOperation::NonBlockingLockExclusive)
             .map_err(|e| failed().with_detail(e))?;
         lock
+    };
+    // Denying every share mode makes a second open fail until this handle closes.
+    #[cfg(windows)]
+    let _lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(path.with_extension("lock"))
+            .map_err(|e| failed().with_detail(e))?
     };
     let result = update();
     // A concurrently spawned PTY can briefly inherit the descriptor before exec.
@@ -297,6 +322,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_marker_beside_the_executable_selects_portable_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("windterm-plus");
+        assert_eq!(portable_path(&exe), None);
+        fs::write(dir.path().join("portable.txt"), "").unwrap();
+        let path = portable_path(&exe).unwrap();
+        assert_eq!(path, dir.path().join("data/settings.json"));
+        Settings::default().save(&path).unwrap();
+        assert!(path.is_file());
+    }
+
+    #[test]
     fn invalid_preferences_are_not_silently_treated_as_defaults() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");
@@ -320,6 +357,22 @@ mod tests {
                 .is_err()
         );
         assert_eq!(fs::read(path).unwrap(), invalid);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_settings_have_a_single_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let failed = || UiError::new("busy", "busy");
+        with_write_lock(&path, failed, || {
+            assert!(Settings::default().save(&path).is_err());
+            Ok(())
+        })
+        .unwrap();
+        Settings::default().save(&path).unwrap();
+        // Replacing an existing file must work too.
+        Settings::default().save(&path).unwrap();
     }
 
     #[cfg(unix)]

@@ -206,8 +206,8 @@ impl TerminalApp {
                     .count()
                     .saturating_sub(limit.saturating_sub(1));
                 short.extend(files.path.chars().skip(suffix));
-                if !short.ends_with('/') {
-                    short.push('/');
+                if !short.ends_with(std::path::is_separator) {
+                    short.push(std::path::MAIN_SEPARATOR);
                 }
             }
             let response = ui.place(

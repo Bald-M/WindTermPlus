@@ -366,6 +366,9 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
             continue;
         }
         let name = first.rsplit('/').next().unwrap_or(first).to_lowercase();
+        let name = name
+            .strip_suffix(".exe")
+            .map_or(name.clone(), str::to_owned);
         let with_value: &[&str] = match name.as_str() {
             "sudo" | "doas" => {
                 found.push(Risk::Privilege);
@@ -428,6 +431,42 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
             add(Risk::Script)
         }
         "rm" | "rmdir" | "unlink" | "shred" | "srm" | "del" | "trash" => add(Risk::Delete),
+        // Windows commands, for cmd and PowerShell.
+        "erase" | "rd" | "remove-item" | "ri" | "clear-content" | "clear-recyclebin" => {
+            add(Risk::Delete)
+        }
+        "diskpart" | "format-volume" | "clear-disk" | "initialize-disk" | "remove-partition" => {
+            add(Risk::Disk)
+        }
+        "icacls" | "cacls" | "takeown" | "set-acl" | "set-executionpolicy" => {
+            add(Risk::Permissions)
+        }
+        "restart-computer" | "stop-computer" => add(Risk::Power),
+        "taskkill" | "stop-process" | "spps" => add(Risk::Process),
+        "reg"
+        | "bcdedit"
+        | "stop-service"
+        | "set-service"
+        | "remove-itemproperty"
+        | "set-itemproperty"
+            if !has(&["query", "/enum"]) =>
+        {
+            add(Risk::System)
+        }
+        "sc" | "net" if has(&["stop", "delete", "config"]) => add(Risk::System),
+        "iex" | "invoke-expression" => {
+            add(Risk::Script);
+            inspect(&args.join(" "), depth + 1, found);
+        }
+        "cmd" | "powershell" | "pwsh" => {
+            let run =
+                |a: &String| matches!(a.to_lowercase().as_str(), "/c" | "/k" | "-c" | "-command");
+            if let Some(at) = args.iter().position(run) {
+                inspect(&args[at + 1..].join(" "), depth + 1, found);
+            } else if piped || args.iter().any(|a| a.to_lowercase().starts_with("-e")) {
+                add(Risk::Script);
+            }
+        }
         "find" | "fd" => {
             if has(&["-delete"]) {
                 add(Risk::Delete);

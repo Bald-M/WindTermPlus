@@ -759,6 +759,7 @@ fn keys_go_to_the_vault_and_stay_with_their_address() {
     assert_eq!(mock.count(), asked);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "starts a one-shot loopback sshd with temporary keys"]
 fn a_remote_shell_is_identified_and_kept_apart_from_local_ones() {

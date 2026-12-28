@@ -1,0 +1,7 @@
+WindTermPlus portable
+
+While this file is next to the program, settings and saved command history
+are kept in the "data" folder here. Delete it to use your user profile instead.
+
+此文件与程序放在一起时，设置和保存的命令历史写入同目录的 data 文件夹。
+删除此文件后，程序改用当前用户的配置目录。

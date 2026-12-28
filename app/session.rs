@@ -5,6 +5,8 @@ mod prompt;
 pub(crate) use prompt::{Console, Input};
 pub(crate) const TERM: &str = "xterm-256color";
 use crate::connection::Launch;
+#[cfg(unix)]
+use crate::connection::Protocol;
 use crate::language::UiError;
 use crate::settings::{Cursor, Settings};
 use alacritty_terminal::{
@@ -165,8 +167,19 @@ impl Session {
     ) -> Result<Self, UiError> {
         let mut cmd = cmd;
         let monitor = crate::monitor::Monitor::prepare(&mut cmd);
-        let remote = matches!(cmd.program.as_str(), "/usr/bin/ssh" | "/usr/bin/sftp");
+        #[cfg(unix)]
+        let remote = [Protocol::Ssh, Protocol::Sftp]
+            .iter()
+            .any(|p| p.program() == cmd.program);
+        // The Windows backend escapes arguments but not the program path.
+        #[cfg(windows)]
+        let cmd = Launch {
+            program: format!("\"{}\"", cmd.program),
+            ..cmd
+        };
         let mut options = tty::Options {
+            #[cfg(windows)]
+            escape_args: true,
             shell: Some(tty::Shell::new(cmd.program, cmd.args)),
             working_directory: Some(cmd.cwd),
             drain_on_exit: true,
@@ -215,6 +228,9 @@ impl Session {
         let grid = Arc::new(FairMutex::new(grid));
         let failed = |e| UiError::new("Failed to start the session", "无法启动会话").with_detail(e);
         let pty = tty::new(&options, dim, 0).map_err(failed)?;
+        #[cfg(windows)]
+        let foreground = None;
+        #[cfg(unix)]
         let foreground = if remote {
             None
         } else {
@@ -223,7 +239,7 @@ impl Session {
                 pid: pty.child().id() as i32,
             })
         };
-        let pty = marks::Tapped::new(pty, marks.clone()).map_err(failed)?;
+        let pty = marks::Tapped::new(pty, marks.clone());
         let io = EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| {
             UiError::new(
                 "Failed to start the terminal reader",

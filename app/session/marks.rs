@@ -270,20 +270,28 @@ impl<R: Read> Read for Tap<R> {
 }
 
 /// The platform PTY with the tap in front of its reader.
-pub(super) struct Tapped<P: EventedReadWrite> {
-    pty: P,
-    reader: Tap<std::fs::File>,
+pub(super) struct Tapped<P>(Tap<Output<P>>);
+
+pub(super) struct Output<P>(P);
+
+impl<P: EventedReadWrite> Read for Output<P> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.reader().read(buf)
+    }
 }
 
-impl Tapped<alacritty_terminal::tty::Pty> {
-    pub fn new(pty: alacritty_terminal::tty::Pty, state: Arc<Mutex<State>>) -> io::Result<Self> {
-        let reader = Tap::new(pty.file().try_clone()?, state);
-        Ok(Self { pty, reader })
+impl<P> Tapped<P> {
+    pub fn new(pty: P, state: Arc<Mutex<State>>) -> Self {
+        Self(Tap::new(Output(pty), state))
+    }
+
+    fn pty(&mut self) -> &mut P {
+        &mut self.0.source.0
     }
 }
 
 impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
-    type Reader = Tap<std::fs::File>;
+    type Reader = Tap<Output<P>>;
     type Writer = P::Writer;
 
     unsafe fn register(
@@ -293,7 +301,7 @@ impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
         mode: PollMode,
     ) -> io::Result<()> {
         // SAFETY: the event loop upholds the inner PTY's contract through this wrapper.
-        unsafe { self.pty.register(poll, interest, mode) }
+        unsafe { self.pty().register(poll, interest, mode) }
     }
 
     fn reregister(
@@ -302,31 +310,31 @@ impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
         interest: Event,
         mode: PollMode,
     ) -> io::Result<()> {
-        self.pty.reregister(poll, interest, mode)
+        self.pty().reregister(poll, interest, mode)
     }
 
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
-        self.pty.deregister(poll)
+        self.pty().deregister(poll)
     }
 
     fn reader(&mut self) -> &mut Self::Reader {
-        &mut self.reader
+        &mut self.0
     }
 
     fn writer(&mut self) -> &mut Self::Writer {
-        self.pty.writer()
+        self.pty().writer()
     }
 }
 
 impl<P: EventedPty> EventedPty for Tapped<P> {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
-        self.pty.next_child_event()
+        self.pty().next_child_event()
     }
 }
 
 impl<P: EventedReadWrite + OnResize> OnResize for Tapped<P> {
     fn on_resize(&mut self, size: WindowSize) {
-        self.pty.on_resize(size);
+        self.pty().on_resize(size);
     }
 }
 

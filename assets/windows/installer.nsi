@@ -1,0 +1,72 @@
+; Per-user installer. It needs no administrator rights and never touches settings.
+Unicode true
+SetCompressor /SOLID lzma
+!include MUI2.nsh
+
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WindTermPlus"
+Name "WindTermPlus"
+OutFile "${OUTPUT}"
+InstallDir "$LOCALAPPDATA\Programs\WindTermPlus"
+InstallDirRegKey HKCU "${KEY}" "InstallLocation"
+RequestExecutionLevel user
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "WindTermPlus"
+VIAddVersionKey "FileDescription" "WindTermPlus Setup"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" ""
+
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\WindTermPlus.exe"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+LangString RUNNING ${LANG_ENGLISH} "WindTermPlus is running. Close it and try again."
+LangString RUNNING ${LANG_SIMPCHINESE} "WindTermPlus 正在运行，请关闭后重试。"
+
+; Windows refuses to write or delete a running executable.
+!macro STOP_IF_RUNNING
+    IfErrors 0 +4
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(RUNNING)" /SD IDOK
+        SetErrorLevel 2
+        Abort
+!macroend
+
+Section
+    ClearErrors
+    IfFileExists "$INSTDIR\WindTermPlus.exe" 0 +3
+        FileOpen $0 "$INSTDIR\WindTermPlus.exe" a
+        FileClose $0
+    !insertmacro STOP_IF_RUNNING
+    SetOutPath "$INSTDIR"
+    File "${STAGE}\WindTermPlus.exe"
+    File "${STAGE}\RobotoMono-LICENSE.txt"
+    WriteUninstaller "$INSTDIR\Uninstall.exe"
+    CreateShortcut "$SMPROGRAMS\WindTermPlus.lnk" "$INSTDIR\WindTermPlus.exe"
+    WriteRegStr HKCU "${KEY}" "DisplayName" "WindTermPlus"
+    WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
+    WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\WindTermPlus.exe"
+    WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+    WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+    WriteRegDWORD HKCU "${KEY}" "NoModify" 1
+    WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+    ClearErrors
+    Delete "$INSTDIR\WindTermPlus.exe"
+    !insertmacro STOP_IF_RUNNING
+    Delete "$INSTDIR\RobotoMono-LICENSE.txt"
+    Delete "$INSTDIR\Uninstall.exe"
+    ; Only removes an empty directory, so files added by the user survive.
+    RMDir "$INSTDIR"
+    Delete "$SMPROGRAMS\WindTermPlus.lnk"
+    DeleteRegKey HKCU "${KEY}"
+SectionEnd

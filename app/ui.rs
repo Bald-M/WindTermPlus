@@ -130,6 +130,22 @@ pub struct TerminalApp {
     menu: Option<menu::Native>,
 }
 
+// On Windows, egui reports Ctrl+Insert as the same event as Ctrl+C.
+fn insert_pressed() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetKeyState(key: i32) -> i16;
+        }
+        const VK_INSERT: i32 = 0x2d;
+        // SAFETY: GetKeyState takes a plain virtual key code and has no preconditions.
+        unsafe { GetKeyState(VK_INSERT) < 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 impl TerminalApp {
     pub fn new(ctx: &Context) -> Self {
         let lang = crate::Language::default();
@@ -338,9 +354,9 @@ impl TerminalApp {
         let Some(pane) = self.desk.active() else {
             return;
         };
-        let sftp = match pane.target {
-            Target::Local(..) => false,
-            Target::Remote(Protocol::Sftp, _) => true,
+        let quoting = match pane.target {
+            Target::Local(shell, ..) => shell.quoting(),
+            Target::Remote(Protocol::Sftp, _) => input::Quoting::Sftp,
             Target::Remote(Protocol::Ssh, _) => {
                 self.notify(lang.pick(
                     "Open an SFTP session before uploading a file.",
@@ -349,7 +365,7 @@ impl TerminalApp {
                 return;
             }
         };
-        if sftp {
+        if quoting == input::Quoting::Sftp {
             if paths.len() != 1 {
                 self.notify(lang.pick(
                     "Select one file at a time for SFTP.",
@@ -370,7 +386,7 @@ impl TerminalApp {
                 self.notify(lang.pick("The path is not valid UTF-8.", "路径不是有效的 UTF-8"));
                 return;
             };
-            match input::file_arg(text, false, lang) {
+            match input::file_arg(text, quoting, lang) {
                 Ok(arg) => args.push(arg),
                 Err(e) => {
                     self.notify(e);
@@ -412,6 +428,61 @@ impl TerminalApp {
         });
     }
 
+    // As in Windows Terminal, Ctrl+C copies a selection once and otherwise interrupts.
+    fn control_copy(&mut self, ctx: &Context, cut: bool) {
+        if cfg!(windows)
+            && !cut
+            && let Some(session) = self.active()
+            && session.copy().is_some_and(|text| !text.is_empty())
+        {
+            self.run(ctx, Command::Copy);
+            if let Some(session) = self.active() {
+                session.grid.lock().selection = None;
+            }
+            return;
+        }
+        let (key, byte) = if cut { (Key::X, 0x18) } else { (Key::C, 3) };
+        self.type_key(key, egui::Modifiers::CTRL, vec![byte]);
+    }
+
+    // The native macOS menu serves these shortcuts even while an editor has focus.
+    fn editor_shortcuts(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        use Command::*;
+        raw.events.retain(|event| {
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            match command::shortcut(*key, *modifiers) {
+                // The editor, the search bar or the command bar handles these itself.
+                None
+                | Some(
+                    Copy | Paste | SelectAll | Clear | Cycle(_) | Select(_) | NextPane
+                    | FocusCommandBar,
+                ) => true,
+                Some(Find) if self.find.is_some() => true,
+                Some(command) => {
+                    if self.dialog.is_none() {
+                        self.run(ctx, command);
+                    }
+                    false
+                }
+            }
+        });
+        if self.dialog.is_some() {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+    }
+
     fn terminal_visible(&self) -> bool {
         let layout = self.docks.layout;
         match self.desk.focused {
@@ -424,6 +495,12 @@ impl TerminalApp {
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
+        if !cfg!(target_os = "macos") && (self.find.is_some() || Self::editing(ctx)) {
+            self.editor_shortcuts(ctx, raw);
+            if self.dialog.is_some() {
+                return;
+            }
+        }
         if let Some(search) = &mut self.find {
             if let Some(index) = raw.events.iter().position(|e| {
                 matches!(e, Event::Key { key, pressed: true, modifiers, .. }
@@ -432,9 +509,11 @@ impl TerminalApp {
                 // Only the input after the shortcut belongs to the new editor.
                 raw.events.drain(..=index);
                 self.edit_command(ctx, None);
-                self.command_bar.capture_switch(ctx, self.desk.active_id(), raw);
+                self.command_bar
+                    .capture_switch(ctx, self.desk.active_id(), raw);
             } else if raw.events.iter().any(|e| {
-                matches!(e, Event::Key { key: Key::F, pressed: true, modifiers, .. } if modifiers.mac_cmd)
+                matches!(e, Event::Key { key, pressed: true, modifiers, .. }
+                    if command::shortcut(*key, *modifiers) == Some(Command::Find))
             }) {
                 search.focus = true;
             }
@@ -457,6 +536,8 @@ impl TerminalApp {
         let mut primary = None;
         let mut consume = false;
         let mut local_edit = false;
+        // A fast chord can end within the frame that delivers its events.
+        let mods = raw.modifiers | ctx.input(|i| i.modifiers);
         raw.events.retain(|event| {
             if local_edit {
                 return true;
@@ -530,7 +611,12 @@ impl TerminalApp {
                         }
                     }
                     Event::Text(text) if self.preedit.is_empty() => {
-                        local_edit = self.type_text(ctx, text);
+                        // macOS composes characters with Option. Elsewhere Alt is Meta.
+                        if !cfg!(target_os = "macos") && raw.modifiers.alt {
+                            self.input([b"\x1b", text.as_bytes()].concat());
+                        } else {
+                            local_edit = self.type_text(ctx, text);
+                        }
                     }
                     Event::Ime(ImeEvent::Preedit(text)) => self.preedit.clone_from(text),
                     Event::Ime(ImeEvent::Commit(text)) => {
@@ -538,6 +624,15 @@ impl TerminalApp {
                         local_edit = self.type_text(ctx, text);
                     }
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
+                    // egui reports Ctrl+C and Ctrl+X as clipboard events outside macOS.
+                    Event::Copy | Event::Cut
+                        if !cfg!(target_os = "macos")
+                            && mods.ctrl
+                            && !mods.shift
+                            && !insert_pressed() =>
+                    {
+                        self.control_copy(ctx, *event == Event::Cut)
+                    }
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {
                         if self.cfg.paste_to_command_bar {
@@ -740,6 +835,7 @@ impl eframe::App for TerminalApp {
                 ctx,
                 &mut egui::RawInput {
                     events,
+                    modifiers: ctx.input(|i| i.modifiers),
                     ..Default::default()
                 },
             );
