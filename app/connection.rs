@@ -19,6 +19,8 @@ pub struct Server {
     pub group: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(flatten)]
+    pub other: crate::settings::Unknown,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +59,7 @@ impl Server {
             options: self.options.clone(),
             group: self.group.trim().into(),
             description: self.description.trim().into(),
+            other: self.other.clone(),
         }
     }
 

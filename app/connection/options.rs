@@ -71,6 +71,8 @@ pub struct SessionOptions {
     pub sftp: bool,
     pub preserve_times: bool,
     pub terminal: TerminalOptions,
+    #[serde(flatten)]
+    pub other: crate::settings::Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +94,8 @@ pub struct TerminalOptions {
     pub sysmon: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<SessionIcon>,
+    #[serde(flatten)]
+    pub other: crate::settings::Unknown,
 }
 
 impl TerminalOptions {
@@ -116,6 +120,7 @@ impl Default for SessionOptions {
             sftp: true,
             preserve_times: false,
             terminal: TerminalOptions::default(),
+            other: Default::default(),
         }
     }
 }
@@ -136,6 +141,7 @@ impl Default for TerminalOptions {
             follow_title: false,
             sysmon: None,
             icon: None,
+            other: Default::default(),
         }
     }
 }

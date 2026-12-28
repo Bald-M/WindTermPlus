@@ -2,19 +2,34 @@ use super::*;
 use crate::{Language, TabAction, TabNumbers};
 use controls::Sheet;
 
+impl Language {
+    /// A position in the layout. The labels, and so the fields, differ in width.
+    fn at(self, english: f32, chinese: f32) -> f32 {
+        match self {
+            Self::English => english,
+            Self::SimplifiedChinese => chinese,
+        }
+    }
+}
+
 mod group;
 mod pages;
+pub(in crate::ui::dialogs) use pages::editing_engine;
+pub(in crate::ui) use pages::reset_engines;
 
 impl Sheet<'_> {
     pub(super) fn group_box(&self, name: &str, y: f32, end: f32) {
         // A centered caption in the integral-width rectangle provided by the group box.
         let phase = if name.is_ascii() {
-            let n = name.len() as f32;
-            ((n * 7.2).floor() - theme::ui_width(name)) * 0.5
+            // Qt's advance of a space falls just short of the other glyphs. This only
+            // shows where the total would otherwise be a whole number of points.
+            let width = name.len() as f32 * 7.2 - 0.02 * name.matches(' ').count() as f32;
+            (width.floor() - theme::ui_width(name)) * 0.5
         } else {
             0.
         };
-        self.caption(4. + phase, y + 10., name);
+        let middle = if name.is_ascii() { 10. } else { 9.5 };
+        self.caption(4. + phase, y + middle, name);
         let r = Rect::from_min_max(self.at(1., y + 20.), self.at(self.width(), end));
         group::paint(self.ui, r, self.p.dark);
     }
@@ -24,6 +39,14 @@ impl Sheet<'_> {
     pub(super) fn pref_check(&mut self, y: f32, name: &str, option: &mut bool) {
         self.check_at(self.pref(12., y), name, option);
     }
+    /// Choose one of the named values. The original combo boxes end one point early.
+    fn option<T: Copy + PartialEq>(&mut self, r: Rect, value: &mut T, items: &[(T, &str)]) {
+        let names: Vec<_> = items.iter().map(|(_, name)| *name).collect();
+        let current = items.iter().position(|(v, _)| v == value).unwrap_or(0);
+        if let Some(i) = self.combo(r, &names, current) {
+            *value = items[i].0;
+        }
+    }
     fn pref_locked(&mut self, y: f32, name: &str, checked: bool, hint: &str) {
         let r = self.pref(12., y);
         self.paint_check(r, name, checked, false);
@@ -31,36 +54,33 @@ impl Sheet<'_> {
     }
 }
 
+/// What the pages need from the application, and what they ask it to do.
+#[derive(Default)]
+pub(in crate::ui::dialogs) struct Commands {
+    /// Whether any command is saved on this computer.
+    pub saved: bool,
+    pub clear: bool,
+}
+
 fn appearance(s: &mut Sheet<'_>, cfg: &mut Settings) {
     let l = s.lang;
     s.group_box(l.pick("Application", "应用"), 9., 134.);
-    let right = if l == Language::English { 126. } else { 110. };
+    let right = l.at(126., 116.);
     for (name, y) in [
-        (l.pick("* &Language:", "语言:(L)"), 40.),
-        (l.pick("&Theme:", "主题:(T)"), 69.),
-        (l.pick("&Window opacity:", "窗口不透明度:(W)"), 98.),
+        (l.pick("* &Language:", "语言:(&L)"), 40.),
+        (l.pick("&Theme:", "主题:(&T)"), 69.),
+        (l.pick("&Window opacity:", "窗口不透明度:(&W)"), 98.),
     ] {
-        if name.is_ascii() {
-            let width = (name.len() - 1) as f32 * theme::UI_ADVANCE;
-            controls::label(
-                s.ui,
-                s.at(
-                    right - 6. - width.ceil(),
-                    y + if y < 98. { 11.5 } else { 12. },
-                ),
-                name,
-                s.p.text,
-            );
-        } else {
-            text(
-                s.ui,
-                s.at(right - 6., y + 12.),
-                Align2::RIGHT_CENTER,
-                name,
-                12.,
-                s.p.text,
-            );
-        }
+        let width = crate::ui::widgets::label_width(s.ui, &name.replace('&', ""));
+        controls::label(
+            s.ui,
+            s.at(
+                right - 6. - width.ceil(),
+                y + if y < 98. { 11.5 } else { 12. },
+            ),
+            name,
+            s.p.text,
+        );
     }
     let combo = |sheet: &Sheet<'_>, y| {
         let r = sheet.pref(right, y);
@@ -95,7 +115,14 @@ fn appearance(s: &mut Sheet<'_>, cfg: &mut Settings) {
     }
     let r = s.pref(right, 98.);
     #[cfg(target_os = "macos")]
-    s.number(r, &mut cfg.interface.opacity, 0.2..=1.0, 0.01, "");
+    s.number_or(
+        r,
+        &mut cfg.interface.opacity,
+        0.1..=1.0,
+        0.01,
+        "",
+        l.pick("Transparent", "透明"),
+    );
     #[cfg(not(target_os = "macos"))]
     s.fixed(r, "1.00", false);
 }
@@ -105,44 +132,55 @@ fn application(s: &mut Sheet<'_>, cfg: &mut Settings) {
     s.group_box(l.pick("Startup", "启动"), 9., 252.);
     if s.radio(
         s.pref(12., 40.),
-        l.pick("&No session", "不打开会话"),
-        !cfg.interface.startup_shell,
+        l.pick("&No session", "无会话(&N)"),
+        !cfg.interface.restore_shells && !cfg.interface.startup_shell,
         true,
     ) {
+        cfg.interface.restore_shells = false;
         cfg.interface.startup_shell = false;
     }
-    s.locked_radio(
-        s.pref(12., 70.),
-        l.pick("&Last sessions", "上次的会话"),
-        false,
+    let last = s.pref(12., 70.);
+    if s.radio(
+        last,
+        l.pick("&Last sessions", "上次会话(&L)"),
+        cfg.interface.restore_shells,
+        true,
+    ) {
+        cfg.interface.restore_shells = true;
+        cfg.interface.startup_shell = false;
+    }
+    s.explain(
+        last,
         l.pick(
-            "Remote sessions are never restored automatically.",
-            "不会自动恢复远程会话。",
+            "Reopens local shells. Remote sessions are never restored automatically.",
+            "重新打开本地终端。不会自动恢复远程会话。",
         ),
     );
     if s.radio(
         s.pref(12., 100.),
         l.pick(
             "A &specific session or set of sessions",
-            "指定一个或多个本地会话",
+            "指定一个会话或一组会话(&S)",
         ),
-        cfg.interface.startup_shell,
+        !cfg.interface.restore_shells && cfg.interface.startup_shell,
         true,
     ) {
+        cfg.interface.restore_shells = false;
         cfg.interface.startup_shell = true;
     }
     let shells: Vec<_> = Shell::installed().collect();
     let shell_names: Vec<_> = shells.iter().map(|shell| shell.label()).collect();
+    let specific = !cfg.interface.restore_shells && cfg.interface.startup_shell;
     for (i, slot) in cfg.interface.startup_sessions.iter_mut().enumerate() {
         let y = 130. + 29. * i as f32;
         let name = if l == Language::English {
             format!("Session &{}:", i + 1)
         } else {
-            format!("会话 {}:", i + 1)
+            format!("会话 &{}:", i + 1)
         };
         s.caption(12., y + 11.5, &name);
-        let r = s.pref(90., y);
-        if cfg.interface.startup_shell {
+        let r = s.pref(l.at(90., 63.), y);
+        if specific {
             let none = if i == 0 {
                 l.pick("Default shell", "默认终端")
             } else {
@@ -174,7 +212,7 @@ fn application(s: &mut Sheet<'_>, cfg: &mut Settings) {
         289.,
         l.pick(
             "Show close &tab confirmation dialog",
-            "关闭标签时显示确认对话框",
+            "显示关闭标签页确认对话框(&T)",
         ),
         &mut cfg.interface.confirm_tab,
     );
@@ -182,7 +220,7 @@ fn application(s: &mut Sheet<'_>, cfg: &mut Settings) {
         319.,
         l.pick(
             "Show close &window confirmation dialog",
-            "关闭窗口时显示确认对话框",
+            "显示关闭窗口确认对话框(&W)",
         ),
         &mut cfg.interface.confirm_quit,
     );
@@ -191,7 +229,7 @@ fn application(s: &mut Sheet<'_>, cfg: &mut Settings) {
 fn local_defaults(s: &mut Sheet<'_>, cfg: &mut Settings) {
     let l = s.lang;
     s.group_box(l.pick("Local Shell", "本地终端"), 9., 106.);
-    s.caption(12., 52., l.pick("&Shell:", "默认终端:"));
+    s.caption(12., 52., l.pick("&Shell:", "默认终端:(&S)"));
     let shells: Vec<_> = std::iter::once(Shell::Login)
         .chain(Shell::installed())
         .collect();
@@ -213,7 +251,7 @@ fn local_defaults(s: &mut Sheet<'_>, cfg: &mut Settings) {
     if let Some(i) = s.combo(s.pref(90., 40.), &labels, current) {
         cfg.shell = shells[i];
     }
-    s.caption(12., 82., l.pick("&Directory:", "启动目录:"));
+    s.caption(12., 82., l.pick("&Directory:", "启动目录:(&D)"));
     s.path_with_hint(
         s.pref(90., 70.),
         &mut cfg.start_dir,
@@ -221,87 +259,160 @@ fn local_defaults(s: &mut Sheet<'_>, cfg: &mut Settings) {
         l.pick("Home  ~", "主目录  ~"),
         None,
     );
+    s.group_box(l.pick("Text", "文本"), 112., 209.);
+    s.caption(12., 155., l.pick("Scrollback &lines:", "回滚历史行数:(&L)"));
+    let mut lines = cfg.scrollback as f32;
+    s.number(s.pref(148., 143.), &mut lines, 100.0..=100_000., 1., "");
+    cfg.scrollback = lines as usize;
+    s.pref_check(
+        173.,
+        l.pick("Highlight &prompt lines", "高亮提示符所在行(&P)"),
+        &mut cfg.interface.highlight_prompt,
+    );
 }
 
-fn tabs(s: &mut Sheet<'_>, cfg: &mut Settings) {
+fn tabs(s: &mut Sheet<'_>, opt: &mut crate::Interface) {
+    use crate::{Elide, NextTab};
     let l = s.lang;
     s.group_box(l.pick("Tab Features", "标签功能"), 9., 259.);
     s.caption(
         12.,
         48.,
-        l.pick("Activate the tab after &closing:", "关闭后激活标签:"),
+        l.pick("Activate the tab after &closing:", "关闭后激活标签页:(&C)"),
     );
-    s.fixed(
-        s.pref(12., 62.),
-        l.pick("Activate the adjacent tab", "激活相邻标签"),
-        true,
+    let r = s.pref(12., 62.);
+    s.option(
+        r,
+        &mut opt.next_tab,
+        &[
+            (
+                NextTab::Left,
+                l.pick("Activate the left tab", "激活左侧标签页"),
+            ),
+            (
+                NextTab::Right,
+                l.pick("Activate the right tab", "激活右侧标签页"),
+            ),
+            (
+                NextTab::Previous,
+                l.pick(
+                    "Activate the previously selected tab",
+                    "激活之前选择的标签页",
+                ),
+            ),
+        ],
     );
     s.caption(
         12.,
         99.,
-        l.pick("Activate the tab after &hovering:", "悬停后激活标签:"),
+        l.pick("Activate the tab after &hovering:", "悬停后激活标签页:(&H)"),
     );
-    s.fixed_number(s.pref(12., 113.), l.pick("Disabled", "禁用"), s.note());
+    s.number_or(
+        s.pref(12., 113.),
+        &mut opt.hover_tab,
+        0.0..=60.,
+        0.1,
+        l.pick(" seconds", " 秒"),
+        l.pick("Never", "绝不"),
+    );
     s.caption(
         12.,
         151.,
-        l.pick("&Show the tab number on tabs:", "在标签上显示编号:"),
+        l.pick("&Show the tab number on tabs:", "在标签页上显示编号:(&S)"),
     );
-    if let Some(i) = s.combo(
-        s.pref(12., 165.),
+    let r = s.pref(12., 165.);
+    s.option(
+        r,
+        &mut opt.numbers,
         &[
-            l.pick("First nine tabs", "前九个标签"),
-            l.pick("All tabs", "所有标签"),
-            l.pick("None", "不显示"),
+            (TabNumbers::None, l.pick("None tabs", "无标签")),
+            (
+                TabNumbers::FirstNine,
+                l.pick("First nine tabs", "前九个标签"),
+            ),
+            (TabNumbers::All, l.pick("All tabs", "所有标签")),
         ],
-        cfg.interface.numbers as usize,
-    ) {
-        cfg.interface.numbers = [TabNumbers::FirstNine, TabNumbers::All, TabNumbers::None][i];
-    }
-    s.caption(12., 205.5, l.pick("Tab text &elide mode:", "文本省略方式:"));
-    s.fixed(s.pref(162., 194.), l.pick("Elide right", "省略右侧"), true);
-    s.caption(12., 235., l.pick("Tab thumbnail radio:", "标签缩略图比例:"));
-    s.fixed_number(s.pref(162., 223.), "40 %", s.note());
+    );
+    let left = l.at(162., 145.);
+    s.caption(
+        12.,
+        205.5,
+        l.pick("Tab text &elide mode:", "标签文本省略方式:(&E)"),
+    );
+    let r = s.pref(left, 194.);
+    s.option(
+        r,
+        &mut opt.elide,
+        &[
+            (Elide::None, l.pick("No elide", "没有省略")),
+            (Elide::Left, l.pick("Elide left", "省略左侧")),
+            (Elide::Middle, l.pick("Elide middle", "省略中间")),
+            (Elide::Right, l.pick("Elide right", "省略右侧")),
+        ],
+    );
+    s.caption(
+        12.,
+        235.,
+        l.pick("Tab &thumbnail radio:", "标签缩略图比例:(&T)"),
+    );
+    s.fixed_number(
+        s.pref(left, 223.),
+        l.pick("Zero", "零"),
+        l.pick(
+            "WindTermPlus does not show tab thumbnails.",
+            "WindTermPlus 不显示标签缩略图。",
+        ),
+    );
     s.group_box(l.pick("Mouse Actions", "鼠标操作"), 265., 389.);
-    for (y, name, v) in [
+    for (x, y, name, action) in [
         (
+            l.at(12., 35.),
             296.,
-            l.pick("&Double click:", "双击:"),
-            &mut cfg.interface.double_click,
+            l.pick("&Double click:", "双击:(&D)"),
+            &mut opt.double_click,
         ),
         (
+            l.at(12., 35.),
             325.,
-            l.pick("&Middle click:", "中键:"),
-            &mut cfg.interface.middle_click,
+            l.pick("&Middle click:", "中键:(&M)"),
+            &mut opt.middle_click,
+        ),
+        (
+            l.at(19., 12.),
+            354.,
+            l.pick("&Right click:", "右键单击:(&R)"),
+            &mut opt.right_click,
         ),
     ] {
-        s.caption(12., y + 11.5, name);
-        if let Some(i) = s.combo(
-            s.pref(112., y),
+        s.caption(x, y + 11.5, name);
+        let r = s.pref(l.at(112., 93.), y);
+        s.option(
+            r,
+            action,
             &[
-                l.pick("Rename tab", "重命名标签"),
-                l.pick("Close tab", "关闭标签"),
-                l.pick("No action", "无操作"),
+                (TabAction::None, l.pick("No action", "无动作")),
+                (TabAction::Close, l.pick("Close tab", "关闭标签页")),
+                (TabAction::Rename, l.pick("Rename tab", "重命名标签页")),
+                (TabAction::Duplicate, l.pick("Duplicate tab", "复制标签页")),
             ],
-            *v as usize,
-        ) {
-            *v = [TabAction::Rename, TabAction::Close, TabAction::None][i];
-        }
+        );
     }
-    s.caption(19., 365.5, l.pick("&Right click:", "右键:"));
-    s.fixed(s.pref(112., 354.), l.pick("Show menu", "显示菜单"), true);
 }
 
 pub(in crate::ui::dialogs) fn preferences(
     ui: &mut Ui,
-    p: Palette,
     cfg: &mut Settings,
     page: &mut Page,
     error: &str,
     form: &mut AssistantForm,
+    commands: &mut Commands,
     size: egui::Vec2,
 ) {
     let l = Language::current(ui.ctx());
+    let mut p = Palette::new(ui.visuals().dark_mode);
+    if !p.dark {
+        p.accent = theme::hex(0x1e90ff);
+    }
     use Page::*;
     let pages = [
         (General, l.pick("Application", "应用")),
@@ -347,9 +458,9 @@ pub(in crate::ui::dialogs) fn preferences(
             General => application(s, cfg),
             LocalDefaults => local_defaults(s, cfg),
             Appearance => appearance(s, cfg),
-            Tabs => tabs(s, cfg),
+            Tabs => tabs(s, &mut cfg.interface),
             Assistant => form.show(s, &mut cfg.ai),
-            _ => pages::show(s, cfg, page),
+            _ => pages::show(s, cfg, commands, page),
         }
     });
 }

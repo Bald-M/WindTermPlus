@@ -124,6 +124,7 @@ fn cursor_shape(cursor: Cursor) -> CursorShape {
     match cursor {
         Cursor::Bar => CursorShape::Beam,
         Cursor::Block => CursorShape::Block,
+        Cursor::Rectangle => CursorShape::HollowBlock,
         Cursor::Underline => CursorShape::Underline,
     }
 }

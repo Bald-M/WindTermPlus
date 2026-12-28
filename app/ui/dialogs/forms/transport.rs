@@ -67,7 +67,7 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
         let mut val = option.unwrap_or(fallback);
         let field = s.row(0., y + 14., s.width());
         let unit = l.pick(" seconds", " 秒");
-        if s.spin_or(field, &mut val, 0..=65535, unit, Some(zero)) {
+        if s.spin_or(field, &mut val, 0..=65535, unit, zero) {
             *option = Some(val);
         }
         if s.ui.rect_contains_pointer(field) && s.ui.input(|i| i.pointer.secondary_clicked()) {

@@ -105,15 +105,20 @@ impl Metrics {
     fn new(ui: &Ui, rect: Rect, font: &FontId, display: &Display<'_>) -> Self {
         let scale = ui.ctx().pixels_per_point();
         let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
+        let factor = spacing(display.preferences.character_spacing);
+        let text_cell = (glyph * factor * scale).ceil() / scale;
         let margin_cell = (glyph * scale).ceil() / scale;
         // Match the glyph atlas advance for terminal columns. Keep the
         // timestamp and number margins on integral device pixels.
         let advance = if cfg!(target_os = "macos") && matches!(scale, 1. | 2.) {
-            super::theme::glyph_advance('M', font.size)
+            super::theme::glyph_advance('M', font.size) * factor
         } else {
-            margin_cell
+            text_cell
         };
-        let cell = vec2(advance, row_height(font.size));
+        let cell = vec2(
+            advance,
+            row_height(font.size, display.preferences.line_spacing),
+        );
         let mut area = rect;
         // Preserve usable input columns when a split becomes too narrow for both margins.
         let numbers = display.numbers && rect.width() >= cell.x * 18.;
@@ -124,9 +129,12 @@ impl Metrics {
         area.max.x -= (rect.width() / 4.).min(SCROLLBAR);
         // The terminal reports a whole-pixel cell size to the PTY. Keep its
         // column count stable while Core Text renders fractional advances.
-        let cols = (area.width() / margin_cell)
+        let mut cols = (area.width() / text_cell)
             .floor()
             .clamp(2., u16::MAX as f32) as usize;
+        if display.preferences.wrap_column > 0 {
+            cols = cols.min(usize::from(display.preferences.wrap_column).max(2));
+        }
         let rows = (area.height() / cell.y).floor().clamp(1., u16::MAX as f32) as usize;
         Self {
             area,
@@ -180,8 +188,13 @@ mod pointer;
 
 const SCROLLBAR: f32 = 18.;
 
-pub(super) fn row_height(size: f32) -> f32 {
-    (size * 1.38).round()
+/// Zero selects the automatic spacing. Very tight values stay legible.
+fn spacing(factor: f32) -> f32 {
+    if factor == 0. { 1. } else { factor.max(0.5) }
+}
+
+pub(super) fn row_height(size: f32, line_spacing: f32) -> f32 {
+    (size * 1.38 * spacing(line_spacing)).round()
 }
 
 pub(super) fn terminal_id(id: u64) -> egui::Id {
@@ -206,6 +219,7 @@ pub struct Display<'a> {
     pub preedit: &'a str,
     pub ghost: Option<Ghost<'a>>,
     pub blink_elapsed: Duration,
+    pub hide_pointer: bool,
 }
 
 type Place = (usize, usize);
@@ -240,6 +254,102 @@ fn arrange(
     (cells, (col, row))
 }
 
+/// The columns of the word that touches `col`, and of the pair of brackets beside it.
+fn around(text: &[char], col: usize) -> (Option<(usize, usize)>, Option<[usize; 2]>) {
+    let word = |i: usize| {
+        text.get(i)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    };
+    let at = [Some(col), col.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .find(|i| word(*i));
+    let word = at.map(|i| {
+        let start = (0..i).rev().take_while(|i| word(*i)).last().unwrap_or(i);
+        let end = (i..text.len()).take_while(|i| word(*i)).last().unwrap_or(i);
+        (start, end + 1)
+    });
+    let partner = |i: usize| {
+        let open = *text.get(i)?;
+        let (close, forward) = match open {
+            '(' => (')', true),
+            '[' => (']', true),
+            '{' => ('}', true),
+            ')' => ('(', false),
+            ']' => ('[', false),
+            '}' => ('{', false),
+            _ => return None,
+        };
+        let mut depth = 0;
+        let mut found = |j: &usize| {
+            if text[*j] == open {
+                depth += 1;
+            } else if text[*j] == close {
+                depth -= 1;
+            }
+            depth == 0
+        };
+        let j = if forward {
+            (i..text.len()).find(&mut found)
+        } else {
+            (0..=i).rev().find(&mut found)
+        }?;
+        Some([i, j])
+    };
+    let pair = col
+        .checked_sub(1)
+        .and_then(partner)
+        .or_else(|| partner(col));
+    (word, pair)
+}
+
+fn marks(paint: &egui::Painter, screen: &Screen, m: Metrics, (col, row): Place, d: &Display<'_>) {
+    let mut line = vec![' '; m.cols];
+    for t in screen
+        .tiles
+        .iter()
+        .filter(|t| t.row == row && t.col < m.cols)
+    {
+        line[t.col] = t.cell.c;
+        // Both columns of a wide character belong to the same word.
+        if t.cell.flags.contains(Flags::WIDE_CHAR) && t.col + 1 < m.cols {
+            line[t.col + 1] = t.cell.c;
+        }
+    }
+    let (word, pair) = around(&line, col);
+    let mark = |start: usize, end: usize, fill: Color32, edge: Color32| {
+        let r = m
+            .rect(start, row, false)
+            .with_max_x(m.rect(end, row, false).left());
+        paint.rect(
+            r.shrink2(vec2(0., 0.5)),
+            2.5,
+            fill,
+            Stroke::new(1_f32, edge),
+            StrokeKind::Inside,
+        );
+    };
+    if d.preferences.caret_word
+        && let Some((start, end)) = word
+    {
+        let ink = d.palette.foreground;
+        mark(
+            start,
+            end,
+            ink.gamma_multiply(0.15),
+            ink.gamma_multiply(0.09),
+        );
+    }
+    if d.preferences.highlight_pair
+        && let Some(pair) = pair
+    {
+        let ink = hex(0x12b2b6);
+        for i in pair {
+            mark(i, i + 1, ink.gamma_multiply(0.4), ink.gamma_multiply(0.86));
+        }
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     id: u64,
@@ -261,7 +371,14 @@ pub fn show(
         )
     });
     if display.enabled {
-        pointer::interact(ui, &response, m, s, display.preferences);
+        pointer::interact(
+            ui,
+            &response,
+            m,
+            s,
+            display.preferences,
+            display.hide_pointer,
+        );
     }
     let live = !s.exited();
     let (mut screen, blink, history, observed) = {
@@ -303,7 +420,7 @@ pub fn show(
         if !display.focused {
             shape = CursorShape::Hidden;
         } else if blink && display.preedit.is_empty() {
-            let half = (display.preferences.blink_period.clamp(0.1, 5.) * 1000.).round() as u64;
+            let half = (display.preferences.blink_period.max(0.1) * 1000.).round() as u64;
             let phase = display.blink_elapsed.as_millis() as u64 % (half * 2);
             if phase >= half {
                 shape = CursorShape::Hidden;
@@ -321,6 +438,9 @@ pub fn show(
                 t.bg,
             );
         }
+    }
+    if display.focused && visible && screen.offset == 0 {
+        marks(&paint, &screen, m, (point.column.0, row as usize), &display);
     }
     match shape {
         CursorShape::Block => {
@@ -511,6 +631,18 @@ mod tests {
         assert_eq!(s.tiles[1].cell.zerowidth(), Some(&['\u{301}'][..]));
         assert_eq!(s.tiles[2].bg, s.tiles[0].fg);
         assert_eq!(s.cursor.point.column.0, 4);
+    }
+
+    #[test]
+    fn the_word_and_the_brackets_beside_the_caret_are_found() {
+        let line: Vec<char> = "echo aa (b(c)) end".chars().collect();
+        assert_eq!(around(&line, 7).0, Some((5, 7)));
+        assert_eq!(around(&line, 0).0, Some((0, 4)));
+        assert_eq!(around(&line, 14), (None, Some([13, 8])));
+        assert_eq!(around(&line, 8).1, Some([8, 13]));
+        assert_eq!(around(&line, 11), (Some((11, 12)), Some([10, 12])));
+        assert_eq!(around(&['(', 'a'], 0).1, None);
+        assert_eq!(around(&[], 0), (None, None));
     }
 
     #[test]

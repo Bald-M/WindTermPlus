@@ -190,7 +190,9 @@ impl TerminalApp {
                 rect
             } else {
                 let mut ratio = 1. - self.docks.height;
-                let minimum = (screen::row_height(self.cfg.font_size) + 57.).max(99.);
+                let minimum =
+                    (screen::row_height(self.cfg.font_size, self.cfg.interface.line_spacing) + 57.)
+                        .max(99.);
                 let (upper, lower) = split(
                     ui,
                     p,

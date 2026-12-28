@@ -57,7 +57,7 @@ enum Dialog {
         focus: bool,
     },
     Preferences {
-        draft: Settings,
+        draft: Box<Settings>,
         page: dialogs::Page,
         window: dialogs::PanelSize,
         error: String,
@@ -123,6 +123,8 @@ pub struct TerminalApp {
     notice: Option<(String, Instant)>,
     preedit: String,
     blink_start: Instant,
+    /// The pointer stays hidden from the last key until it moves.
+    typing: bool,
     last_focus: Option<u64>,
     click_input: Vec<(egui::Pos2, Event)>,
     title: String,
@@ -192,13 +194,21 @@ impl TerminalApp {
         #[cfg(target_os = "macos")]
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = cfg.font_size);
         let mut desk = Workspace::default();
+        desk.next_tab = cfg.interface.next_tab;
         desk.integration = path
             .as_ref()
             .map(|path| path.with_file_name("shell-integration"));
         let mut files = files::Files::default();
         files.set_hidden(ctx, cfg.interface.hidden_files);
         desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
-        if cfg.interface.startup_shell {
+        // Only local shells are restored, for the same reason as below.
+        if cfg.interface.restore_shells {
+            for &shell in &cfg.interface.last_shells {
+                if shell == Shell::Login || Shell::installed().any(|s| s == shell) {
+                    desk.open(local(&cfg, shell), &cfg, ctx, None);
+                }
+            }
+        } else if cfg.interface.startup_shell {
             // Only local shell variants are accepted. Restoring a preference must
             // never implicitly initiate an SSH/SFTP connection.
             for (slot, shell) in cfg.interface.startup_sessions.iter().enumerate() {
@@ -223,6 +233,7 @@ impl TerminalApp {
             notice: None,
             preedit: String::new(),
             blink_start: Instant::now(),
+            typing: false,
             last_focus: None,
             click_input: Vec::new(),
             title: String::new(),
@@ -244,10 +255,28 @@ impl TerminalApp {
         self.notice = Some((message.into(), Instant::now()));
     }
 
+    /// The theme on screen. An open Preferences window previews its choice.
+    fn theme(&self) -> crate::Theme {
+        match &self.dialog {
+            Some(Dialog::Preferences { draft, .. }) => draft.theme,
+            _ => self.cfg.theme,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn opacity(&self) -> f32 {
+        match &self.dialog {
+            Some(Dialog::Preferences { draft, .. }) => draft.interface.opacity,
+            _ => self.cfg.interface.opacity,
+        }
+    }
+
     fn save(&mut self, ctx: &Context, next: Settings) -> Result<(), String> {
         let lang = next.language;
+        let history = self.prepare_history(&next).map_err(|e| e.text(lang))?;
         if let Some(path) = &self.path {
-            next.save(path)?;
+            next.save_changes(path, &self.cfg)
+                .map_err(|e| e.text(lang))?;
         } else {
             self.notify(lang.pick(
                 "Changes apply to this window only.",
@@ -267,9 +296,9 @@ impl TerminalApp {
         if self.cfg.interface.hidden_files != next.interface.hidden_files {
             self.files.set_hidden(ctx, next.interface.hidden_files);
         }
-        if self.cfg.theme != next.theme {
-            theme::apply(ctx, next.theme);
-        }
+        self.switch_history(history, &next);
+        self.desk.next_tab = next.interface.next_tab;
+        theme::apply(ctx, next.theme);
         if (self.cfg.scrollback, self.cfg.cursor, self.cfg.blink)
             != (next.scrollback, next.cursor, next.blink)
         {
@@ -332,6 +361,7 @@ impl TerminalApp {
         {
             session.input(bytes);
             self.blink_start = Instant::now();
+            self.typing = true;
         }
     }
 
@@ -339,7 +369,7 @@ impl TerminalApp {
         if let Some(id) = self.desk.active_id()
             && self.desk.panes[&id].live()
         {
-            if command::review_paste(&text) {
+            if self.reviews_paste(&text) {
                 self.dialog = Some(Dialog::Paste {
                     id,
                     text,
@@ -349,6 +379,20 @@ impl TerminalApp {
                 session.paste(&text);
             }
         }
+    }
+
+    /// Large or multi-line text is shown first, unless Preferences turn that off for
+    /// the screen in use. A very large paste is always shown.
+    fn reviews_paste(&self, text: &str) -> bool {
+        let alternate = self
+            .active()
+            .is_some_and(|s| s.mode().contains(TermMode::ALT_SCREEN));
+        let wanted = if alternate {
+            self.cfg.interface.confirm_paste_alternate
+        } else {
+            self.cfg.interface.confirm_paste
+        };
+        command::review_paste(text) && (wanted || text.len() > command::LARGE_PASTE)
     }
 
     fn insert_paths(&mut self, paths: Vec<PathBuf>) {
@@ -778,12 +822,18 @@ impl eframe::App for TerminalApp {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.run(ctx, Command::Quit);
         }
+        if ctx.input(|i| i.pointer.is_moving() || i.pointer.any_down()) {
+            self.typing = false;
+        }
+        theme::apply(ctx, self.theme());
+        #[cfg(target_os = "macos")]
+        let opacity = self.opacity();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &mut self.menu {
-            menu.sync_opacity(self.cfg.interface.opacity);
+            menu.sync_opacity(opacity);
         }
         let p = Palette::new(ctx.style().visuals.dark_mode);
-        let terminal = p.terminal(self.cfg.theme);
+        let terminal = p.terminal(self.theme());
         for pane in self.desk.panes.values_mut() {
             if let Ok(s) = &mut pane.session {
                 s.poll(|n| terminal.rgb(n));

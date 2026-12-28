@@ -378,11 +378,29 @@ impl<'a> Sheet<'a> {
         } else {
             r
         };
-        self.ui.painter().rect_filled(r, 0., self.p.inactive_tab);
+        self.disabled_background(r);
         if arrow {
             self.arrow(r);
         }
-        clipped(self.ui, r.shrink2(vec2(5., 0.)), contents, 12., self.p.text);
+        let (inset, ink) = if self.p.dark {
+            (5., self.p.text)
+        } else {
+            (3., disabled_text(self.p))
+        };
+        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
+        self.explain(r, tip);
+    }
+    pub fn inactive_number(&mut self, r: Rect, contents: &str, tip: &str) {
+        let (inset, ink) = if self.p.dark {
+            self.disabled_background(r.shrink2(vec2(0., 1.)));
+            self.arrows(r.with_max_x(r.right() + 1.));
+            (4., self.p.text)
+        } else {
+            self.disabled_background(r);
+            self.arrows(r);
+            (5., disabled_text(self.p))
+        };
+        clipped(self.ui, r.shrink2(vec2(inset, 0.)), contents, 12., ink);
         self.explain(r, tip);
     }
     /// A drop-down that another setting switches off.
@@ -478,29 +496,17 @@ impl<'a> Sheet<'a> {
         step: f32,
         suffix: &str,
     ) {
-        self.number_box(r, value, range, step, suffix, false);
+        self.number_or(r, value, range, step, suffix, "");
     }
-    pub fn number_box(
+    /// A number whose smallest value is shown as a word, if `special` is not empty.
+    pub fn number_or(
         &mut self,
         r: Rect,
         value: &mut f32,
         range: std::ops::RangeInclusive<f32>,
         step: f32,
         suffix: &str,
-        filled: bool,
-    ) {
-        self.number_field(r, value, range, step, suffix, filled, None);
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn number_field(
-        &mut self,
-        r: Rect,
-        value: &mut f32,
-        range: std::ops::RangeInclusive<f32>,
-        step: f32,
-        suffix: &str,
-        filled: bool,
-        zero: Option<&str>,
+        special: &'static str,
     ) {
         let digits = if step < 0.1 {
             2
@@ -509,39 +515,37 @@ impl<'a> Sheet<'a> {
         } else {
             0
         };
-        let inset = if filled {
-            self.ui
-                .painter()
-                .rect_filled(r.shrink2(vec2(0., 1.)), 0., self.p.inactive_tab);
-            4.
-        } else {
-            self.field_background(r);
-            outline(self.ui, r, self.p.line);
-            5.
-        };
-        let field = r.with_max_x(r.right() - 16.).shrink2(vec2(inset, 1.));
+        self.field_background(r);
+        outline(self.ui, r, self.p.line);
+        let field = r.with_max_x(r.right() - 16.).shrink2(vec2(5., 1.));
+        let least = *range.start();
+        let is_special = !special.is_empty() && *value <= least;
         self.ui
             .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                 ui.spacing_mut().button_padding = egui::Vec2::ZERO;
                 ui.spacing_mut().interact_size = vec2(0., field.height());
-                let mut drag = egui::DragValue::new(value)
+                let mut number = egui::DragValue::new(value)
                     .range(range.clone())
                     .speed(step * 0.5)
                     .fixed_decimals(digits);
-                if let Some(name) = zero {
-                    drag = drag.custom_formatter(move |_, _| name.into());
+                if is_special {
+                    number = number
+                        .custom_formatter(|_, _| special.into())
+                        .custom_parser(move |typed| {
+                            typed
+                                .trim()
+                                .parse()
+                                .ok()
+                                .or_else(|| (typed == special).then_some(f64::from(least)))
+                        });
                 } else {
-                    drag = drag.suffix(suffix);
+                    number = number.suffix(suffix);
                 }
-                ui.add(drag);
+                ui.add(number);
             });
-        self.arrows(if filled {
-            r.with_max_x(r.right() + 1.)
-        } else {
-            r
-        });
+        self.arrows(r);
         for (i, d) in [step, -step].into_iter().enumerate() {
             let hitbox =
                 Rect::from_min_size(r.right_top() + vec2(-17., i as f32 * 12.), vec2(16., 12.));
@@ -557,27 +561,26 @@ impl<'a> Sheet<'a> {
         range: std::ops::RangeInclusive<u16>,
         suffix: &str,
     ) -> bool {
-        self.spin_or(r, value, range, suffix, None)
+        self.spin_or(r, value, range, suffix, "")
     }
-    /// Like `spin`, with a word such as "off" in place of a zero.
+    /// Like `spin`, with a word such as "off" in place of the smallest value.
     pub fn spin_or(
         &mut self,
         r: Rect,
         value: &mut u16,
         range: std::ops::RangeInclusive<u16>,
         suffix: &str,
-        zero: Option<&str>,
+        special: &'static str,
     ) -> bool {
         let old = *value;
         let mut number = f32::from(*value);
-        self.number_field(
+        self.number_or(
             r,
             &mut number,
             f32::from(*range.start())..=f32::from(*range.end()),
             1.,
             suffix,
-            false,
-            zero.filter(|_| old == 0),
+            special,
         );
         *value = number.round() as u16;
         old != *value
@@ -692,13 +695,17 @@ impl Sheet<'_> {
                         });
                         let hot = i == marked;
                         if hot {
-                            let fill = if p.dark { p.inactive_tab } else { p.line };
+                            let fill = if ui.rect_contains_pointer(row) {
+                                p.selected
+                            } else {
+                                p.focused_selection()
+                            };
                             ui.painter().rect_filled(row, 0., fill);
                         }
                         let ink = if !available(i) && i != current {
                             disabled_text(p)
-                        } else if hot && !p.dark {
-                            theme::hex(0x444444)
+                        } else if hot {
+                            p.tree_ink()
                         } else {
                             p.text
                         };

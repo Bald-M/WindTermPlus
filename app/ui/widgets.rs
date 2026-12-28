@@ -44,6 +44,18 @@ pub fn text(ui: &Ui, at: Pos2, align: Align2, label: &str, size: f32, color: Col
         .text(at, align, label, FontId::proportional(size), color)
 }
 
+/// The width of a label, whose Chinese characters come from a fallback face.
+pub(super) fn label_width(ui: &Ui, label: &str) -> f32 {
+    if label.is_ascii() {
+        return theme::ui_width(label);
+    }
+    let font = FontId::proportional(12.);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.into(), font, Color32::PLACEHOLDER);
+    galley.size().x
+}
+
 pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
     let Some((head, tail)) = name.split_once('&') else {
         text(ui, left, Align2::LEFT_CENTER, name, 12., ink);
@@ -51,7 +63,7 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
     };
     let full = format!("{head}{tail}");
     text(ui, left, Align2::LEFT_CENTER, &full, 12., ink);
-    let start = left.x + theme::ui_width(head);
+    let start = left.x + label_width(ui, head);
     let x = start.floor();
     let end = (start + theme::glyph_advance(tail.chars().next().unwrap_or(' '), 12.)).floor();
     let y = left.y + 7.;
@@ -66,6 +78,36 @@ pub(super) fn mnemonic(ui: &Ui, left: Pos2, name: &str, ink: Color32) {
         0.,
         ink,
     );
+}
+
+/// Shorten a tab name to a number of columns.
+pub fn elide(name: &str, columns: usize, mode: crate::Elide) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if mode == crate::Elide::None || name.width() <= columns {
+        return name.into();
+    }
+    let room = columns.saturating_sub(1);
+    let (head, tail) = match mode {
+        crate::Elide::Left => (0, room),
+        crate::Elide::Middle => (room.div_ceil(2), room / 2),
+        _ => (room, 0),
+    };
+    let fit = |chars: &mut dyn Iterator<Item = char>, columns| {
+        let mut used = 0;
+        chars
+            .take_while(|c| {
+                used += c.width().unwrap_or(0);
+                used <= columns
+            })
+            .collect::<Vec<_>>()
+    };
+    let start = fit(&mut name.chars(), head);
+    let end = fit(&mut name.chars().rev(), tail);
+    start
+        .into_iter()
+        .chain(std::iter::once('…'))
+        .chain(end.into_iter().rev())
+        .collect()
 }
 
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {

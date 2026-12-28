@@ -7,6 +7,7 @@ struct State {
     selecting: bool,
     reporting: Option<u8>,
     last: Option<(usize, usize)>,
+    pressed: Option<(f64, u8, usize, usize)>,
 }
 
 pub(super) fn interact(
@@ -15,6 +16,7 @@ pub(super) fn interact(
     m: Metrics,
     s: &Session,
     prefs: &crate::Interface,
+    hidden: bool,
 ) {
     let id = response.id.with("mouse");
     let mut state = ui.data_mut(|d| d.get_temp::<State>(id)).unwrap_or_default();
@@ -56,7 +58,9 @@ pub(super) fn interact(
     };
     let gutter = |pos: Pos2| history > 0 && pos.x >= m.area.right();
     if hover {
-        let icon = if reports || pos.is_some_and(gutter) {
+        let icon = if hidden {
+            egui::CursorIcon::None
+        } else if reports || pos.is_some_and(gutter) {
             egui::CursorIcon::Default
         } else {
             egui::CursorIcon::Text
@@ -78,14 +82,28 @@ pub(super) fn interact(
         if pressed && pos.x < m.area.left() {
             continue;
         }
+        let double = pressed && {
+            let now = ui.input(|i| i.time);
+            let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+            let last = state.pressed.replace((now, code, x, y));
+            let double = last
+                .is_some_and(|(t, c, col, row)| (c, col, row) == (code, x, y) && now - t < delay);
+            if double {
+                state.pressed = None;
+            }
+            double
+        };
         if pressed && code == 0 && gutter(pos) {
             state.scrolling = true;
-        } else if (pressed && reports && prefs.mouse_buttons[code as usize])
+        } else if (pressed
+            && reports
+            && prefs.mouse_buttons[code as usize]
+            && (prefs.mouse_double || !double))
             || (!pressed && state.reporting == Some(code))
         {
             s.write(input::mouse(mode, code + modifiers, x, y, !pressed));
             state.reporting = pressed.then_some(code);
-        } else if code == 0 && pressed {
+        } else if code == 0 && pressed && !(reports && double && prefs.mouse_buttons[0]) {
             let mut grid = s.grid.lock();
             let point = viewport_to_point(grid.grid().display_offset(), Point::new(y, Column(x)));
             let ty = if mods.alt {

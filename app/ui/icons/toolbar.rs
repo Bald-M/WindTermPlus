@@ -564,25 +564,6 @@ fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::Colo
     } else {
         Palette::new(dark).tool_ink()
     };
-    // The light search list has a heavier 1x sign spanning the full box.
-    if side == 24 && !dark && populated {
-        let mut sign = egui::ColorImage::filled([side; 2], Color32::TRANSPARENT);
-        for i in 0..16 {
-            let alpha = match i {
-                0 => 126,
-                15 => 146,
-                7 | 8 if add => 254,
-                _ => 252,
-            };
-            for k in [10, 11] {
-                sign[(4 + i, k)] = ink.gamma_multiply_u8(alpha);
-                if add {
-                    sign[(k + 1, 18 - i)] = ink.gamma_multiply_u8(alpha);
-                }
-            }
-        }
-        return sign;
-    }
     // The disabled variant uses the untinted mask in either theme.
     let mut sign = image(Symbol::Plus, side, ink, dark && !disabled);
     if !add {

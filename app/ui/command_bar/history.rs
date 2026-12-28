@@ -3,8 +3,9 @@ use crate::language::UiError;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::ErrorKind, path::Path};
 
-const MAX_ENTRIES: usize = 500;
+const MAX_ENTRIES: usize = 99_999;
 const MAX_BYTES: usize = 16 * 1024;
+const MAX_FILE: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::ui) enum Scope {
@@ -35,6 +36,49 @@ impl From<&Target> for Scope {
 struct Entry {
     scope: Scope,
     text: String,
+    /// Seconds since the epoch. Entries from earlier versions have no time.
+    #[serde(default)]
+    time: u64,
+}
+
+/// How long and how many commands are kept.
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    pub days: u16,
+    pub size: usize,
+}
+
+impl From<&crate::Interface> for Limits {
+    fn from(cfg: &crate::Interface) -> Self {
+        Self {
+            days: cfg.history_days,
+            size: cfg.history_size,
+        }
+    }
+}
+
+impl Limits {
+    fn apply(self, entries: &mut Vec<Entry>, now: u64) {
+        for entry in entries.iter_mut().filter(|e| e.time == 0) {
+            entry.time = now;
+        }
+        let oldest = self.oldest(now);
+        entries.retain(|e| e.time >= oldest);
+        entries.truncate(self.size);
+    }
+
+    fn oldest(self, now: u64) -> u64 {
+        match self.days {
+            0 => 0,
+            days => now.saturating_sub(u64::from(days) * 24 * 60 * 60),
+        }
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
 }
 
 #[derive(Default)]
@@ -49,17 +93,24 @@ fn unsaved() -> UiError {
 
 impl History {
     pub fn open(settings: Option<&Path>) -> Result<Self, UiError> {
-        let path = settings
-            .ok_or(UiError::new(
-                "No settings directory is available",
-                "没有可用的配置目录",
-            ))?
-            .with_file_name("command-history.json");
+        let path = Self::file(settings.ok_or(UiError::new(
+            "No settings directory is available",
+            "没有可用的配置目录",
+        ))?);
         let entries = Self::read(&path)?;
         Ok(Self {
             entries,
             path: Some(path),
         })
+    }
+
+    fn file(settings: &Path) -> PathBuf {
+        settings.with_file_name("command-history.json")
+    }
+
+    /// Whether a file with any command is on this computer. An empty list has two bytes.
+    pub fn exists(settings: &Path) -> bool {
+        fs::metadata(Self::file(settings)).is_ok_and(|file| file.len() > 2)
     }
 
     fn read(path: &Path) -> Result<Vec<Entry>, UiError> {
@@ -72,7 +123,7 @@ impl History {
                 );
             }
         };
-        if !metadata.is_file() || metadata.len() > 32 * 1024 * 1024 {
+        if !metadata.is_file() || metadata.len() > MAX_FILE as u64 {
             return Err(UiError::new(
                 "Unexpected command history file. The original was kept",
                 "命令历史文件异常，已保留原文件",
@@ -103,7 +154,7 @@ impl History {
             .map(|e| e.text.as_str())
     }
 
-    pub fn record(&mut self, scope: Scope, text: String) -> Result<(), UiError> {
+    pub fn record(&mut self, scope: Scope, text: String, limits: Limits) -> Result<(), UiError> {
         if text.len() > MAX_BYTES {
             return Err(UiError::new(
                 "Sent, but commands over 16 KiB are not recorded",
@@ -112,8 +163,9 @@ impl History {
         }
         self.change(|entries| {
             entries.retain(|e| e.scope != scope || e.text != text);
-            entries.insert(0, Entry { scope, text });
-            entries.truncate(MAX_ENTRIES);
+            let time = now();
+            entries.insert(0, Entry { scope, text, time });
+            limits.apply(entries, time);
         })
     }
 
@@ -123,12 +175,38 @@ impl History {
         })
     }
 
+    /// Drop what the limits no longer allow, without writing when nothing changes.
+    pub fn trim(&mut self, limits: Limits) -> Result<(), UiError> {
+        let now = now();
+        let oldest = limits.oldest(now);
+        let kept = |e: &Entry| e.time != 0 && e.time >= oldest;
+        if self.entries.len() <= limits.size && self.entries.iter().all(kept) {
+            return Ok(());
+        }
+        self.change(|entries| limits.apply(entries, now))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) -> Result<(), UiError> {
+        self.change(Vec::clear)
+    }
+
     fn change(&mut self, update: impl FnOnce(&mut Vec<Entry>)) -> Result<(), UiError> {
         if let Some(path) = &self.path {
             self.entries = crate::settings::with_write_lock(path, unsaved, || {
                 let mut entries = Self::read(path)?;
                 update(&mut entries);
-                let bytes = serde_json::to_vec(&entries).map_err(|e| unsaved().with_detail(e))?;
+                let encode =
+                    |list: &[Entry]| serde_json::to_vec(list).map_err(|e| unsaved().with_detail(e));
+                let mut bytes = encode(&entries)?;
+                // A larger file would be refused the next time. Drop the oldest commands.
+                while bytes.len() > MAX_FILE {
+                    entries.truncate(entries.len() * 9 / 10);
+                    bytes = encode(&entries)?;
+                }
                 crate::settings::save_private(path, &bytes)
                     .map_err(|e| unsaved().with_detail(e))?;
                 Ok(entries)
@@ -143,6 +221,40 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LIMITS: Limits = Limits {
+        days: 30,
+        size: 500,
+    };
+
+    #[test]
+    fn old_and_surplus_commands_expire_but_undated_ones_start_counting_now() {
+        const DAY: u64 = 24 * 60 * 60;
+        let now = 100 * DAY;
+        let entry = |text: &str, time| Entry {
+            scope: Scope::Local(Shell::Sh),
+            text: text.into(),
+            time,
+        };
+        let list = || {
+            vec![
+                entry("new", now - DAY),
+                entry("undated", 0),
+                entry("old", now - 31 * DAY),
+            ]
+        };
+        let kept = |limits: Limits| {
+            let mut entries = list();
+            limits.apply(&mut entries, now);
+            entries.into_iter().map(|e| e.text).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(LIMITS), ["new", "undated"]);
+        assert_eq!(
+            kept(Limits { days: 0, size: 500 }),
+            ["new", "undated", "old"]
+        );
+        assert_eq!(kept(Limits { days: 0, size: 1 }), ["new"]);
+    }
 
     fn remote(protocol: Protocol, host: &str, user: &str, port: &str) -> Scope {
         Scope::from(&Target::Remote(
@@ -163,10 +275,10 @@ mod tests {
         let mut history = History::default();
         let a = remote(Protocol::Ssh, "dev", "user", "22");
         let b = remote(Protocol::Ssh, "dev", "other", "22");
-        history.record(a.clone(), "one".into()).unwrap();
-        history.record(b.clone(), "one".into()).unwrap();
-        history.record(a.clone(), "two".into()).unwrap();
-        history.record(a.clone(), "one".into()).unwrap();
+        history.record(a.clone(), "one".into(), LIMITS).unwrap();
+        history.record(b.clone(), "one".into(), LIMITS).unwrap();
+        history.record(a.clone(), "two".into(), LIMITS).unwrap();
+        history.record(a.clone(), "one".into(), LIMITS).unwrap();
         assert_eq!(history.list(&a).collect::<Vec<_>>(), ["one", "two"]);
         assert!(
             !serde_json::to_string(&history.entries)
@@ -197,7 +309,7 @@ mod tests {
         fs::write(&path, "bad").unwrap();
         assert!(
             history
-                .record(Scope::Local(Shell::Sh), "new".into())
+                .record(Scope::Local(Shell::Sh), "new".into(), LIMITS)
                 .is_err()
         );
         assert!(History::open(Some(&settings)).is_err());
@@ -219,11 +331,13 @@ mod tests {
         let mut history = History::default();
         let scope = Scope::Local(Shell::Bash);
         for i in 0..501 {
-            history.record(scope.clone(), i.to_string()).unwrap();
+            history
+                .record(scope.clone(), i.to_string(), LIMITS)
+                .unwrap();
         }
         assert!(
             history
-                .record(scope.clone(), "a".repeat(16 * 1024 + 1))
+                .record(scope.clone(), "a".repeat(16 * 1024 + 1), LIMITS)
                 .is_err()
         );
         assert_eq!(history.list(&scope).next(), Some("500"));
@@ -237,15 +351,23 @@ mod tests {
         let settings = dir.path().join("settings.json");
         let mut first = History::open(Some(&settings)).unwrap();
         let scope = Scope::Local(Shell::Sh);
-        first.record(scope.clone(), "delete me".into()).unwrap();
+        first
+            .record(scope.clone(), "delete me".into(), LIMITS)
+            .unwrap();
         let mut second = History::open(Some(&settings)).unwrap();
         first
             .change(|entries| {
                 entries.clear();
-                assert!(second.record(scope.clone(), "keep me".into()).is_err());
+                assert!(
+                    second
+                        .record(scope.clone(), "keep me".into(), LIMITS)
+                        .is_err()
+                );
             })
             .unwrap();
-        second.record(scope.clone(), "keep me".into()).unwrap();
+        second
+            .record(scope.clone(), "keep me".into(), LIMITS)
+            .unwrap();
         let latest = History::open(Some(&settings)).unwrap();
         assert_eq!(latest.list(&scope).collect::<Vec<_>>(), ["keep me"]);
     }

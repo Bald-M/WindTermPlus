@@ -140,27 +140,13 @@ impl TerminalApp {
             if next == self.cfg {
                 return;
             }
-            let persistence_changed = next.save_command_history != self.cfg.save_command_history;
-            let mut saved = None;
-            if persistence_changed && next.save_command_history {
-                match History::open(self.path.as_deref()) {
-                    Ok(history) => saved = Some(history),
-                    Err(e) => return self.notify(e.text(lang)),
-                }
+            if let Some(path) = &self.path
+                && let Err(e) = Settings::create(path)
+            {
+                return self.notify(e.text(lang));
             }
-            if let Some(path) = &self.path {
-                if let Err(e) = next.save_command_options(path, &self.cfg) {
-                    return self.notify(e.text(lang));
-                }
-            } else {
-                self.notify(lang.pick("This change applies to this window only", "本次更改仅在当前窗口生效"));
-            }
-            self.cfg = next;
-            if persistence_changed {
-                self.command_bar.saved = saved;
-                for draft in self.command_bar.drafts.values_mut() {
-                    draft.recall = None;
-                }
+            if let Err(e) = self.save(&button.ctx, next) {
+                self.notify(e);
             }
         });
     }

@@ -123,9 +123,10 @@ impl TerminalApp {
     ) {
         let lang = self.cfg.language;
         let ctx = ui.ctx().clone();
+        let theme = self.theme();
         let tab = &mut self.desk.tabs[index];
         let group = tab.group;
-        let row = screen::row_height(self.cfg.font_size);
+        let row = screen::row_height(self.cfg.font_size, self.cfg.interface.line_spacing);
         let leaf = vec2(135., 30. + row.max(30.));
         let min = minimum(&tab.root, leaf);
         // Preserve every split and drag ratio while a small viewport only fits the active PTY.
@@ -224,7 +225,7 @@ impl TerminalApp {
                         ghost: (self.last_focus == Some(id))
                             .then(|| self.suggestions.ghost(serial))
                             .flatten(),
-                        palette: p.terminal(self.cfg.theme),
+                        palette: p.terminal(theme),
                         preferences: &self.cfg.interface,
                         font_size: self.cfg.font_size,
                         timestamp: self.docks.timestamp,
@@ -233,6 +234,7 @@ impl TerminalApp {
                         enabled: can_type,
                         preedit: if active { &self.preedit } else { "" },
                         blink_elapsed: self.blink_start.elapsed(),
+                        hide_pointer: self.typing && self.cfg.interface.hide_pointer,
                     },
                 );
                 if can_type
@@ -251,7 +253,17 @@ impl TerminalApp {
                     || !s.mode().intersects(TermMode::MOUSE_MODE)
                     || ctx.input(|i| i.modifiers.shift)
                 {
-                    response.context_menu(|ui| {
+                    use crate::RightClick;
+                    let click = self.cfg.interface.terminal_click;
+                    if click != RightClick::Menu && response.secondary_clicked() {
+                        let copy = click == RightClick::CopyOrPaste
+                            && s.copy().is_some_and(|text| !text.is_empty());
+                        // A pane that was not active only takes the focus.
+                        if active {
+                            *pending = Some(if copy { Command::Copy } else { Command::Paste });
+                        }
+                    }
+                    let menu = |ui: &mut Ui| {
                         for (label, cmd) in [
                             (lang.pick("Copy", "复制"), Command::Copy),
                             (lang.pick("Paste", "粘贴"), Command::Paste),
@@ -266,6 +278,18 @@ impl TerminalApp {
                                 *pending = Some(cmd);
                                 ui.close();
                             }
+                        }
+                        let engines = &self.cfg.search_engines;
+                        let selected = s.copy().is_some_and(|text| !text.trim().is_empty());
+                        if selected && !engines.is_empty() {
+                            ui.menu_button(lang.pick("Search Online", "在线搜索"), |ui| {
+                                for (i, engine) in engines.iter().enumerate() {
+                                    if ui.button(&engine.name).clicked() {
+                                        *pending = Some(Command::SearchOnline(i));
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         ui.separator();
                         for (label, cmd) in [
@@ -313,7 +337,10 @@ impl TerminalApp {
                             *pending = Some(Command::Close(id, false));
                             ui.close();
                         }
-                    });
+                    };
+                    if click == RightClick::Menu {
+                        response.context_menu(menu);
+                    }
                 }
                 if s.bell
                     .is_some_and(|at| at.elapsed() < Duration::from_millis(160))

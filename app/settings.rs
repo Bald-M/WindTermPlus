@@ -1,7 +1,9 @@
+mod engines;
 mod interface;
 use crate::connection::{Protocol, Server, SessionOptions, Shell, TerminalOptions};
 use crate::language::UiError;
-pub use interface::{Interface, TabAction, TabNumbers};
+pub use engines::SearchEngine;
+pub use interface::{Elide, Interface, MarkerStyle, NextTab, RightClick, TabAction, TabNumbers};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -23,8 +25,12 @@ pub enum Cursor {
     Bar,
     #[default]
     Block,
+    Rectangle,
     Underline,
 }
+
+/// Fields written by another version. They are kept when the file is saved.
+pub type Unknown = serde_json::Map<String, serde_json::Value>;
 
 /// Reusable connection properties. A template cannot carry a destination,
 /// user name, label or group from an open or saved session.
@@ -36,6 +42,8 @@ pub struct SessionDefaults {
     pub identity: String,
     pub description: String,
     pub local: TerminalOptions,
+    #[serde(flatten)]
+    pub other: Unknown,
 }
 
 impl SessionDefaults {
@@ -69,6 +77,7 @@ pub struct Settings {
     pub start_dir: String,
     pub scrollback: usize,
     pub servers: Vec<Server>,
+    pub search_engines: Vec<SearchEngine>,
     pub paste_to_command_bar: bool,
     pub private_commands: bool,
     pub save_command_history: bool,
@@ -89,6 +98,7 @@ impl Default for Settings {
             start_dir: String::new(),
             scrollback: 10_000,
             servers: Vec::new(),
+            search_engines: SearchEngine::defaults(),
             paste_to_command_bar: false,
             private_commands: false,
             save_command_history: false,
@@ -121,7 +131,7 @@ impl Settings {
                 ));
             }
         };
-        let mut config: Self = serde_json::from_slice(&bytes).map_err(|e| {
+        let mut config = Self::parse(&bytes).map_err(|e| {
             crate::language::local_format!(
                 lang,
                 "Invalid settings file · {e}",
@@ -129,8 +139,9 @@ impl Settings {
             )
         })?;
         config.interface.normalize();
+        config.search_engines.truncate(SearchEngine::MAX);
         config.ai.normalize();
-        config.font_size = config.font_size.clamp(10., 32.);
+        config.font_size = config.font_size.clamp(6., 72.);
         config.scrollback = config.scrollback.clamp(100, 100_000);
         Ok(config)
     }
@@ -145,11 +156,27 @@ impl Settings {
         .map_err(|e| e.text(lang))
     }
 
-    // A quick-bar toggle must not rewrite connection profiles from an older
-    // in-memory snapshot, or drop fields only understood by another build.
-    pub(crate) fn save_command_options(&self, path: &Path, previous: &Self) -> Result<(), UiError> {
+    fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut saved: serde_json::Value = serde_json::from_slice(bytes)?;
+        if let Some(file) = saved.as_object_mut()
+            && let Some(interface) = file
+                .entry("interface")
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+        {
+            Interface::keep_earlier_behavior(interface);
+        }
+        serde_json::from_value(saved)
+    }
+
+    /// Write only what changed since `previous`. Another window may have saved
+    /// something else in the meantime, and another version may have written fields
+    /// that this one does not know.
+    pub(crate) fn save_changes(&self, path: &Path, previous: &Self) -> Result<(), UiError> {
         with_write_lock(path, unsaved_settings, || {
-            let mut settings: serde_json::Map<_, _> = match fs::read(path) {
+            let failed = |e: serde_json::Error| unsaved_settings().with_detail(e);
+            let mut next = self.clone();
+            let mut file = match fs::read(path) {
                 Ok(bytes) => {
                     let invalid = |e: serde_json::Error| {
                         UiError::new(
@@ -158,39 +185,86 @@ impl Settings {
                         )
                         .with_detail(e)
                     };
-                    serde_json::from_slice::<Self>(&bytes).map_err(invalid)?;
+                    let saved = Self::parse(&bytes).map_err(invalid)?;
+                    merge_list(&saved.servers, &previous.servers, &mut next.servers);
+                    merge_list(
+                        &saved.search_engines,
+                        &previous.search_engines,
+                        &mut next.search_engines,
+                    );
                     serde_json::from_slice(&bytes).map_err(invalid)?
                 }
-                Err(e) if e.kind() == ErrorKind::NotFound => serde_json::Map::new(),
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    serde_json::to_value(self).map_err(failed)?
+                }
                 Err(e) => {
                     return Err(UiError::new("Cannot read settings", "无法读取设置").with_detail(e));
                 }
             };
-            for (key, before, after) in [
-                (
-                    "paste_to_command_bar",
-                    previous.paste_to_command_bar,
-                    self.paste_to_command_bar,
-                ),
-                (
-                    "private_commands",
-                    previous.private_commands,
-                    self.private_commands,
-                ),
-                (
-                    "save_command_history",
-                    previous.save_command_history,
-                    self.save_command_history,
-                ),
-            ] {
-                if before != after {
-                    settings.insert(key.to_owned(), after.into());
-                }
-            }
-            let bytes = serde_json::to_vec_pretty(&settings)
-                .map_err(|e| unsaved_settings().with_detail(e))?;
+            let previous = serde_json::to_value(previous).map_err(failed)?;
+            let next = serde_json::to_value(next).map_err(failed)?;
+            merge(&mut file, &previous, next);
+            let bytes = serde_json::to_vec_pretty(&file).map_err(failed)?;
             save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))
         })
+    }
+
+    /// Start a settings file if there is none. Sessions that the user deleted with
+    /// the file must not come back when only an option changes.
+    pub(crate) fn create(path: &Path) -> Result<(), UiError> {
+        if path.exists() {
+            return Ok(());
+        }
+        Self::default().save_changes(path, &Self::default())
+    }
+
+    /// Keep the sessions and their defaults, the language, the assistant and the
+    /// options of the command input, and reset every other preference.
+    pub(crate) fn restore_defaults(&mut self) {
+        let old = std::mem::take(self);
+        self.language = old.language;
+        self.session_defaults = old.session_defaults;
+        self.servers = old.servers;
+        self.ai = old.ai;
+        self.private_commands = old.private_commands;
+        self.paste_to_command_bar = old.paste_to_command_bar;
+        self.interface.last_shells = old.interface.last_shells;
+    }
+}
+
+fn merge(file: &mut serde_json::Value, previous: &serde_json::Value, next: serde_json::Value) {
+    use serde_json::Value::Object;
+    if *previous == next {
+        return;
+    }
+    if let (Object(file), Object(previous), Object(next)) = (&mut *file, previous, &next) {
+        for key in previous.keys().filter(|key| !next.contains_key(*key)) {
+            file.remove(key);
+        }
+        for (key, value) in next {
+            match previous.get(key) {
+                Some(old) if old == value => (),
+                Some(old) if file.contains_key(key) => merge(&mut file[key], old, value.clone()),
+                _ => {
+                    file.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    } else {
+        *file = next;
+    }
+}
+
+/// Keep what another window added to or removed from a list since `previous`.
+fn merge_list<T: Clone + PartialEq>(saved: &[T], previous: &[T], next: &mut Vec<T>) {
+    if next == previous || saved == previous {
+        return;
+    }
+    next.retain(|item| saved.contains(item) || !previous.contains(item));
+    for item in saved.iter().filter(|item| !previous.contains(item)) {
+        if !next.contains(item) {
+            next.push(item.clone());
+        }
     }
 }
 
@@ -343,6 +417,138 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_change_keeps_unknown_fields_and_what_another_window_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let file = serde_json::json!({
+            "future": {"nested": [1, 2]},
+            "theme": "Light",
+            "interface": {"caret_line": false, "future_option": 7},
+            "session_defaults": {"future_default": true, "local": {"future_local": "x"}},
+            "servers": [{"host": "test.invalid", "future_server": 1,
+                         "options": {"future_session": 2, "label": "kept"}}]
+        });
+        fs::write(&path, file.to_string()).unwrap();
+        let first = Settings::read(&path).unwrap();
+        let second = first.clone();
+        let mut changed = first.clone();
+        changed.interface.caret_word = true;
+        changed.servers[0].host = "renamed.invalid".into();
+        changed.save_changes(&path, &first).unwrap();
+        // The second window still has the settings it started with.
+        let mut other = second.clone();
+        other.language = crate::Language::SimplifiedChinese;
+        other.save_changes(&path, &second).unwrap();
+
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut expected = file;
+        expected["interface"]["caret_word"] = true.into();
+        expected["language"] = "SimplifiedChinese".into();
+        assert_eq!(saved["servers"][0]["host"], "renamed.invalid");
+        assert_eq!(saved["servers"][0]["future_server"], 1);
+        assert_eq!(saved["servers"][0]["options"]["future_session"], 2);
+        assert_eq!(saved["servers"][0]["options"]["label"], "kept");
+        expected["servers"] = saved["servers"].clone();
+        assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn two_windows_can_both_change_the_saved_sessions() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let with = |hosts: &[&str]| Settings {
+            servers: hosts
+                .iter()
+                .map(|host| Server {
+                    host: (*host).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Settings::default()
+        };
+        let start = with(&["one", "two"]);
+        start.save(&path).unwrap();
+        with(&["one", "two", "three"])
+            .save_changes(&path, &start)
+            .unwrap();
+        // The second window deletes the first session and adds another one.
+        with(&["two", "four"]).save_changes(&path, &start).unwrap();
+        let hosts = |settings: Settings| -> Vec<String> {
+            settings.servers.into_iter().map(|s| s.host).collect()
+        };
+        assert_eq!(
+            hosts(Settings::read(&path).unwrap()),
+            ["two", "four", "three"]
+        );
+        // An unrelated option leaves the list alone.
+        let mut option = start.clone();
+        option.theme = Theme::Light;
+        option.save_changes(&path, &start).unwrap();
+        assert_eq!(Settings::read(&path).unwrap().servers.len(), 3);
+    }
+
+    #[test]
+    fn an_upgrade_keeps_the_behavior_that_had_no_setting_before() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        // Written by the first version with these preferences, without a language.
+        fs::write(
+            &path,
+            r#"{"theme":"Light","font_size":15,"interface":{"startup_shell":true}}"#,
+        )
+        .unwrap();
+        let old = Settings::read(&path).unwrap();
+        assert_eq!(old.language, crate::Language::English);
+        assert_eq!((old.theme, old.font_size), (Theme::Light, 15.));
+        assert!(old.interface.startup_shell && !old.interface.restore_shells);
+        assert_eq!(old.interface.hover_tab, 0.);
+        assert_eq!(old.interface.double_click, crate::TabAction::Rename);
+        assert_eq!(old.interface.middle_click, crate::TabAction::Close);
+        assert_eq!(old.interface.history_days, 0);
+        assert!(old.interface.confirm_paste_alternate && !old.interface.hide_pointer);
+        assert!(!old.interface.caret_word && !old.interface.highlight_pair);
+        assert_eq!(old.interface.elide, crate::Elide::Right);
+        assert_eq!(old.interface.history_size, 1000);
+
+        let missing = Settings::read(&temp.path().join("none.json")).unwrap();
+        assert_eq!(missing, Settings::default());
+        assert!(missing.interface.restore_shells);
+        // Once saved, the new defaults do not turn into the earlier ones.
+        let fresh = temp.path().join("fresh.json");
+        let mut next = missing.clone();
+        next.theme = Theme::Light;
+        next.save_changes(&fresh, &missing).unwrap();
+        assert_eq!(Settings::read(&fresh).unwrap(), next);
+    }
+
+    #[test]
+    fn restoring_defaults_keeps_sessions_the_language_and_the_assistant() {
+        let mut settings = Settings {
+            language: crate::Language::SimplifiedChinese,
+            theme: Theme::Light,
+            font_size: 20.,
+            private_commands: true,
+            servers: vec![Server {
+                host: "kept.invalid".into(),
+                ..Default::default()
+            }],
+            ..Settings::default()
+        };
+        settings.interface.caret_line = false;
+        settings.search_engines.clear();
+        settings.ai.enabled = false;
+        let old = settings.clone();
+        settings.restore_defaults();
+        assert_eq!(settings.language, old.language);
+        assert_eq!(settings.servers, old.servers);
+        assert_eq!(settings.ai, old.ai);
+        assert!(settings.private_commands);
+        assert_eq!(settings.interface, Interface::default());
+        assert_eq!((settings.theme, settings.font_size), (Theme::Dark, 13.));
+        assert_eq!(settings.search_engines, SearchEngine::defaults());
+    }
+
+    #[test]
     fn toggling_command_options_preserves_invalid_profile_types() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");
@@ -352,10 +558,7 @@ mod tests {
             private_commands: true,
             ..Settings::default()
         };
-        assert!(
-            next.save_command_options(&path, &Settings::default())
-                .is_err()
-        );
+        assert!(next.save_changes(&path, &Settings::default()).is_err());
         assert_eq!(fs::read(path).unwrap(), invalid);
     }
 
@@ -393,12 +596,12 @@ mod tests {
         next.private_commands = true;
         let lock = fs::File::create(path.with_extension("lock")).unwrap();
         flock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
-        assert!(next.save_command_options(&path, &original).is_err());
+        assert!(next.save_changes(&path, &original).is_err());
         assert!(Settings::default().save(&path).is_err());
         assert_eq!(Settings::read(&path).unwrap(), original);
         flock(&lock, FlockOperation::Unlock).unwrap();
         Settings::default().save(&path).unwrap();
-        next.save_command_options(&path, &original).unwrap();
+        next.save_changes(&path, &original).unwrap();
         let saved = Settings::read(&path).unwrap();
         assert!(saved.private_commands && saved.servers.is_empty());
     }

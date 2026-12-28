@@ -37,7 +37,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 ### 切换语言与外观
 
-新安装和没有语言字段的旧配置默认使用英文。已有主题、字号、光标和会话会保留。
+新安装和没有语言字段的旧配置默认使用英文。已有主题、字号、光标和会话会保留。旧配置中没有的选项沿用升级前的行为，只有新安装才采用 WindTerm 的默认值。其他版本写入的未知字段在保存时保留。
 
 1. 按 `⌘,`，或选择 **Session → Preferences → Settings...**。工具菜单下的 **Tool → Preferences...** 也能打开同一窗口。
 2. 在 **Appearance → Language** 中选择 **简体中文**，点击 **Apply**。窗口和 macOS 应用菜单立即切换，已经运行的 Shell 保留。点击 **Cancel** 可放弃草稿。
@@ -47,9 +47,17 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 拖动偏好设置窗口的右下角可调整大小。窗口保持居中，两侧栏随宽度调整。主窗口空间充足时，最小尺寸为 576 × 570 点。调整大小不会应用或丢弃草稿，关闭后再次打开会恢复初始尺寸。
 
-默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」调整字号。
+默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」调整字号，调整前先取消「首选主题字体」。
 
-在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时还可以在主区打开最多四个本地 Shell。启动设置不会自动连接远程主机。
+主题和窗口不透明度修改后立即预览，点击 **Apply** 才保存，**Cancel** 恢复原主题。其他设置在应用后生效，都不需要重新启动。
+
+在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时可以恢复上次打开的本地 Shell，也可以在主区打开最多四个指定的本地 Shell。启动设置不会自动连接远程主机。同一页的 **Restore Defaults** 把草稿恢复为默认值，点击 **Apply** 后生效。会话、默认会话设置（包括代理和换行模式）、界面语言、AI 助手和命令输入框的选项不受影响。
+
+**Search** 页管理终端右键菜单「在线搜索」使用的搜索引擎，选中文字后才会出现该菜单。引擎可以添加、删除、上移、下移和修改。查询网址用 `{q}` 表示搜索内容，图标由网址决定。
+
+**Command History** 页设置保存的天数和条数，也可以清除保存在本机的历史。应用设置后立即清除超出限制的命令。没有时间记录的旧命令从升级后首次打开历史时开始计算天数。
+
+悬停时提示“只读”的选项尚未实现，显示的是 WindTerm 的默认值。
 
 ### 工作区
 
@@ -199,9 +207,9 @@ macOS 上收到响铃时会播放系统提示音，并让窗格闪烁。终端�
 
 偏好设置（含 AI 服务地址和模型，不含 API Key）和明确保存的连接写入 `~/Library/Application Support/WindTermPlus/settings.json`，Windows 为 `%APPDATA%\WindTermPlus\settings.json`，Linux 为 `~/.config/WindTermPlus/settings.json`。便携版写入程序旁的 `data/`，API Key 仍保存在系统凭据存储中。应用记录主机、用户名、端口、协议、显示名称、分组、描述及可选身份文件路径。配置为明文 JSON，请勿在描述等字段中填写凭据。应用通过同目录的 `settings.lock` 防止同时写入，并原子替换配置。在 macOS 和 Linux 上，配置文件仅当前用户可读写，Windows 沿用所在目录的权限。命令栏只更新本次更改的选项。损坏的配置会触发提示，本次运行不会覆盖原文件。
 
-命令历史默认仅保留在当前窗口的内存中。远程历史按协议、主机或别名、用户名和端口区分，使用连接中填写的值。本地按 Shell 选项区分。每个历史位置合计保留最近 500 条，同一目标的相同命令只保留最新一条。超过 16 KiB 的命令可发送但不记入历史。
+命令历史默认仅保留在当前窗口的内存中。远程历史按协议、主机或别名、用户名和端口区分，使用连接中填写的值。本地按 Shell 选项区分。每个历史位置默认合计保留最近 10,000 条、30 天。从旧版本升级时为 1,000 条、不限天数，可在「偏好设置 → 命令历史」修改。历史文件超过 32 MB 时丢弃最早的命令。同一目标的相同命令只保留最新一条。超过 16 KiB 的命令可发送但不记入历史。
 
-在「选项」中主动选择「保存到本机（明文）」后，命令及上述目标信息写入设置文件旁的 `command-history.json`，macOS 和 Linux 上仅当前用户可读写。多个窗口同时写入时，应用通过同目录的 `command-history.lock` 避免覆盖，未能写入会显示提示。切换位置不会迁移或删除已有记录。如需删除本机历史，请先在该位置清空对应目标的历史。开启「隐私模式」可暂停记录新命令。输入框不会识别命令中的密码、令牌等敏感信息，请勿在此填写凭据，登录时请使用终端中的交互提示。
+在「选项」中主动选择「保存到本机（明文）」后，命令及上述目标信息写入设置文件旁的 `command-history.json`，macOS 和 Linux 上仅当前用户可读写。多个窗口同时写入时，应用通过同目录的 `command-history.lock` 避免覆盖，未能写入会显示提示。切换位置不会迁移或删除已有记录。如需删除本机历史，可在该位置清空对应目标的历史，或在「偏好设置 → 命令历史」清除全部。开启「隐私模式」可暂停记录新命令。输入框不会识别命令中的密码、令牌等敏感信息，请勿在此填写凭据，登录时请使用终端中的交互提示。
 
 应用不采集终端中的登录密码、密钥口令和滚屏内容，也不读取原版 WindTerm 的会话库。启用历史预测时会在内存中读取本机 Shell 的历史文件，不会修改。Shell 的历史记录和 OpenSSH 的已知主机仍由相应工具管理，钥匙串中只读写应用自己的 API Key。终端的 OSC 52 剪贴板访问默认关闭。
 
@@ -237,14 +245,14 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light; do
+for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```
 
 `commands` 检查命令输入、回填前的历史列表、筛选、选项和多行确认。`reference` 在 1160 × 740 的客户区模拟键盘和鼠标操作，检查启动、会话树、命令折叠、查找、发送、菜单、专注模式和会话表单。`dark` 覆盖分屏、粘贴确认、窄窗口连续分屏和放大恢复，`light` 覆盖浅色设置、帮助、分屏和窄窗口命令历史。`error` 和 `denied` 分别使用无效目录和临时无访问权限目录。`demo` 运行只读 Vim，生成首页的分屏实拍图。
 
-`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings` 遍历 20 个偏好设置页面。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
+`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 20 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
 ### 界面像素核对
 
