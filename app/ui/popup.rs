@@ -10,10 +10,15 @@ use egui::{
 
 pub(super) const ROW: f32 = 28.;
 
+pub(super) const COLORS: [u32; 7] = [
+    0xe00000, 0xdb9100, 0xd4d900, 0x007800, 0x3655bf, 0x00d0cf, 0x770070,
+];
+
 pub(super) enum Row<T> {
     Item(Item<T>),
     Rule,
     Title(String),
+    Colors(fn(usize) -> T),
 }
 
 /// `&` in the label marks the mnemonic. An item without a command or a
@@ -131,6 +136,9 @@ fn measure<T>(ui: &Ui, rows: &[Row<T>]) -> (f32, f32) {
     let mut label = 0_f32;
     let icons = has_icons(rows);
     for row in rows {
+        if matches!(row, Row::Colors(_)) {
+            label = label.max(278.);
+        }
         if let Row::Item(item) = row {
             let shortcut = if item.keys.is_empty() {
                 item.room
@@ -183,7 +191,19 @@ pub(super) fn show_below<T>(
         .show(|ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             head(ui);
-            list(ui, p, rows(), false)
+            let rows = rows();
+            let available = ui.ctx().content_rect().height() - 4.;
+            if rows.iter().any(|row| matches!(row, Row::Colors(_)))
+                && rows.iter().map(row_height).sum::<f32>() > available
+            {
+                ui.set_width(measure(ui, &rows).0 - 2.);
+                egui::ScrollArea::vertical()
+                    .max_height(available)
+                    .show(ui, |ui| list(ui, p, rows, false))
+                    .inner
+            } else {
+                list(ui, p, rows, false)
+            }
         })
         .and_then(|shown| shown.inner)
 }
@@ -212,6 +232,15 @@ pub(super) fn panel<R>(
         .map(|shown| shown.inner)
 }
 
+fn row_height<T>(row: &Row<T>) -> f32 {
+    match row {
+        Row::Item(_) => ROW,
+        Row::Rule => 1.,
+        Row::Title(_) => 20.,
+        Row::Colors(_) => 22.,
+    }
+}
+
 fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T> {
     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
     ui.spacing_mut().menu_margin = egui::Margin::ZERO;
@@ -224,13 +253,10 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
     let shortcut = width - 26. - keys.ceil();
     let icons = has_icons(&rows);
 
+    let mut chosen = None;
     let mut places: Vec<Option<Response>> = Vec::new();
     for row in &rows {
-        let height = match row {
-            Row::Item(_) => ROW,
-            Row::Rule => 1.,
-            Row::Title(_) => 20.,
-        };
+        let height = row_height(row);
         let (r, _) = ui.allocate_exact_size(vec2(width - 2., height), Sense::hover());
         places.push(match row {
             Row::Item(item) if item.enabled() => Some(hit(ui, r, &item.plain())),
@@ -249,6 +275,26 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
                     p.line
                 };
                 ui.painter().rect_filled(r, 0., ink);
+                None
+            }
+            Row::Colors(command) => {
+                ui.painter().rect_filled(r, 0., p.canvas);
+                let step = (r.width() - 62.) / 6.;
+                for (i, rgb) in COLORS.into_iter().enumerate() {
+                    let center = r.left_center() + vec2(31. + step * i as f32, 0.);
+                    let area = egui::Rect::from_center_size(center, vec2(step, r.height()));
+                    let response =
+                        ui.interact(area, ui.id().with(("highlight", i)), Sense::click());
+                    if response.hovered() || response.has_focus() {
+                        ui.painter()
+                            .circle_stroke(center, 8., Stroke::new(1_f32, p.text));
+                    }
+                    ui.painter().circle_filled(center, 5.5, theme::hex(rgb));
+                    if response.clicked() {
+                        chosen = Some(command(i));
+                        ui.close();
+                    }
+                }
                 None
             }
             Row::Title(title) => {
@@ -290,7 +336,7 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
             None => (),
         }
     }
-    let mut chosen = None;
+
     let mut toggled = None;
     if open.is_none() {
         let step = ui.input_mut(|i| {

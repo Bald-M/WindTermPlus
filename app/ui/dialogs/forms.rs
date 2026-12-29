@@ -57,7 +57,7 @@ enum ProtocolTab {
 }
 
 pub(in crate::ui) struct ConnectionForm {
-    page: Page,
+    pub(in crate::ui) page: Page,
     fields_active: bool,
     tab: ProtocolTab,
     cursor: crate::Cursor,

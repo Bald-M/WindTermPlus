@@ -320,7 +320,12 @@ impl TerminalApp {
                     }
                 } else if menu {
                     let popup = egui::Popup::context_menu(&response);
-                    if let Some(command) = popup::show(popup, p, || self.terminal_rows(id)) {
+                    if let Some(command) = popup::show(popup, p, || {
+                        self.terminal_rows(
+                            id,
+                            ctx.data(|d| d.get_temp(response.id.with("command-line"))),
+                        )
+                    }) {
                         *pending = Some(command);
                     }
                 }

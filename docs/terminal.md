@@ -21,7 +21,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 与 macOS 版的差异：
 
-- 快捷键用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。例如 `Ctrl+Shift+T` 新建终端，`Ctrl+Shift+Alt+D` 上下分屏。`Ctrl+Tab` 不变。菜单和帮助窗口显示当前平台的按键。
+- 快捷键用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。例如 `Ctrl+Shift+T` 新建终端，`Ctrl+Shift+Alt+D` 上下分屏。`Ctrl+Tab` 不变。本地编辑命令用 `Ctrl+Shift+L`，清屏用 `Ctrl+Shift+Alt+L`，清除回滚历史用 `Ctrl+Shift+K`。终端右键菜单不显示快捷键。
 - 终端中的 `Ctrl+C` 中断任务，`Ctrl+Shift+C` 复制。Windows 上有选中内容时，`Ctrl+C` 先复制并取消选择，再按一次才中断。`Ctrl+V` 和 `Ctrl+Shift+V` 都是粘贴。`Alt` 加字符发送 Meta 序列。
 - Windows 的默认 Shell 是 Windows PowerShell，还会列出已安装的 PowerShell 7、命令提示符、Git Bash 和 WSL。拖入的路径按对应 Shell 的规则加引号。
 - Windows 使用系统自带的 OpenSSH 客户端（`%SystemRoot%\System32\OpenSSH`）。缺少时在「设置 → 可选功能」中安装。该客户端不支持连接复用，因此没有「服务器资源」面板。
@@ -79,7 +79,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 | 切换标签、定位前九个标签 | `Ctrl+Tab`、`⌘1` 至 `⌘9` |
 | 关闭窗格、关闭整个标签页 | `⌘W`、`⇧⌘W` |
 | 查找、下一个、上一个、退出查找 | `⌘F`、`Enter`、`Shift+Enter`、`Esc` |
-| 在本地编辑命令、返回终端 | `⌘L`、`Esc` |
+| 在本地编辑命令、返回终端 | `⌘⌥L`、`Esc` |
 | 输入框内执行、换行、浏览历史 | `Enter`、`Shift+Enter`、`↑` / `↓` |
 | 打开 AI 助手 | `⌘I` |
 | 采纳灰字预测、取消、切换候选 | `Tab` 或 `→`、`Esc`、`⌥↓` / `⌥↑` |
@@ -92,19 +92,22 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 | 新建窗口 | `⇧⌘N` |
 | 中断当前任务 | `Ctrl+C` |
 | 放大、缩小、恢复默认字号 | `⌘+`、`⌘-`、`⌘0` |
-| 清除回滚历史、切换左侧窗格 | `⌘K`、`⌘B` |
+| 清屏、清除回滚历史 | `⌘L`、`⇧⌘L` 或 `⌘K` |
+| 选择命令、切换左侧窗格 | `Ctrl+Shift+/`、`⌘B` |
 | 切换底部窗格、切换专注模式 | `⇧⌘B`、`⇧⌘F` |
 | 偏好设置、快捷键帮助 | `⌘,`、`⌘/` |
 
 拖动分隔条调整窗格大小。空间不足时只显示活动窗格，可按 `⌘]` 或使用标签栏右侧的列表切换。放大窗口后自动恢复原来的分屏。自动换行沿用同一行号，续行用 `-` 标记。
 
+在终端右键菜单中，点击色点可高亮当前选中的单行文本。「高亮文本」可编辑当前会话中七种颜色各自对应的文本。清屏保留回滚历史，「全部清除」同时清除屏幕和回滚历史。
+
 拖动选择文本，双击选词，三击选行。全屏程序接管鼠标时，按住 Shift 可改为本地选择。拖入本地文件会插入带引号的路径。多行粘贴或超过 4,096 字节的内容须确认后才发送给终端。
 
 ### 在本地编辑命令
 
-按 `⌘L` 或点击状态栏上方的输入框，在本地粘贴和修改命令。编辑时不需要等待服务器回显。核对左侧的目标窗格后，按 `Enter` 或点「执行」（英文界面为 **Run**，「历史」和「选项」分别为 **History** 和 **Options**）发送到该窗格并回车。和直接输入一样，内容会接在终端当前输入之后。请先确认终端正等待一条新命令。多行或超过 4,096 字节的命令须再次确认。取消会保留草稿。
+按 `⌘⌥L` 或点击状态栏上方的输入框，在本地粘贴和修改命令。编辑时不需要等待服务器回显。核对左侧的目标窗格后，按 `Enter` 或点「执行」（英文界面为 **Run**，「历史」和「选项」分别为 **History** 和 **Options**）发送到该窗格并回车。和直接输入一样，内容会接在终端当前输入之后。请先确认终端正等待一条新命令。多行或超过 4,096 字节的命令须再次确认。取消会保留草稿。
 
-- `Shift+Enter` 换行。长内容会自动折行，达到高度上限后可以滚动。`Esc` 把焦点交还终端。用快捷栏右端的 × 隐藏输入框，按 `⌘L` 或从「查看」重新打开。
+- `Shift+Enter` 换行。长内容会自动折行，达到高度上限后可以滚动。`Esc` 把焦点交还终端。用快捷栏右端的 × 隐藏输入框，按 `⌘⌥L` 或从「查看」重新打开。
 - 每个标签页和分屏窗格保留独立草稿。断开后仍可编辑，重新连接不会自动发送。关闭窗格或应用后丢弃草稿。
 - 默认在终端按 `⌘V` 仍直接粘贴。在「选项」中勾选「终端粘贴先进入输入框」后，终端粘贴会显示输入框并追加至当前草稿末尾。输入框已聚焦时按光标或选区位置粘贴。查找、表单和批量发送栏的粘贴不变。
 - 单行编辑时用 `↑` / `↓` 浏览历史，向下越过最新一条可恢复原草稿。多行编辑时用上下键移动光标。「历史」支持按关键词筛选，单击只回填，点 × 删除一条，「清空当前历史」清除当前目标在所选历史位置的记录。
@@ -270,7 +273,7 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
+for scenario in terminal-menu terminal-menu-light ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```

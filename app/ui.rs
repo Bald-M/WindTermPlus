@@ -50,6 +50,10 @@ enum SessionEdit {
 }
 
 enum Dialog {
+    Highlights {
+        serial: u64,
+        texts: [String; 7],
+    },
     Server {
         mode: SessionEdit,
         draft: Server,
@@ -533,8 +537,8 @@ impl TerminalApp {
                 // The editor, the search bar or the command bar handles these itself.
                 None
                 | Some(
-                    Copy | Paste | SelectAll | Clear | Cycle(_) | Select(_) | NextPane
-                    | FocusCommandBar,
+                    Copy | Paste | SelectAll | Clear | ClearScreen | SelectPromptInput(_)
+                    | Cycle(_) | Select(_) | NextPane | FocusCommandBar,
                 ) => true,
                 Some(Find) if self.find.is_some() => true,
                 Some(command)

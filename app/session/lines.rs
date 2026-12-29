@@ -50,6 +50,56 @@ fn prompt(cells: &[Cell]) -> Option<usize> {
 }
 
 impl Session {
+    /// Resolve the command above a clicked output row, or at the keyboard cursor.
+    /// Only use echoed cells, never the input buffer or concealed text.
+    pub fn command_at(&self, row: Option<i32>, select: bool) -> Option<String> {
+        let mut t = self.grid.lock();
+        if t.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let grid = t.grid();
+        let cursor = grid.cursor.point.line.0;
+        let limit = row.unwrap_or(cursor).min(cursor);
+        let top = t.topmost_line().0;
+        // Bound work under the grid lock just like the command outline.
+        let first = (top.max(limit.saturating_sub(200))..=limit)
+            .rev()
+            .find(|&n| {
+                (n == top || !wraps(&grid[Line(n - 1)][..]))
+                    && input_column(&grid[Line(n)][..]).is_some()
+            })?;
+        let col = input_column(&grid[Line(first)][..])?;
+        let mut last = first;
+        loop {
+            let cells = &grid[Line(last)][..];
+            if cells.iter().any(|c| c.flags.contains(Flags::HIDDEN)) {
+                return None;
+            }
+            if last >= cursor || !wraps(cells) {
+                break;
+            }
+            last += 1;
+        }
+        let start = Point::new(
+            Line(first + (col / t.columns()) as i32),
+            Column(col % t.columns()),
+        );
+        let end_col = grid[Line(last)][..]
+            .iter()
+            .rposition(|c| c.c != ' ' || c.flags.contains(Flags::WIDE_CHAR_SPACER))?;
+        let end = Point::new(Line(last), Column(end_col));
+        if end < start {
+            return None;
+        }
+        let text = t.bounds_to_string(start, end);
+        if select {
+            let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+            selection.update(end, Side::Right);
+            t.selection = Some(selection);
+        }
+        Some(text)
+    }
+
     // Reconstruct a bounded list from scrollback, joining soft wraps and ignoring concealed text.
     pub fn commands(&self) -> Vec<(Line, String)> {
         let term = self.grid.lock();

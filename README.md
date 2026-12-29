@@ -31,7 +31,7 @@ The script creates `dist/WindTermPlus.app` and `dist/WindTermPlus.zip` for the c
 
 - After launch, you can type commands directly in the shell at the bottom. Press `⌘T` to open a local terminal in the main area, or expand `Shell sessions` on the right and double-click a shell name.
 - Press `⌘N` to create a session, `⌘D` to split left and right, and `⇧⌘D` to split top and bottom. Drag the divider to resize panes.
-- Press `⌘L` to edit a command locally in the input box at the bottom, then press Return to run it. **History** searches past commands and fills them back in. **Options** can send terminal pastes to the input box first. [Instructions](docs/terminal.md#在本地编辑命令)
+- Press `⌘⌥L` to edit a command locally in the input box at the bottom, then press Return to run it. **History** searches past commands and fills them back in. **Options** can send terminal pastes to the input box first. [Instructions](docs/terminal.md#在本地编辑命令)
 - As you type, commands from history appear in grey after the cursor. Press Tab or → to accept. Press `⌘I`, or type `#` on an empty command line once a model is set, to describe a task in plain language. The generated command is only a suggestion: Tab inserts it, and Return runs it. Set the service and API key in **Preferences → AI Assistant**. [Instructions](docs/terminal.md#ai-助手)
 - Press `⌘F` to search the scrollback, `⌘,` to open preferences, and `⌘/` to view keyboard shortcuts.
 - The interface defaults to English. To switch to Chinese, press `⌘,` and choose **Appearance → Language → 简体中文 → Apply**. The current window and the macOS application menu switch immediately. To switch back, choose **外观 → 语言 → English → 应用设置**.

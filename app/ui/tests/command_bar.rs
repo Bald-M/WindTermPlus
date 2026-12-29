@@ -608,7 +608,7 @@ fn focus_shortcut_and_immediate_paste_are_local_even_with_hidden_bar() {
         &ctx,
         &mut app,
         vec![
-            key(Key::L, Modifiers::MAC_CMD),
+            key(Key::L, Modifiers::MAC_CMD | Modifiers::ALT),
             Event::Paste("pending".into()),
         ],
     );
@@ -637,7 +637,7 @@ fn focus_shortcut_takes_an_immediate_paste_from_search() {
         &ctx,
         &mut app,
         vec![
-            key(Key::L, Modifiers::MAC_CMD),
+            key(Key::L, Modifiers::MAC_CMD | Modifiers::ALT),
             Event::Paste("local".into()),
         ],
     );
@@ -741,7 +741,7 @@ fn native_switch_cannot_redirect_a_batched_paste_to_the_other_pty() {
     switch(
         &mut app,
         vec![
-            key(Key::L, Modifiers::MAC_CMD),
+            key(Key::L, Modifiers::MAC_CMD | Modifiers::ALT),
             Event::Paste("draft-second".into()),
             enter(),
         ],

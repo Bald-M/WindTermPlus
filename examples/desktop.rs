@@ -251,6 +251,24 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
+            ("terminal-menu" | "terminal-menu-light", 0) => {
+                line("echo WindTermPlus");
+                None
+            }
+            ("terminal-menu" | "terminal-menu-light", 1) => {
+                click(events, 300., 497.);
+                events.pop();
+                for event in events {
+                    if let Event::PointerButton { button, .. } = event {
+                        *button = egui::PointerButton::Secondary;
+                    }
+                }
+                Some(if self.scenario.ends_with("-light") {
+                    "terminal-menu-light"
+                } else {
+                    "terminal-menu"
+                })
+            }
             ("chrome" | "chrome-light", 0) => {
                 events.push(key(Key::N, cmd));
                 None
@@ -874,7 +892,7 @@ impl Smoke {
                 None
             }
             ("commands", 4) => {
-                events.push(key(Key::L, cmd));
+                events.push(key(Key::L, cmd | Modifiers::ALT));
                 None
             }
             ("commands", 5) => {
@@ -1118,7 +1136,7 @@ impl Smoke {
             }
             ("light", 9) => {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(650., 440.)));
-                events.push(key(Key::L, cmd));
+                events.push(key(Key::L, cmd | Modifiers::ALT));
                 None
             }
             ("light", 10) => {
@@ -1302,6 +1320,7 @@ impl eframe::App for Smoke {
                 "auth" => 5,
                 "fonts" | "fonts-light" => 11,
                 "reference" => 23,
+                "terminal-menu" | "terminal-menu-light" => 2,
                 "commands" => 18,
                 "light" => 13,
                 "demo" => 12,
@@ -1442,6 +1461,10 @@ fn main() -> eframe::Result {
             .into_owned(),
         ..Settings::default()
     };
+    if scenario == "terminal-menu-light" {
+        cfg.theme = Theme::Light;
+        cfg.language = windterm_plus::Language::SimplifiedChinese;
+    }
     if scenario.starts_with("ai") {
         cfg.shell = Shell::Zsh;
         cfg.ai.service = windterm_plus::Service::Custom;

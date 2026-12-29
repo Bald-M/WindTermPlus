@@ -15,6 +15,7 @@ struct Tile {
     col: usize,
     row: usize,
     cell: Cell,
+    selected: bool,
     fg: Color32,
     bg: Color32,
     /// The underline of an address.
@@ -41,6 +42,52 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthChar;
 
 impl Screen {
+    /// Map literal matches back to cells, including wide and combining characters.
+    fn highlight_text(&mut self, patterns: &[String; 7]) {
+        if patterns.iter().all(String::is_empty) {
+            return;
+        }
+        let mut text = String::new();
+        let mut offsets = Vec::new();
+        for row in self.tiles.chunk_by_mut(|a, b| a.row == b.row) {
+            text.clear();
+            offsets.clear();
+            let mut col = 0;
+            for tile in row.iter() {
+                text.extend(std::iter::repeat_n(' ', tile.col.saturating_sub(col)));
+                offsets.push(text.len());
+                if tile.cell.flags.contains(Flags::HIDDEN) {
+                    text.push('\0');
+                } else {
+                    text.push(tile.cell.c);
+                    if let Some(extra) = tile.cell.zerowidth() {
+                        text.extend(extra);
+                    }
+                }
+                col = tile.col + 1 + usize::from(tile.cell.flags.contains(Flags::WIDE_CHAR));
+            }
+            for (pattern, rgb) in patterns.iter().zip(super::popup::COLORS) {
+                if pattern.is_empty() {
+                    continue;
+                }
+                for (start, _) in text.match_indices(pattern) {
+                    let first = offsets.partition_point(|&n| n < start);
+                    let end = offsets.partition_point(|&n| n < start + pattern.len());
+                    for tile in &mut row[first..end] {
+                        if !tile.selected {
+                            tile.bg = hex(rgb);
+                            tile.fg = if tile.bg.intensity() > 0.5 {
+                                Color32::BLACK
+                            } else {
+                                Color32::WHITE
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Snapshot only visible, non-empty cells so layout and painting never block the PTY reader.
     fn capture(content: RenderableContent<'_>, p: Palette) -> Self {
         let resolve = |color| p.resolve(color, content.colors);
@@ -82,6 +129,7 @@ impl Screen {
                 col: indexed.point.column.0,
                 row: (indexed.point.line.0 + content.display_offset as i32) as usize,
                 cell: c.clone(),
+                selected,
                 fg,
                 bg,
                 line: None,
@@ -386,6 +434,14 @@ pub fn show(
             display.hide_pointer,
         );
     }
+    if response.secondary_clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let row = m.at(pos).1;
+        let source = s.lines.sources.get(row).copied().unwrap_or(row);
+        let line = source as i32 - s.grid.lock().grid().display_offset() as i32;
+        ui.data_mut(|d| d.insert_temp(response.id.with("command-line"), line));
+    }
     let live = !s.exited();
     let (mut screen, blink, history, observed) = {
         let mut term = s.grid.lock();
@@ -408,6 +464,7 @@ pub fn show(
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
     let view = lines::draw(ui, &mut screen, observed, m, rect, &display);
+    screen.highlight_text(&s.highlights);
     s.lines.sources = view.sources;
     let point = screen.cursor.point;
     let row = view.cursor_row;

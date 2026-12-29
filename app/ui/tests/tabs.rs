@@ -542,3 +542,94 @@ fn renaming_reaches_the_tab_from_every_pane_of_a_split() {
     let tab = app.desk.tab_of(first).unwrap();
     assert!(tab.custom_title.contains("renamed"));
 }
+
+#[test]
+fn terminal_menu_has_no_shortcuts_and_applies_color_to_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app, _) = desk_with_history(dir.path());
+    let point = egui::pos2(505., 145.);
+    right_click(&ctx, &mut app, point);
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let mut previous = 0.;
+    for label in [
+        "复制命令",
+        "粘贴选中文本",
+        "高亮文本…",
+        "在线搜索",
+        "清屏",
+        "全部清除",
+        "选择命令",
+        "跳到上一条命令",
+        "跳到下一条命令",
+        "会话触发器…",
+        "二进制传输",
+        "日志",
+        "重置",
+    ] {
+        let y = label_rect(&out, label)
+            .unwrap_or_else(|| panic!("{label}"))
+            .center()
+            .y;
+        assert!(y > previous, "{label}");
+        previous = y;
+    }
+    assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Meta+") || t.galley.text().contains("Ctrl+Shift+"))));
+    click_label(&ctx, &mut app, "选择命令");
+    assert_eq!(app.selected_text().as_deref(), Some("echo one"));
+    right_click(&ctx, &mut app, point);
+    for _ in 0..10 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let colors: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Circle(c)
+                if c.radius == 5.5 && popup::COLORS.map(theme::hex).contains(&c.fill) =>
+            {
+                Some(c.center)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors.len(), 7);
+    window_click(&ctx, &mut app, colors[2]);
+    assert_eq!(app.active().unwrap().highlights[2], "echo one");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(out.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == theme::hex(popup::COLORS[2]))
+    ));
+    app.run(&ctx, Command::ResetHighlights);
+    assert!(
+        app.active()
+            .unwrap()
+            .highlights
+            .iter()
+            .all(String::is_empty)
+    );
+}
+
+#[test]
+fn terminal_shortcuts_clear_screen_and_history_separately() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app, _) = desk_with_history(dir.path());
+    let cmd = Modifiers::MAC_CMD;
+    let shortcut = |key, mods| command::shortcut(key, mods).unwrap();
+    assert_eq!(
+        shortcut(Key::L, cmd | Modifiers::ALT),
+        Command::FocusCommandBar
+    );
+    assert_eq!(
+        shortcut(Key::Slash, Modifiers::CTRL | Modifiers::SHIFT),
+        Command::SelectPromptInput(None)
+    );
+    let before = app.active().unwrap().inputs.get();
+    app.run(&ctx, shortcut(Key::L, cmd));
+    let session = app.active().unwrap();
+    assert!(session.text().contains("echo one"));
+    assert_eq!(session.grid.lock().grid().cursor.point.line.0, 0);
+    app.run(&ctx, shortcut(Key::L, cmd | Modifiers::SHIFT));
+    assert!(!app.active().unwrap().text().contains("echo one"));
+    assert_eq!(app.active().unwrap().inputs.get(), before);
+}

@@ -210,6 +210,14 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
             "⌘F   /   ⌘K",
         ),
         (
+            lang.pick("Clear Screen", "清屏"),
+            if cfg!(target_os = "macos") {
+                "⌘L"
+            } else {
+                "Ctrl+Shift+Alt+L"
+            },
+        ),
+        (
             lang.pick("Zoom In / Out / Reset", "放大 / 缩小 / 复原"),
             "⌘+   /   ⌘−   /   ⌘0",
         ),
@@ -223,7 +231,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
         ),
         (
             lang.pick("Edit Command / Back to Terminal", "编辑命令 / 返回终端"),
-            "⌘L   /   Esc",
+            "⌘⌥L   /   Esc",
         ),
         (
             lang.pick("Run / New Line / History", "执行 / 插入换行 / 历史"),
@@ -367,6 +375,7 @@ impl TerminalApp {
                 Dialog::ConfirmClose(Some((_, true))) => lang.pick("Close Tab", "关闭标签页"),
                 Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
                 Dialog::Focus(_) => lang.pick("Focus Mode", "专注模式"),
+                Dialog::Highlights { .. } => lang.pick("Highlight Text", "高亮文本"),
                 Dialog::Help => lang.pick("Keyboard Shortcuts", "键盘快捷键"),
                 Dialog::Error(_) => lang.pick("Error", "遇到问题"),
             };
@@ -1053,6 +1062,34 @@ impl TerminalApp {
                         self.close(ctx, id, whole);
                     } else {
                         self.quit(ctx);
+                    }
+                    ui.close();
+                }
+            }
+            Dialog::Highlights { serial, texts } => {
+                editor.show(ui, |ui| {
+                    for (rgb, value) in popup::COLORS.into_iter().zip(texts.iter_mut()) {
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(18., 22.), egui::Sense::hover());
+                            ui.painter()
+                                .circle_filled(rect.center(), 5.5, theme::hex(rgb));
+                            ui.add(
+                                field(value, lang.pick("Text to highlight", "要高亮的文本"))
+                                    .char_limit(1024),
+                            );
+                        });
+                    }
+                });
+                if actions(ui, p, lang.pick("OK", "确定")) {
+                    if let Some(session) = self
+                        .desk
+                        .panes
+                        .values_mut()
+                        .filter_map(|pane| pane.session.as_mut().ok())
+                        .find(|s| s.serial == *serial)
+                    {
+                        session.highlights = std::mem::take(texts);
                     }
                     ui.close();
                 }

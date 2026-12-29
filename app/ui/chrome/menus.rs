@@ -127,22 +127,7 @@ impl TerminalApp {
             self.off("Save Se&lection As...", "所选内容另存为…", "Meta+Shift+S")
                 .into(),
             Row::Rule,
-            submenu(
-                l.pick("&Log", "日志"),
-                self.all_off(&[
-                    ("&Start...", "开始…"),
-                    ("S&top", "停止"),
-                    ("-", ""),
-                    ("&Pause", "暂停"),
-                    ("&Resume", "继续"),
-                    ("-", ""),
-                    ("Open &Log File", "打开日志文件"),
-                    ("Open Log &Folder", "打开日志文件夹"),
-                    ("-", ""),
-                    ("&Settings...", "设置…"),
-                ]),
-            )
-            .into(),
+            submenu(l.pick("&Log", "日志"), self.log_rows(None)).into(),
             Row::Rule,
             submenu(
                 l.pick("&Preferences", "偏好设置"),
@@ -342,7 +327,12 @@ impl TerminalApp {
             )
             .into(),
             Row::Rule,
-            self.off("&Highlight Text...", "高亮文本…", "").into(),
+            item(
+                l.pick("&Highlight Text...", "高亮文本…"),
+                "",
+                HighlightEditor,
+            )
+            .into(),
         ]
     }
 
@@ -741,8 +731,30 @@ impl TerminalApp {
         ]
     }
 
-    fn tool_rows(&self) -> Rows {
-        let l = self.cfg.language;
+    fn log_rows(&self, settings: Option<Command>) -> Rows {
+        let mut rows = self.all_off(&[
+            ("&Start...", "开始…"),
+            ("S&top", "停止"),
+            ("-", ""),
+            ("&Pause", "暂停"),
+            ("&Resume", "继续"),
+            ("-", ""),
+            ("Open &Log File", "打开日志文件"),
+            ("Open Log &Folder", "打开日志文件夹"),
+            ("-", ""),
+        ]);
+        rows.push(
+            item(
+                self.cfg.language.pick("&Settings...", "设置…"),
+                "",
+                settings,
+            )
+            .into(),
+        );
+        rows
+    }
+
+    fn binary_rows(&self, keys: &'static str) -> Rows {
         let mut binary = self.all_off(&[
             ("Send &XModem...", "发送 XModem…"),
             ("Send &YModem...", "发送 YModem…"),
@@ -752,7 +764,12 @@ impl TerminalApp {
             ("Receive &YModem...", "接收 YModem…"),
             ("Receive &ZModem...", "接收 ZModem…"),
         ]);
-        binary.extend([Row::Rule, self.off("&Cancel", "取消", "Meta+C").into()]);
+        binary.extend([Row::Rule, self.off("&Cancel", "取消", keys).into()]);
+        binary
+    }
+
+    fn tool_rows(&self) -> Rows {
+        let l = self.cfg.language;
         vec![
             self.off("&Sync Input...", "同步输入…", "Meta+Shift+M")
                 .icon()
@@ -763,7 +780,11 @@ impl TerminalApp {
             self.off("T&riggers...", "触发器…", "Meta+T, Meta+T").into(),
             item(l.pick("T&unnels...", "隧道…"), "", Command::Connect).into(),
             Row::Rule,
-            submenu(l.pick("&Transfer Binary", "二进制传输"), binary).into(),
+            submenu(
+                l.pick("&Transfer Binary", "二进制传输"),
+                self.binary_rows("Meta+C"),
+            )
+            .into(),
         ]
     }
 
@@ -1127,42 +1148,94 @@ impl TerminalApp {
     }
 
     /// The context menu of the terminal text.
-    pub(in crate::ui) fn terminal_rows(&self, id: u64) -> Rows {
+    pub(in crate::ui) fn terminal_rows(&self, id: u64, row: Option<i32>) -> Rows {
         use Command::*;
         let l = self.cfg.language;
-        let selected = self.desk.panes[&id]
-            .session
-            .as_ref()
-            .is_ok_and(|s| s.selected_text().is_some());
-        let target = &self.desk.panes[&id].target;
-        let mut rows: Rows = vec![
-            item(l.pick("&Copy", "复制"), "Meta+C", selected.then_some(Copy)).into(),
-            item(l.pick("&Paste", "粘贴"), "Meta+V", Paste).into(),
-            item(l.pick("Select &All", "全选"), "Meta+Shift+A", SelectAll).into(),
+        let session = self.desk.panes[&id].session.as_ref().ok();
+        let selected = session.is_some_and(|s| s.selected_text().is_some());
+        let command = session.is_some_and(|s| s.command_at(row, false).is_some());
+        let log = match self.session_settings(id) {
+            Some(Edit(index)) => Some(LogSettings(index)),
+            _ => None,
+        };
+        let mut rows = vec![
+            item(l.pick("&Copy", "复制"), "", selected.then_some(Copy))
+                .icon()
+                .into(),
+            item(
+                l.pick("Copy &Command", "复制命令"),
+                "",
+                command.then_some(CopyPromptInput(row)),
+            )
+            .into(),
             Row::Rule,
-            item(l.pick("&Find...", "查找…"), "Meta+F", Find).into(),
-            item(l.pick("Clear &Scrollback", "清除回滚历史"), "Meta+K", Clear).into(),
+            item(l.pick("&Paste", "粘贴"), "", Paste).into(),
+            item(
+                l.pick("Paste Selected Text", "粘贴选中文本"),
+                "",
+                selected.then_some(PasteSelection),
+            )
+            .into(),
+            Row::Rule,
+            Row::Colors(Highlight),
+            item(
+                l.pick("&Highlight Text...", "高亮文本…"),
+                "",
+                HighlightEditor,
+            )
+            .into(),
+            Row::Rule,
+            item(l.pick("&Find...", "查找…"), "", Find).into(),
+            submenu(l.pick("Search &Online", "在线搜索"), self.engine_rows()).into(),
+            Row::Rule,
+            item(l.pick("Clear &Scrollback", "清除回滚历史"), "", Clear).into(),
+            item(l.pick("Clea&r Screen", "清屏"), "", ClearScreen).into(),
+            item(l.pick("Clear &All", "全部清除"), "", ClearAll).into(),
+            Row::Rule,
+            item(l.pick("Select &All", "全选"), "", SelectAll).into(),
+            item(
+                l.pick("Select &Command", "选择命令"),
+                "",
+                command.then_some(SelectPromptInput(row)),
+            )
+            .into(),
+            Row::Rule,
+            item(
+                l.pick("Goto &Previous Command", "跳到上一条命令"),
+                "",
+                StepPrompt(-1),
+            )
+            .into(),
+            item(
+                l.pick("Goto &Next Command", "跳到下一条命令"),
+                "",
+                StepPrompt(1),
+            )
+            .into(),
+            Row::Rule,
+            self.off("Session &Triggers...", "会话触发器…", "").into(),
+            Row::Rule,
+            submenu(
+                l.pick("&Transfer Binary", "二进制传输"),
+                self.binary_rows(""),
+            )
+            .into(),
+            Row::Rule,
+            submenu(l.pick("&Log", "日志"), self.log_rows(log)).into(),
+            Row::Rule,
+            submenu(
+                l.pick("Reset", "重置"),
+                vec![
+                    item(l.pick("Reset &Terminal", "重置终端"), "", ResetTerminal).into(),
+                    item(l.pick("Reset &Highlights", "清除高亮"), "", ResetHighlights).into(),
+                ],
+            )
+            .into(),
         ];
-        if selected && !self.cfg.search_engines.is_empty() {
-            let label = l.pick("Search &Online", "在线搜索");
-            rows.push(submenu(label, self.engine_rows()).into());
-        }
-        rows.push(Row::Rule);
-        rows.extend(self.split_rows(Some(id)));
-        rows.push(item(l.pick("&Duplicate Session", "复制会话"), "", Duplicate(id)).into());
-        if target.sftp_source().is_some() {
-            rows.push(item(l.pick("Open SFTP", "打开 SFTP"), "", Sftp).into());
-        }
-        if matches!(target, Target::Remote(Protocol::Sftp, _)) {
-            rows.push(item(l.pick("&Upload File...", "上传文件…"), "", Upload).into());
-            rows.push(item(l.pick("Download File...", "下载文件…"), "", Download).into());
-        }
-        rows.push(Row::Rule);
         if !self.docks.layout.menu {
-            // Without the menu bar its other switches may be hidden too.
+            rows.push(Row::Rule);
             rows.push(item(l.pick("Show &Menu Bar", "显示菜单栏"), "", ToggleMenu).into());
         }
-        rows.push(item(l.pick("Close Pane", "关闭窗格"), "", Close(id, false)).into());
         rows
     }
 

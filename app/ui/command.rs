@@ -65,6 +65,15 @@ pub(super) enum Command {
     Paste,
     SelectAll,
     Clear,
+    ClearScreen,
+    ClearAll,
+    ResetTerminal,
+    CopyPromptInput(Option<i32>),
+    SelectPromptInput(Option<i32>),
+    LogSettings(usize),
+    Highlight(usize),
+    HighlightEditor,
+    ResetHighlights,
     Zoom(i8),
     /// Open the selected text in one of the search engines from Preferences.
     SearchOnline(usize),
@@ -110,6 +119,9 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
         return Some(Cycle(if mods.shift { -1 } else { 1 }));
     }
     match key {
+        Key::Slash | Key::Questionmark if mods.ctrl && mods.shift && !mods.mac_cmd && !mods.alt => {
+            return Some(SelectPromptInput(None));
+        }
         Key::F3 if mods.alt && !mods.ctrl && !mods.mac_cmd => return Some(FindNext(mods.shift)),
         Key::F4 if mods.alt && !mods.shift => return Some(Quit),
         Key::Insert if mods == Modifiers::SHIFT => return Some(Paste),
@@ -160,7 +172,11 @@ pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
         Key::Num7 => Select(6),
         Key::Num8 => Select(7),
         Key::Num9 => Select(8),
-        Key::L => FocusCommandBar,
+        Key::L if mods.mac_cmd && mods.shift => Clear,
+        // Keep Ctrl+Shift+L for editing on other platforms.
+        Key::L if mods.mac_cmd && mods.alt => FocusCommandBar,
+        Key::L if !mods.mac_cmd && !mods.alt => FocusCommandBar,
+        Key::L => ClearScreen,
         Key::K => Clear,
         Key::A => SelectAll,
         Key::C => Copy,
@@ -179,6 +195,7 @@ pub(super) fn keys(label: &str) -> std::borrow::Cow<'_, str> {
 
 fn other_keys(label: &str) -> String {
     [
+        ("⌘⌥L", "Ctrl+Shift+L"),
         ("⇧⌘", "Ctrl+Shift+Alt+"),
         ("Meta+Shift+", "Ctrl+Shift+Alt+"),
         ("⇧⌃", "Ctrl+Shift+"),
@@ -384,10 +401,11 @@ impl TerminalApp {
                     ));
                 }
             }
-            Connect | Edit(_) | DuplicateSaved(_) | MoveSaved(_) | EditDefaults => {
+            Connect | Edit(_) | LogSettings(_) | DuplicateSaved(_) | MoveSaved(_)
+            | EditDefaults => {
                 let mut form = dialogs::ConnectionForm::new(&self.cfg);
                 let (mode, draft) = match cmd {
-                    Edit(i) | MoveSaved(i) | DuplicateSaved(i) => {
+                    Edit(i) | LogSettings(i) | MoveSaved(i) | DuplicateSaved(i) => {
                         let Some(server) = self.cfg.servers.get(i) else {
                             return;
                         };
@@ -397,6 +415,9 @@ impl TerminalApp {
                                 format!("{} {}", server.label(), lang.pick("(Copy)", "（副本）"));
                             (SessionEdit::New, copy)
                         } else {
+                            if cmd == LogSettings(i) {
+                                form.page = dialogs::Page::Logging;
+                            }
                             form.focus_group = cmd == MoveSaved(i);
                             (SessionEdit::Saved(i), server.clone())
                         }
@@ -661,11 +682,48 @@ impl TerminalApp {
                     s.select_all();
                 }
             }
-            Clear => {
+            CopyPromptInput(row) | SelectPromptInput(row) => {
+                if let Some(text) = self
+                    .active()
+                    .and_then(|s| s.command_at(row, matches!(cmd, SelectPromptInput(_))))
+                    && matches!(cmd, CopyPromptInput(_))
+                {
+                    ctx.copy_text(text);
+                }
+            }
+            Highlight(index) => {
+                let selected = self
+                    .selected_text()
+                    .filter(|s| !s.contains(['\n', '\r']) && s.len() <= 4096);
+                if let Some(text) = selected
+                    && let Some(session) = active
+                        .and_then(|id| self.desk.panes.get_mut(&id))
+                        .and_then(|p| p.session.as_mut().ok())
+                {
+                    session.highlights[index] = text;
+                    session.grid.lock().selection = None;
+                } else {
+                    self.run(ctx, HighlightEditor);
+                }
+            }
+            HighlightEditor => {
+                if let Some(s) = self.active() {
+                    self.dialog = Some(Dialog::Highlights {
+                        serial: s.serial,
+                        texts: s.highlights.clone(),
+                    });
+                }
+            }
+            Clear | ClearScreen | ClearAll | ResetTerminal | ResetHighlights => {
                 if let Some(pane) = active.and_then(|id| self.desk.panes.get_mut(&id))
                     && let Ok(s) = &mut pane.session
                 {
-                    s.clear_history();
+                    match cmd {
+                        Clear => s.clear_history(),
+                        ResetTerminal => s.reset_terminal(),
+                        ResetHighlights => s.highlights = Default::default(),
+                        _ => s.clear_screen(cmd == ClearAll),
+                    }
                 }
             }
             SearchOnline(index) => {

@@ -113,6 +113,7 @@ pub struct Session {
     pub bell: Option<Instant>,
     pub profile: crate::TerminalOptions,
     pub lines: lines::Lines,
+    pub highlights: [String; 7],
     pub monitor: Option<Box<crate::monitor::Monitor>>,
     /// Never reused, so late results cannot reach a reconnected pane.
     pub serial: u64,
@@ -320,6 +321,7 @@ impl Session {
             bell: None,
             profile: cmd.profile,
             lines: Default::default(),
+            highlights: Default::default(),
             monitor,
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             started: Instant::now(),
@@ -555,6 +557,24 @@ impl Session {
             self.lines.drop_history(t.history_size());
             t.grid_mut().clear_history();
         }
+    }
+
+    pub fn clear_screen(&mut self, all: bool) {
+        use alacritty_terminal::vte::ansi::{ClearMode, Handler};
+        let mut term = self.grid.lock();
+        term.scroll_display(Scroll::Bottom);
+        term.clear_screen(ClearMode::All);
+        term.goto(0, 0);
+        if all && !term.mode().contains(TermMode::ALT_SCREEN) {
+            term.grid_mut().clear_history();
+            self.lines = Default::default();
+        }
+    }
+
+    pub fn reset_terminal(&mut self) {
+        use alacritty_terminal::vte::ansi::Handler;
+        self.grid.lock().reset_state();
+        self.lines = Default::default();
     }
 
     pub fn select_all(&self) {
