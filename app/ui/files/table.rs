@@ -17,11 +17,11 @@ pub(super) enum Action {
 }
 
 /// Empty space has no entry of its own. Entries say whether they are directories.
-fn file_rows(l: crate::Language, directory: Option<bool>) -> Vec<Row<Action>> {
+fn file_rows(l: crate::Language, directory: Option<bool>, local: bool) -> Vec<Row<Action>> {
     use Action::*;
     let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
     let entry = |action| directory.map(|_| action);
-    let editable = cfg!(target_os = "macos") && directory == Some(false);
+    let editable = local && cfg!(target_os = "macos") && directory == Some(false);
     vec![
         item(l.pick("Re&fresh", "刷新"), "", Refresh).icon().into(),
         Row::Rule,
@@ -286,9 +286,9 @@ impl Files {
                     }
                     entry.paint(ui, p, &r, self.selected == Some(index), &label, widths);
                     let menu = egui::Popup::context_menu(&r);
-                    if let Some(action) =
-                        popup::show(menu, p, || file_rows(lang, Some(entry.directory)))
-                    {
+                    if let Some(action) = popup::show(menu, p, || {
+                        file_rows(lang, Some(entry.directory), self.socket.is_none())
+                    }) {
                         chosen = Some((action, entry.path.clone()));
                     }
                     if r.secondary_clicked() {
@@ -380,7 +380,8 @@ impl Files {
         }
         // The heading, the footer and the empty space share one menu.
         let menu = egui::Popup::context_menu(&under);
-        if let Some(action) = popup::show(menu, p, || file_rows(lang, None)) {
+        if let Some(action) = popup::show(menu, p, || file_rows(lang, None, self.socket.is_none()))
+        {
             chosen = Some((action, self.directory.clone()));
         }
         (enter, insert, chosen)

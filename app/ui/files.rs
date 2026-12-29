@@ -6,6 +6,7 @@ use std::{fs, path::Path, sync::mpsc};
 
 mod attributes;
 mod footer;
+mod remote;
 mod table;
 
 struct Entry {
@@ -141,8 +142,14 @@ fn more_rows(l: crate::Language, local: bool, hidden: bool) -> Vec<popup::Row<Co
     ]
 }
 
+struct Listing {
+    directory: PathBuf,
+    entries: Vec<Entry>,
+}
+
 #[derive(Default)]
 pub(super) struct Files {
+    socket: Option<PathBuf>,
     pane: Option<u64>,
     directory: PathBuf,
     /// Visited directories, most recent first.
@@ -157,7 +164,7 @@ pub(super) struct Files {
     /// The width that the footer needs to keep its text whole.
     pub(super) least: f32,
     error: Option<UiError>,
-    loading: Option<mpsc::Receiver<Result<Vec<Entry>, UiError>>>,
+    loading: Option<mpsc::Receiver<Result<Listing, UiError>>>,
     queued: Option<Context>,
 }
 
@@ -213,8 +220,16 @@ impl Files {
         self.loading = Some(rx);
         let path = self.directory.clone();
         let hidden = self.hidden;
+        let socket = self.socket.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(list(&path, hidden));
+            let result = match socket {
+                Some(socket) => remote::list(&socket, path, hidden),
+                None => list(&path, hidden).map(|entries| Listing {
+                    directory: path,
+                    entries,
+                }),
+            };
+            let _ = tx.send(result);
             ctx.request_repaint();
         });
     }
@@ -231,11 +246,26 @@ impl Files {
                 return;
             }
             match result {
-                Ok(Ok(mut entries)) => {
-                    if self.sort.column != Column::Name || self.sort.descending {
+                Ok(Ok(Listing {
+                    directory,
+                    mut entries,
+                })) => {
+                    if self.directory != directory {
+                        self.directory = directory.clone();
+                        self.recent.remove(0);
+                        self.recent.retain(|dir| *dir != directory);
+                        self.recent.insert(0, directory);
+                    }
+                    if self.socket.is_some()
+                        || self.sort.column != Column::Name
+                        || self.sort.descending
+                    {
                         self.sort.apply(&mut entries);
                     }
-                    self.total_size = entries.iter().filter_map(|e| e.size).sum();
+                    self.total_size = entries
+                        .iter()
+                        .filter_map(|e| e.size)
+                        .fold(0u64, u64::saturating_add);
                     self.size_chars = entries.iter().map(|e| e.size_label.len()).max();
                     self.entries = entries;
                 }
@@ -263,20 +293,43 @@ impl TerminalApp {
             Target::Local(_, path, _) if pane.session.is_ok() => Some(path),
             _ => None,
         });
+        let socket = pane.and_then(|pane| {
+            pane.target.sftp_source()?;
+            let session = pane.session.as_ref().ok()?;
+            let monitor = session.monitor.as_ref()?;
+            if session.exited() {
+                return None;
+            }
+            let socket = monitor.socket();
+            if socket.is_none() {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            }
+            socket
+        });
+        let remote = socket.is_some();
+        let home = local
+            .map(PathBuf::as_path)
+            .or_else(|| remote.then(|| Path::new(".")));
         let files = &mut self.files;
-        if files.pane != main || (local.is_some() && files.directory.as_os_str().is_empty()) {
-            files.pane = main;
-            if let Some(path) = local {
-                files.visit(ui.ctx(), path.clone());
-                // A draft belongs to the pane it was typed in.
-                files.path = files.typed_path();
-            } else {
+        if files.pane != main
+            || files.socket != socket
+            || (home.is_some() && files.directory.as_os_str().is_empty())
+        {
+            // Never carry entries or directory history across SSH connections.
+            if home.is_none() || files.socket != socket {
                 *files = Files {
-                    pane: main,
-                    hidden: self.cfg.interface.hidden_files,
+                    socket,
+                    // A new visit queues behind any outstanding scan and discards its result.
                     loading: files.loading.take(),
+                    hidden: self.cfg.interface.hidden_files,
                     ..Default::default()
                 };
+            }
+            files.pane = main;
+            if let Some(path) = home {
+                files.visit(ui.ctx(), path.to_owned());
+                files.path = files.typed_path();
             }
         }
         let mut bar = top(&mut rect, if p.dark { 31. } else { 37. });
@@ -288,7 +341,7 @@ impl TerminalApp {
         let at = |dx| bar.right_center() - vec2(dx, 0.);
         let mut visit = None;
         let edit = bar.shrink2(vec2(4., 4.)).with_max_x(bar.right() - 94.);
-        if local.is_some() {
+        if home.is_some() {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
             if !focused {
@@ -319,8 +372,17 @@ impl TerminalApp {
                 files.path.clear();
                 response.request_focus();
             } else if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let path = crate::connection::expand_home(files.path.trim());
-                visit = Some(files.directory.join(path));
+                let value = files.path.trim();
+                let path = if remote {
+                    if value == "~" || value.starts_with("~/") {
+                        Path::new(".").join(value.trim_start_matches('~').trim_start_matches('/'))
+                    } else {
+                        files.directory.join(value)
+                    }
+                } else {
+                    files.directory.join(crate::connection::expand_home(value))
+                };
+                visit = Some(path);
             }
             response.on_hover_text(files.directory.to_string_lossy());
         } else {
@@ -383,7 +445,7 @@ impl TerminalApp {
             16.,
         )
         .clicked()
-            && local.is_some()
+            && home.is_some()
         {
             visit = Some(files.directory.clone());
         }
@@ -402,13 +464,13 @@ impl TerminalApp {
         };
         let hidden = self.cfg.interface.hidden_files;
         let popup = popup::below(&more, (-1., -0.5));
-        if let Some(command) = popup::show(popup, p, || more_rows(lang, local.is_some(), hidden)) {
+        if let Some(command) = popup::show(popup, p, || more_rows(lang, home.is_some(), hidden)) {
             *pending = Some(command);
         }
         if let Some(dir) = visit {
             files.visit(ui.ctx(), dir);
         }
-        if local.is_none() {
+        if home.is_none() {
             let action = match pane.map(|p| &p.target) {
                 Some(target) if target.sftp_source().is_some() => {
                     Some((lang.pick("Open SFTP", "打开 SFTP"), Command::Sftp))
@@ -462,7 +524,7 @@ impl TerminalApp {
             Some(footer::Action::Copy) => ui
                 .ctx()
                 .copy_text(files.directory.to_string_lossy().into_owned()),
-            Some(footer::Action::Home) => files.visit(ui.ctx(), local.unwrap().clone()),
+            Some(footer::Action::Home) => files.visit(ui.ctx(), home.unwrap().to_owned()),
             _ => {}
         }
         let (mut enter, mut insert, chosen) = files.table(ui, p, rect, under);
@@ -473,6 +535,7 @@ impl TerminalApp {
             match action {
                 Action::Refresh => enter = Some(files.directory.clone()),
                 Action::Open => enter = Some(path),
+                Action::Edit if remote => {}
                 Action::Edit => {
                     let mut open = std::process::Command::new("/usr/bin/open");
                     match open.arg("-t").arg(path).spawn() {
@@ -494,7 +557,7 @@ impl TerminalApp {
         if let Some(path) = enter {
             files.visit(ui.ctx(), path);
         }
-        if action == Some(footer::Action::Open) {
+        if !remote && action == Some(footer::Action::Open) {
             let path = files.directory.clone();
             self.open(
                 ui.ctx(),
@@ -507,7 +570,18 @@ impl TerminalApp {
             );
         } else if let (Some(path), Some(id)) = (insert, main) {
             self.run(ui.ctx(), Command::Focus(id));
-            self.insert_paths(vec![path]);
+            if remote {
+                let Some(path) = path.to_str() else {
+                    self.notify(lang.pick("The path is not valid UTF-8.", "路径不是有效的 UTF-8"));
+                    return;
+                };
+                match input::file_arg(path, input::Quoting::Posix, lang) {
+                    Ok(arg) => self.paste(format!("{arg} ")),
+                    Err(e) => self.notify(e),
+                }
+            } else {
+                self.insert_paths(vec![path]);
+            }
         }
     }
 }

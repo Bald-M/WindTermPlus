@@ -130,17 +130,20 @@ fn describe(output: &str) -> Option<Host> {
     })
 }
 
+pub(crate) fn channel(socket: &Path) -> Command {
+    let mut command = Command::new(crate::connection::Protocol::Ssh.program());
+    command
+        .args(["-F", "/dev/null", "-T", "-S"])
+        .arg(socket)
+        .args(["-oBatchMode=yes", "-oProxyCommand=/usr/bin/false"]);
+    command
+}
+
 fn run(socket: &Path, script: &str) -> Option<String> {
     // Quote the fixed script for the login shell. No host or UI data enters it.
     let script = format!("sh -c '{}'", script.replace('\'', "'\"'\"'"));
-    let mut child = Command::new(crate::connection::Protocol::Ssh.program())
-        .args(["-F", "/dev/null", "-T", "-S"])
-        .arg(socket)
-        .args([
-            "-oBatchMode=yes",
-            "-oProxyCommand=/usr/bin/false",
-            "localhost",
-        ])
+    let mut child = channel(socket)
+        .arg("localhost")
         .arg(script)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

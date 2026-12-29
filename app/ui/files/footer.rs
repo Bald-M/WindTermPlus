@@ -71,6 +71,8 @@ impl Files {
                 lang.pick("Go to Session Directory", "返回会话起始目录"),
             ),
         ];
+        let tools = &tools[usize::from(self.socket.is_some())..];
+        let visible = visible.min(tools.len());
         let mut action = None;
         for (i, &(item, icon, label)) in tools[..visible].iter().enumerate() {
             if tool(ui, p, first + vec2(26. * i as f32, 0.), icon, label, 16.).clicked() {

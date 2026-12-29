@@ -234,3 +234,53 @@ fn the_filer_heading_footer_and_empty_space_share_a_menu() {
         frame = window_frame(&ctx, &mut app, vec![]);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn ssh_filer_lists_remote_home_over_the_authenticated_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("remote");
+    std::fs::create_dir_all(home.join("folder one")).unwrap();
+    std::fs::write(home.join("folder one/inside"), "").unwrap();
+    std::fs::write(home.join("sample.txt"), "abc").unwrap();
+    std::fs::write(home.join(".hidden"), "").unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    let main = open_main_with_cat(&ctx, &mut app, dir.path());
+    let operation = format!(
+        "if test -t 0; then exec /bin/cat; else exec /usr/libexec/sftp-server -d '{}'; fi",
+        home.display()
+    );
+    let (session, mut daemon, server) =
+        crate::session::openssh_tests::connect(dir.path(), Protocol::Ssh, true, &operation, &ctx);
+    let pane = app.desk.panes.get_mut(&main).unwrap();
+    pane.target = Target::Remote(Protocol::Ssh, server);
+    pane.session = Ok(session);
+    let tabs = app.desk.tabs.len();
+    let wait = |app: &mut TerminalApp, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let frame = window_frame(&ctx, app, vec![]);
+            if label_rect(&frame, label).is_some() {
+                break frame;
+            }
+            assert!(Instant::now() < deadline, "missing remote entry {label}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    let frame = wait(&mut app, "sample.txt");
+    assert!(label_rect(&frame, ".hidden").is_none());
+    assert!(label_rect(&frame, "打开 SFTP").is_none());
+    app.cfg.theme = crate::Theme::Light;
+    app.run(&ctx, Command::ToggleHiddenFiles);
+    let frame = wait(&mut app, ".hidden");
+    let folder = label_rect(&frame, "folder one").unwrap().center();
+    for _ in 0..2 {
+        window_click(&ctx, &mut app, folder);
+    }
+    let frame = wait(&mut app, "inside");
+    assert!(label_rect(&frame, "sample.txt").is_none());
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert_eq!(app.desk.tabs.len(), tabs);
+}
