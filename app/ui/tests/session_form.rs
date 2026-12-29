@@ -412,9 +412,11 @@ fn saved_session_context_menu_opens_the_property_sheet() {
         "New Session",
         "Import",
         "Property",
-        "Alt+Return",
     ] {
         assert!(label_rect(&menu, name).is_some(), "{name}");
+    }
+    for keys in ["Return", "Meta+D", "Del", "Alt+Return"] {
+        assert!(label_rect(&menu, &command::keys(keys)).is_none(), "{keys}");
     }
     window_click(
         &ctx,
@@ -510,7 +512,6 @@ fn saved_menu_arrow_and_keyboard_focus_do_not_open_the_default_connection() {
     }
     let frame = window_frame(&ctx, &mut app, vec![]);
     let open = label_rect(&frame, "Open").unwrap();
-    // Shortcuts are longer on other systems, which moves the arrow to the right.
     let arrow = frame.shapes.iter().find_map(|s| {
         let mark = s.shape.visual_bounding_rect();
         let at = mark.center();

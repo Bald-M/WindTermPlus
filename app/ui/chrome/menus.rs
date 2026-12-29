@@ -1286,11 +1286,7 @@ impl TerminalApp {
             }
         }
         let rows = || {
-            let open = item(
-                l.pick("&Open", "打开"),
-                "Return",
-                Saved(index, server.protocol),
-            );
+            let open = item(l.pick("&Open", "打开"), "", Saved(index, server.protocol));
             let open = if server.options.sftp {
                 open.with(vec![
                     item(
@@ -1312,20 +1308,16 @@ impl TerminalApp {
             vec![
                 open.into(),
                 Row::Rule,
-                item(
-                    l.pick("&Duplicate", "复制会话"),
-                    "Meta+D",
-                    DuplicateSaved(index),
-                )
-                .icon()
-                .into(),
+                item(l.pick("&Duplicate", "复制会话"), "", DuplicateSaved(index))
+                    .icon()
+                    .into(),
                 item(l.pick("&Move To...", "移动到…"), "", MoveSaved(index)).into(),
-                item(l.pick("&Remove", "移除"), "Del", Delete(index)).into(),
+                item(l.pick("&Remove", "移除"), "", Delete(index)).into(),
                 Row::Rule,
                 item(l.pick("&New Session", "新建会话"), "", Connect).into(),
                 self.off("&Import", "导入", "").parent().into(),
                 Row::Rule,
-                item(l.pick("&Property", "属性"), "Alt+Return", Edit(index)).into(),
+                item(l.pick("&Property", "属性"), "", Edit(index)).into(),
             ]
         };
         let chosen = popup::show(Popup::context_menu(response).id(id), p, rows);

@@ -203,7 +203,7 @@ impl Smoke {
                     }
                 }
             }
-            ("edit", 1) => click(events, 972., 309.),
+            ("edit", 1) => click(events, 1090., 309.),
             (_, 0) => events.push(key(Key::N, Modifiers::MAC_CMD)),
             ("default", 1) => click(events, 347., 667.),
             (_, 1) => {}
@@ -761,7 +761,7 @@ impl Smoke {
                 (self.step == 0).then_some("saved-menu")
             }
             ("edit", 1 | 8) => {
-                click(events, 972., 285.);
+                click(events, 1090., 285.);
                 (self.step == 1).then_some("edit-general")
             }
             ("edit", 2) => {
