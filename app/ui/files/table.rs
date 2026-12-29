@@ -240,7 +240,7 @@ impl Files {
         let mut insert = None;
         let mut enter = None;
         let mut chosen = self.shortcut.take();
-        if under.clicked() || under.secondary_clicked() {
+        if under.clicked() {
             self.selected = None;
             under.request_focus();
             self.focus = Some(under.id);
@@ -281,10 +281,7 @@ impl Files {
         if let Some(error) = &self.error {
             list.colored_label(p.danger, error.text(lang));
             if self.socket.is_some() {
-                let menu = egui::Popup::context_menu(&under);
-                if let Some(action) = popup::show(menu, p, || self.file_rows(lang, None, false)) {
-                    chosen = Some((action, self.directory.clone()));
-                }
+                chosen = self.background_menu(&under, p, lang).or(chosen);
             }
             return (None, None, chosen);
         }
@@ -439,12 +436,26 @@ impl Files {
             x += width;
             under = under.union(button);
         }
-        // The heading, the footer and the empty space share one menu.
-        let menu = egui::Popup::context_menu(&under);
-        if let Some(action) = popup::show(menu, p, || self.file_rows(lang, None, false)) {
-            chosen = Some((action, self.directory.clone()));
-        }
+        chosen = self.background_menu(&under, p, lang).or(chosen);
         (enter, insert, chosen)
+    }
+
+    // Process the combined response so a right click on a column heading
+    // clears the previous row just like the footer or the empty space.
+    fn background_menu(
+        &mut self,
+        under: &egui::Response,
+        p: Palette,
+        lang: crate::Language,
+    ) -> Option<(Action, PathBuf)> {
+        if under.secondary_clicked() {
+            self.selected = None;
+            under.request_focus();
+            self.focus = Some(under.id);
+        }
+        let menu = egui::Popup::context_menu(under);
+        popup::show(menu, p, || self.file_rows(lang, None, false))
+            .map(|action| (action, self.directory.clone()))
     }
 }
 

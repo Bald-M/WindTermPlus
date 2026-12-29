@@ -91,9 +91,27 @@ impl Files {
         egui::Popup::close_all(ctx);
     }
 
+    pub(in crate::ui) fn discard_shortcut(&mut self) {
+        self.shortcut = None;
+    }
+
     pub(in crate::ui) fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) -> bool {
         if !self.focused(ctx) {
             return self.shortcut.is_some();
+        }
+        if egui::Popup::is_any_open(ctx)
+            && raw.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        {
+            self.restore_focus = true;
         }
         let mut clicked = false;
         raw.events.retain(|event| {
@@ -145,7 +163,7 @@ mod tests {
         let row = egui::Id::new("entry");
         let mut files = Files {
             socket: Some("test-mux".into()),
-            directory: "/remote".into(),
+            directory: std::env::temp_dir(),
             focus: Some(row),
             ..Default::default()
         };
@@ -195,7 +213,7 @@ mod tests {
         );
         let row = egui::Id::new("file");
         app.files.socket = Some("test-mux".into());
-        app.files.directory = "/remote".into();
+        app.files.directory = std::env::temp_dir();
         app.files.focus = Some(row);
         ctx.memory_mut(|m| m.request_focus(row));
         let mut raw = egui::RawInput {
@@ -213,5 +231,11 @@ mod tests {
         };
         app.raw_input_hook(&ctx, &mut raw);
         assert!(matches!(raw.events.as_slice(), [Event::Paste(text)] if text=="a file"));
+        // A native toggle can hide the dock after keyboard processing.
+        app.run(&ctx, Command::ToggleSidebar);
+        let _ = ctx.run(raw, |ctx| {
+            app.update(ctx, &mut eframe::Frame::_new_kittest())
+        });
+        assert!(app.files.shortcut.is_none());
     }
 }

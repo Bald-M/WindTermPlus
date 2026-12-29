@@ -100,3 +100,56 @@ fn upload_and_download_keep_new_content_private() {
         }
     });
 }
+
+#[test]
+fn upload_refuses_a_local_link_instead_of_copying_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("private");
+    let link = dir.path().join("link");
+    let remote = dir.path().join("copy");
+    fs::write(&source, "not selected").unwrap();
+    std::os::unix::fs::symlink(source, &link).unwrap();
+    server(|s| {
+        assert!(s.upload(&link, &remote).is_err());
+        assert!(!remote.exists());
+    });
+}
+
+#[test]
+fn permission_changes_require_an_unchanged_regular_file_or_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("folder");
+    let link = dir.path().join("alias");
+    fs::create_dir(&folder).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    server(|s| {
+        let original = s.properties(&folder).unwrap().attrs.mode.unwrap();
+        assert!(s.permissions(&link, original, 0o700).is_err());
+        s.permissions(&folder, original, 0o710).unwrap();
+        assert_eq!(
+            s.properties(&folder).unwrap().attrs.mode.unwrap() & 0o777,
+            0o710
+        );
+        assert!(s.permissions(&folder, original, 0o777).is_err());
+    });
+}
+
+#[test]
+fn nested_walk_bounds_retained_paths_before_deleting_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let child = root.join("child");
+    let content = child.join("inside");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(&content, b"keep").unwrap();
+    // Enough room for either single directory, but not both at once.
+    let limit = content.as_os_str().len() + size_of::<(PathBuf, bool)>();
+    server(|s| {
+        assert_eq!(s.walk(&root, None, 0, limit).unwrap_err().kind(), INVALID);
+        assert_eq!(fs::read(&content).unwrap(), b"keep");
+        s.remove(&root, true).unwrap();
+        assert!(!root.exists());
+    });
+}

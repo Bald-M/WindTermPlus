@@ -257,3 +257,46 @@ fn ssh_filer_native_new_file_and_invalid_names_do_not_change_the_parent() {
     let _ = daemon.kill();
     let _ = daemon.wait();
 }
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn ssh_filer_header_targets_directory_and_property_changes_only_the_open_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("remote");
+    let file = home.join("sample");
+    fs::create_dir(&home).unwrap();
+    fs::write(&file, "test").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let (ctx, mut app, mut daemon) = connect(dir.path(), &home);
+    let sample = location(&ctx, &mut app, "sample");
+    window_click(&ctx, &mut app, sample);
+    let heading = location(&ctx, &mut app, "名称");
+    right_click(&ctx, &mut app, heading);
+    wait(&ctx, &mut app, "属性…");
+    press(&ctx, &mut app, Key::Enter, Modifiers::ALT);
+    assert!(matches!(app.dialog, Some(Dialog::Filer(_))));
+    wait(&ctx, &mut app, "目录");
+    click_label(&ctx, &mut app, "关闭");
+    right_click(&ctx, &mut app, sample);
+    click_label(&ctx, &mut app, "属性…");
+    wait(&ctx, &mut app, "UID / GID");
+    click_label(&ctx, &mut app, "0600");
+    press(
+        &ctx,
+        &mut app,
+        Key::A,
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+    );
+    type_text(&ctx, &mut app, "640");
+    click_label(&ctx, &mut app, "应用权限");
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while app.file_job.is_some() {
+        window_frame(&ctx, &mut app, vec![]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+}

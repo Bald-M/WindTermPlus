@@ -3,6 +3,7 @@ use super::*;
 use std::io::ErrorKind;
 
 const CHUNK: usize = 64 * 1024;
+const WALK_BUDGET: usize = 64 * 1024 * 1024;
 
 fn raw(path: &Path) -> &[u8] {
     path.as_os_str().as_encoded_bytes()
@@ -33,6 +34,30 @@ impl<W: Write, R: Read> Client<W, R> {
             None
         };
         Ok(Properties { attrs, target })
+    }
+
+    // FSETSTAT pins the change to an open handle. Never apply permissions to
+    // the target of a symbolic link or to a stale mode from a previous view.
+    pub fn permissions(&mut self, path: &Path, original: u32, mode: u32) -> io::Result<()> {
+        if !matches!(original & 0o170000, 0o040000 | 0o100000)
+            || mode > 0o7777
+            || self.lstat(path)?.mode != Some(original)
+        {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let opened = self.request(3, raw(path), &[0, 0, 0, 1, 0, 0, 0, 0])?;
+        let file = handle(&opened)?;
+        let stat = self.request(8, file, &[])?; // FSTAT
+        if stat[0] != 105
+            || Attributes::read(&mut &stat[5..])?.mode != Some(original)
+            || self.lstat(path)?.mode != Some(original)
+        {
+            return Err(INVALID.into());
+        }
+        let mut attrs = 4u32.to_be_bytes().to_vec();
+        attrs.extend(mode.to_be_bytes());
+        self.status(10, file, &attrs)?;
+        self.status(4, file, &[])
     }
 
     fn vacant(&mut self, path: &Path) -> io::Result<()> {
@@ -86,12 +111,18 @@ impl<W: Write, R: Read> Client<W, R> {
         if path.file_name().is_none() {
             return Err(ErrorKind::InvalidInput.into());
         }
-        self.walk(path, None, 0)
+        self.walk(path, None, 0, WALK_BUDGET)
     }
 
     // A directory download and a confirmed removal both need the hidden
     // entries. Do not resolve a child symlink into another directory.
-    fn walk(&mut self, path: &Path, local: Option<&Path>, depth: usize) -> io::Result<()> {
+    pub(super) fn walk(
+        &mut self,
+        path: &Path,
+        local: Option<&Path>,
+        depth: usize,
+        mut budget: usize,
+    ) -> io::Result<()> {
         if depth > 64 || self.lstat(path)?.kind() != 0o040000 {
             return Err(INVALID.into());
         }
@@ -101,15 +132,23 @@ impl<W: Write, R: Read> Client<W, R> {
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
             builder.create(local)?;
         }
-        for entry in self.entries(path, true)? {
-            let name = entry.path.file_name().ok_or(INVALID)?;
+        // Ancestor lists stay alive during recursion. Charge them against
+        // the same budget, while independent siblings can reuse the space.
+        let children = self.entries(path, true, |child, attrs| {
+            budget = budget
+                .checked_sub(child.as_os_str().len() + size_of::<(PathBuf, bool)>())
+                .ok_or(INVALID)?;
+            Ok((child, attrs.kind() == 0o040000))
+        })?;
+        for (child, directory) in children {
+            let name = child.file_name().ok_or(INVALID)?;
             let dest = local.map(|dir| dir.join(name));
-            if entry.directory {
-                self.walk(&entry.path, dest.as_deref(), depth + 1)?;
+            if directory {
+                self.walk(&child, dest.as_deref(), depth + 1, budget)?;
             } else if let Some(dest) = dest {
-                self.download_file(&entry.path, &dest)?;
+                self.download_file(&child, &dest)?;
             } else {
-                self.status(13, raw(&entry.path), &[])?;
+                self.status(13, raw(&child), &[])?;
             }
         }
         if local.is_none() {
@@ -120,10 +159,18 @@ impl<W: Write, R: Read> Client<W, R> {
 
     pub fn upload(&mut self, local: &Path, path: &Path) -> io::Result<()> {
         use std::hash::{BuildHasher, RandomState};
-        if !fs::metadata(local)?.is_file() {
+        let mut open = fs::OpenOptions::new();
+        open.read(true);
+        #[cfg(unix)]
+        {
+            use rustix::fs::OFlags;
+            use std::os::unix::fs::OpenOptionsExt;
+            open.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        }
+        let mut source = open.open(local)?;
+        if !source.metadata()?.is_file() {
             return Err(ErrorKind::InvalidInput.into());
         }
-        let mut source = fs::File::open(local)?;
         self.vacant(path)?;
         // Publish only after CLOSE succeeds. A failed exclusive open must
         // never cause someone else's temporary file to be removed.
@@ -166,7 +213,7 @@ impl<W: Write, R: Read> Client<W, R> {
         let staging = builder.tempdir_in(local.parent().ok_or(INVALID)?)?;
         let temp = staging.path().join("data");
         if self.lstat(path)?.kind() == 0o040000 {
-            self.walk(path, Some(&temp), 0)?;
+            self.walk(path, Some(&temp), 0, WALK_BUDGET)?;
         } else {
             self.download_file(path, &temp)?;
         }

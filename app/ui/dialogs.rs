@@ -140,6 +140,7 @@ pub(super) fn path_field(
     value: &mut String,
     hint: &str,
     folder: bool,
+    error: &mut String,
 ) -> egui::Response {
     let lang = crate::Language::current(ui.ctx());
     ui.horizontal(|ui| {
@@ -160,7 +161,16 @@ pub(super) fn path_field(
                 pick.pick_file()
             };
             if let Some(path) = path {
-                *value = path.to_string_lossy().into_owned();
+                // A lossy conversion can select a different local file.
+                if let Some(path) = path.to_str() {
+                    *value = path.to_owned();
+                    error.clear();
+                } else {
+                    value.clear();
+                    *error = lang
+                        .pick("The local path is not valid UTF-8.", "本地路径不是 UTF-8")
+                        .into();
+                }
             }
         }
         edit
@@ -932,6 +942,7 @@ impl TerminalApp {
                         &mut draft.local,
                         lang.pick("Choose a local file", "选择本地文件"),
                         false,
+                        error,
                     );
                     caption(
                         ui,
@@ -961,6 +972,7 @@ impl TerminalApp {
                         &mut draft.local,
                         lang.pick("Choose a download folder", "选择下载目录"),
                         true,
+                        error,
                     );
                 }
                 caption(

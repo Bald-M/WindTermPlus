@@ -23,7 +23,7 @@ pub(super) fn list(socket: &Path, path: PathBuf, hidden: bool) -> Result<Listing
 
 pub(super) fn channel<T: Send + 'static>(
     socket: &Path,
-    run: impl FnOnce(&mut Client<ChildStdin, ChildStdout>) -> io::Result<T> + Send + 'static,
+    run: impl FnOnce(&mut Client) -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let mut child = crate::monitor::channel(socket)
         .args(["-s", "localhost", "sftp"])
@@ -152,7 +152,7 @@ pub(super) struct Properties {
     pub target: Option<PathBuf>,
 }
 
-pub(super) struct Client<W, R> {
+pub(super) struct Client<W = ChildStdin, R = ChildStdout> {
     input: W,
     output: R,
     id: u32,
@@ -218,7 +218,7 @@ impl<W: Write, R: Read> Client<W, R> {
         if reply[0] == STATUS {
             let status = number(&mut &reply[5..])?;
             match status {
-                0 if matches!(kind, 4 | 6 | 13 | 14 | 15 | 18 | 20) => (),
+                0 if matches!(kind, 4 | 6 | 10 | 13 | 14 | 15 | 18 | 20) => (),
                 1 if matches!(kind, 5 | 12) => (),
                 2 => return Err(io::ErrorKind::NotFound.into()),
                 3 => return Err(io::ErrorKind::PermissionDenied.into()),
@@ -242,11 +242,46 @@ impl<W: Write, R: Read> Client<W, R> {
         if !directory.is_absolute() {
             return Err(INVALID.into());
         }
-        let entries = self.entries(&directory, hidden)?;
+        let entries = self.entries(&directory, hidden, |path, attrs| {
+            let kind = attrs.kind();
+            let Attributes {
+                size,
+                mode,
+                modified,
+                ..
+            } = attrs;
+            let size = size.filter(|_| matches!(kind, 0 | 0o100000));
+            Ok(Entry {
+                directory: kind == 0o040000,
+                symlink: kind == 0o120000,
+                folded: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase(),
+                extension: path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+                path,
+                mode,
+                modified,
+                size,
+                size_label: size.map(bytes).unwrap_or_default(),
+            })
+        })?;
         Ok(Listing { directory, entries })
     }
 
-    fn entries(&mut self, directory: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
+    // Recursive operations need only the path and type. Keep the display
+    // labels and sorting keys confined to the visible listing.
+    fn entries<T>(
+        &mut self,
+        directory: &Path,
+        hidden: bool,
+        mut map: impl FnMut(PathBuf, Attributes) -> io::Result<T>,
+    ) -> io::Result<Vec<T>> {
         let raw = directory.as_os_str().as_encoded_bytes();
         let opened = self.request(11, raw, &[])?; // OPENDIR
         let handle = handle(&opened)?;
@@ -269,13 +304,6 @@ impl<W: Write, R: Read> Client<W, R> {
                 let name = string(&mut data)?;
                 string(&mut data)?; // longname is display text, not metadata
                 let attrs = Attributes::read(&mut data)?;
-                let kind = attrs.kind();
-                let Attributes {
-                    size,
-                    mode,
-                    modified,
-                    ..
-                } = attrs;
                 if name == b"." || name == b".." || (!hidden && name.starts_with(b".")) {
                     continue;
                 }
@@ -286,27 +314,7 @@ impl<W: Write, R: Read> Client<W, R> {
                     .checked_sub(raw.len() + 1 + name.len())
                     .ok_or(INVALID)?;
                 let name = os_str(name)?;
-                let size = size.filter(|_| matches!(kind, 0 | 0o100000));
-                let path = directory.join(name);
-                entries.push(Entry {
-                    directory: kind == 0o040000,
-                    symlink: kind == 0o120000,
-                    folded: path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_lowercase(),
-                    extension: path
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default()
-                        .to_ascii_lowercase(),
-                    path,
-                    mode,
-                    modified,
-                    size,
-                    size_label: size.map(bytes).unwrap_or_default(),
-                });
+                entries.push(map(directory.join(name), attrs)?);
             }
         }
     }

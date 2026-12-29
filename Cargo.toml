@@ -42,7 +42,7 @@ half = { version = "2", default-features = false }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow", "NSImage", "NSImageRep", "NSGraphicsContext", "NSWorkspace", "objc2-core-graphics", "objc2-uniform-type-identifiers"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSWindow", "NSImage", "NSImageRep", "NSGraphicsContext", "NSWorkspace", "objc2-core-graphics", "objc2-uniform-type-identifiers"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFData", "CFCGTypes", "CFLocale"] }

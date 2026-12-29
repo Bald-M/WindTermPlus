@@ -42,6 +42,13 @@ fn start<T: Send + 'static>(
     rx
 }
 
+fn parse_mode(input: &str) -> Option<u32> {
+    if !(3..=4).contains(&input.len()) || !input.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+        return None;
+    }
+    u32::from_str_radix(input, 8).ok()
+}
+
 fn failure(lang: Language, e: io::Error) -> String {
     match e.kind() {
         io::ErrorKind::AlreadyExists => lang
@@ -165,7 +172,9 @@ impl Form {
         let mut enter = false;
         let submit = match self.kind {
             Property => {
-                self.show_properties(ui, p, lang);
+                if self.show_properties(ui, p, lang, app.file_job.is_none()) {
+                    self.launch(ui, app);
+                }
                 return;
             }
             Remove => {
@@ -188,7 +197,7 @@ impl Form {
                     lang.pick("Local file to upload", "要上传的本地文件")
                 };
                 caption(ui, p, hint);
-                let input = path_field(ui, &mut self.input, hint, download);
+                let input = path_field(ui, &mut self.input, hint, download, &mut self.error);
                 if self.focus {
                     input.request_focus();
                     self.focus = false;
@@ -246,107 +255,151 @@ impl Form {
             .allocate_ui(vec2(ui.available_width(), 26.), |ui| actions(ui, p, submit))
             .inner;
         if clicked || enter {
-            if app.files.socket.as_ref() != Some(&self.socket)
-                || app.files.directory != self.directory
-            {
-                self.error = lang
-                    .pick("The session or directory changed.", "会话或目录已改变。")
-                    .into();
-                return;
+            self.launch(ui, app);
+        }
+    }
+
+    fn launch(&mut self, ui: &mut Ui, app: &mut TerminalApp) {
+        let lang = app.cfg.language;
+        if app.file_job.is_some() {
+            self.error = lang
+                .pick("An SFTP operation is in progress.", "正在执行 SFTP 操作")
+                .into();
+            return;
+        }
+        if app.files.socket.as_ref() != Some(&self.socket) || app.files.directory != self.directory
+        {
+            self.error = lang
+                .pick("The session or directory changed.", "会话或目录已改变。")
+                .into();
+            return;
+        }
+        match self.submit(ui.ctx(), lang) {
+            Ok(job) => {
+                app.file_job = Some(job);
+                ui.close();
             }
-            match self.submit(ui.ctx(), lang) {
-                Ok(job) => {
-                    app.file_job = Some(job);
-                    ui.close();
-                }
-                Err(error) => self.error = error.into(),
-            }
+            Err(error) => self.error = error.into(),
+        }
+    }
+
+    fn job(
+        &self,
+        ctx: &Context,
+        run: impl FnOnce(&mut remote::Client) -> io::Result<()> + Send + 'static,
+    ) -> Job {
+        Job {
+            socket: self.socket.clone(),
+            directory: self.directory.clone(),
+            kind: self.kind,
+            result: start(ctx, &self.socket, move |socket| {
+                remote::channel(socket, run)
+            }),
         }
     }
 
     fn submit(&self, ctx: &Context, lang: Language) -> Result<Job, &'static str> {
-        let kind = self.kind;
-        let mut source = self.path.clone();
-        let folder = self.folder;
+        let source = self.path.clone();
         let input = self.input.as_str();
-        let target = PathBuf::from(&self.target);
         let name = || {
             self.path
                 .file_name()
                 .ok_or(lang.pick("Select an item.", "请选择文件或目录。"))
         };
-        let dest = match kind {
-            Rename | NewDirectory | NewFile | NewLink => {
-                if matches!(input, "" | "." | "..") || input.contains(['/', '\0']) {
-                    return Err(lang.pick(
-                        "Enter a single name without slashes.",
-                        "请输入不含斜杠的有效名称。",
-                    ));
-                }
-                if kind == NewLink && (self.target.is_empty() || self.target.contains('\0')) {
+        let new_path = || {
+            if matches!(input, "" | "." | "..") || input.contains(['/', '\0']) {
+                return Err(lang.pick(
+                    "Enter a single name without slashes.",
+                    "请输入不含斜杠的有效名称。",
+                ));
+            }
+            Ok(self.directory.join(input))
+        };
+        let job = match self.kind {
+            Rename | Move => {
+                let dest = if self.kind == Rename {
+                    new_path()?
+                } else {
+                    if input.is_empty() || input.contains('\0') {
+                        return Err(lang.pick("Enter a destination folder.", "请输入目标目录。"));
+                    }
+                    self.directory.join(input).join(name()?)
+                };
+                self.job(ctx, move |s| s.rename(&source, &dest))
+            }
+            NewFile => {
+                let dest = new_path()?;
+                self.job(ctx, move |s| s.create(&dest))
+            }
+            NewDirectory => {
+                let dest = new_path()?;
+                self.job(ctx, move |s| s.mkdir(&dest))
+            }
+            NewLink => {
+                let dest = new_path()?;
+                if self.target.is_empty() || self.target.contains('\0') {
                     return Err(lang.pick("Enter a link target.", "请输入链接目标。"));
                 }
-                self.directory.join(input)
-            }
-            Move => {
-                if input.is_empty() || input.contains('\0') {
-                    return Err(lang.pick("Enter a destination folder.", "请输入目标目录。"));
-                }
-                self.directory.join(input).join(name()?)
+                let target = PathBuf::from(&self.target);
+                self.job(ctx, move |s| s.symlink(&target, &dest))
             }
             Download | Upload => {
                 let local = crate::connection::expand_home(input);
                 if input.is_empty() || !local.is_absolute() || input.contains('\0') {
                     return Err(lang.pick("Choose an absolute local path.", "请选择本地绝对路径。"));
                 }
-                if kind == Download {
-                    local.join(name()?)
+                if self.kind == Download {
+                    let dest = local.join(name()?);
+                    self.job(ctx, move |s| s.download(&source, &dest))
                 } else {
-                    source = local;
-                    let name = source
+                    let name = local
                         .file_name()
                         .ok_or(lang.pick("Choose a file.", "请选择文件。"))?;
-                    self.directory.join(name)
+                    let dest = self.directory.join(name);
+                    self.job(ctx, move |s| s.upload(&local, &dest))
                 }
             }
-            Remove => PathBuf::new(),
-            Property => unreachable!(),
+            Remove => {
+                let folder = self.folder;
+                self.job(ctx, move |s| s.remove(&source, folder))
+            }
+            Property => {
+                let original = self
+                    .properties
+                    .as_ref()
+                    .and_then(|p| p.attrs.mode)
+                    .ok_or(lang.pick("Permissions unavailable.", "无法读取权限。"))?;
+                let mode = parse_mode(input).ok_or(
+                    lang.pick("Enter 3 or 4 octal digits.", "请输入三位或四位八进制权限。"),
+                )?;
+                self.job(ctx, move |s| s.permissions(&source, original, mode))
+            }
         };
-        let result = start(ctx, &self.socket, move |socket| {
-            remote::channel(socket, move |s| match kind {
-                Remove => s.remove(&source, folder),
-                Rename | Move => s.rename(&source, &dest),
-                NewFile => s.create(&dest),
-                NewDirectory => s.mkdir(&dest),
-                NewLink => s.symlink(&target, &dest),
-                Upload => s.upload(&source, &dest),
-                Download => s.download(&source, &dest),
-                Property => unreachable!(),
-            })
-        });
-        Ok(Job {
-            socket: self.socket.clone(),
-            directory: self.directory.clone(),
-            kind,
-            result,
-        })
+        Ok(job)
     }
 
-    fn show_properties(&mut self, ui: &mut Ui, p: Palette, lang: Language) {
+    fn show_properties(&mut self, ui: &mut Ui, p: Palette, lang: Language, idle: bool) -> bool {
         if let Some(rx) = &self.inspecting {
             match rx.try_recv() {
-                Ok(Ok(data)) => self.properties = Some(data),
+                Ok(Ok(data)) => {
+                    if let Some(mode) = data.attrs.mode {
+                        self.input = format!("{:04o}", mode & 0o7777);
+                    }
+                    self.properties = Some(data);
+                }
                 Ok(Err(e)) => self.error = failure(lang, e),
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.error = failure(lang, io::ErrorKind::BrokenPipe.into())
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.spinner();
-                    return;
+                    return false;
                 }
             }
             self.inspecting = None;
         }
+        let mut editable = false;
+        let mut changed = false;
         if let Some(data) = &self.properties {
             let a = &data.attrs;
             egui::Grid::new("sftp-properties")
@@ -386,24 +439,59 @@ impl Form {
                                 .to_string(),
                         );
                     }
-                    if let Some(mode) = a.mode {
-                        row(
-                            lang.pick("Permissions", "权限"),
-                            format!("{}  {:04o}", attributes::unix_mode(mode), mode & 0o7777),
-                        );
-                    }
                     if let Some((uid, gid)) = a.owner {
                         row("UID / GID", format!("{uid} / {gid}"));
+                    }
+                    if let Some(mode) = a.mode {
+                        caption(ui, p, lang.pick("Permissions", "权限"));
+                        ui.horizontal(|ui| {
+                            editable = matches!(a.kind(), 0o040000 | 0o100000);
+                            let mut preview = mode;
+                            if editable {
+                                ui.add(
+                                    field(&mut self.input, "0644")
+                                        .desired_width(55.)
+                                        .char_limit(4),
+                                );
+                                let new_mode = parse_mode(&self.input);
+                                changed = new_mode != Some(mode & 0o7777);
+                                if let Some(bits) = new_mode {
+                                    preview = a.kind() | bits;
+                                }
+                            }
+                            ui.monospace(attributes::unix_mode(preview));
+                        });
+                        ui.end_row();
                     }
                 });
         }
         warning(ui, p, &self.error);
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, p, lang.pick("Close", "关闭"), vec2(92., 24.)).clicked() {
+                let apply = editable
+                    && ui
+                        .add_enabled(
+                            idle && changed,
+                            egui::Button::new(lang.pick("Apply Permissions", "应用权限")),
+                        )
+                        .clicked();
+                if ui.button(lang.pick("Close", "关闭")).clicked() {
                     ui.close();
                 }
-            });
-        });
+                apply
+            })
+            .inner
+        })
+        .inner
+    }
+}
+
+#[test]
+fn permission_field_accepts_exactly_three_or_four_octal_digits() {
+    assert_eq!(parse_mode("000"), Some(0));
+    assert_eq!(parse_mode("640"), Some(0o640));
+    assert_eq!(parse_mode("4755"), Some(0o4755));
+    for input in ["", "07", "00777", "+64", "648", " 77", "7a7"] {
+        assert_eq!(parse_mode(input), None);
     }
 }

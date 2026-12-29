@@ -553,7 +553,9 @@ impl TerminalApp {
             ui.memory_mut(|m| m.request_focus(id));
             files.focus = Some(id);
         }
-        if let Some((action, path)) = chosen {
+        if let Some((action, path)) = chosen
+            && self.dialog.is_none()
+        {
             use table::Action;
             let name = path.file_name().map(PathBuf::from).unwrap_or_default();
             let copy = |path: &Path| ui.ctx().copy_text(path.to_string_lossy().into_owned());

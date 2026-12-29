@@ -958,6 +958,9 @@ impl eframe::App for TerminalApp {
         }
         let mut pending = None;
         self.chrome(ctx, p, &mut pending);
+        // A native sidebar toggle may have hidden the Filer after input was
+        // queued. Never replay a stale action when the panel reopens.
+        self.files.discard_shortcut();
 
         let switch = self.command_bar.switch.take();
         if let Some(cmd) = pending {
