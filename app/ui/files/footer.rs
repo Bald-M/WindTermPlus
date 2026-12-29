@@ -40,7 +40,7 @@ impl Files {
         if self.loading.is_none() {
             // A shrinking window stops at the whole text. Text that is cut already
             // does not widen the panel.
-            let least = (width + 45.7).ceil();
+            let least = width.ceil() + 46.;
             self.least = if least <= foot.width() { least } else { 0. };
         }
         let (offset, visible) = toolbar(foot.width(), width);
@@ -217,7 +217,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(files.status(Language::English), "9 items 0 Bytes");
-        let mut least = |width: f32| {
+        let least = |files: &mut Files, width: f32| {
             let foot = Rect::from_min_size(egui::pos2(10., 10.), vec2(width, 30.));
             let _ = egui::Context::default().run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -226,9 +226,13 @@ mod tests {
             });
             files.least
         };
-        assert_eq!(least(193.), 154.);
-        assert_eq!(least(154.), 154.);
-        assert_eq!(least(151.), 0.);
+        assert_eq!(least(&mut files, 193.), 154.);
+        assert_eq!(least(&mut files, 154.), 154.);
+        assert_eq!(least(&mut files, 151.), 0.);
+        files.total_size = 999;
+        let width = theme::ui_width("9 items 999 Bytes");
+        assert_eq!(least(&mut files, 193.), 169.);
+        assert_eq!(toolbar(169., width), (139., 1));
     }
 
     #[test]

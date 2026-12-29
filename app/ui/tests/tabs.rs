@@ -307,6 +307,27 @@ fn the_address_list_shows_recent_sessions_once() {
 }
 
 #[test]
+fn a_recent_connection_hides_only_its_own_saved_row() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.docks.shells.clear();
+    let server = |name: &str, identity: &str| Server {
+        name: name.into(),
+        host: "host.invalid".into(),
+        identity: identity.into(),
+        ..Default::default()
+    };
+    app.cfg.servers = vec![server("first", ""), server("second", "/tmp/example-key")];
+    app.recent = vec![Target::Remote(Protocol::Ssh, app.cfg.servers[0].clone())];
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(923., 75.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    for name in ["first", "second"] {
+        let row = format!("ssh://host.invalid - {name}");
+        assert_eq!(labels(&out, &row).len(), 1, "{name}");
+    }
+}
+
+#[test]
 fn wide_side_docks_leave_room_in_every_window() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::New);

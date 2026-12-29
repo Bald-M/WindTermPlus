@@ -302,7 +302,16 @@ impl TerminalApp {
             });
             let sessions = saved
                 .chain(shells)
-                .filter(|(_, target)| self.recent.iter().all(|other| other.url() != target.url()))
+                .filter(|(_, target)| {
+                    !self.recent.iter().any(|other| match target {
+                        // The directory of a recent shell is not part of the list.
+                        Target::Local(shell, ..) => {
+                            matches!(other, Target::Local(recent, ..) if recent == shell)
+                        }
+                        // Connections to one address can differ in their other settings.
+                        Target::Remote(..) => other == target,
+                    })
+                })
                 .map(|(command, target)| {
                     let url = describe(&target);
                     (command, target, url)
