@@ -578,21 +578,34 @@ fn image(
     super::tint(super::mask(pen.raster, side), ink)
 }
 
-fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::ColorImage {
+fn sign_image(
+    side: usize,
+    dark: bool,
+    add: bool,
+    populated: bool,
+    origin: Origin,
+) -> egui::ColorImage {
     let disabled = !add && !populated;
     let ink = if disabled {
         Color32::from_gray(if dark { 152 } else { 93 })
     } else {
         Palette::new(dark).tool_ink()
     };
+    let native = side == 24 && origin == Origin::Native;
     // The disabled variant uses the untinted mask in either theme.
-    let mut sign = image(Symbol::Plus, side, ink, dark && !disabled, Origin::Retina);
+    let mut sign = if native {
+        native_sign(ink, add)
+    } else {
+        image(Symbol::Plus, side, ink, dark && !disabled, Origin::Retina)
+    };
     if !add {
-        // Continue the horizontal stroke through the intersection.
-        let mid = side / 2;
-        for y in 0..side {
-            for x in [mid - 1, mid] {
-                sign[(x, y)] = sign[(mid - 2, y)];
+        if !native {
+            // Continue the horizontal stroke through the intersection.
+            let mid = side / 2;
+            for y in 0..side {
+                for x in [mid - 1, mid] {
+                    sign[(x, y)] = sign[(mid - 2, y)];
+                }
             }
         }
         if dark && disabled {
@@ -607,17 +620,38 @@ fn sign_image(side: usize, dark: bool, add: bool, populated: bool) -> egui::Colo
     sign
 }
 
+/// The strike of a sign first drawn at 1x fills the 16-pixel icon box.
+fn native_sign(ink: Color32, add: bool) -> egui::ColorImage {
+    let mut sign = egui::ColorImage::filled([24, 24], Color32::TRANSPARENT);
+    for i in 4..20 {
+        let along = |near, far| match i {
+            4 => near,
+            19 => far,
+            11 | 12 if add => 254,
+            _ => 252,
+        };
+        for mid in [11, 12] {
+            if add {
+                sign[(mid, i)] = ink.gamma_multiply_u8(along(146, 126));
+            }
+            sign[(i, mid)] = ink.gamma_multiply_u8(along(126, 146));
+        }
+    }
+    sign
+}
+
 pub(in crate::ui) fn table_sign(ui: &Ui, at: Pos2, add: bool, populated: bool) {
     let scale = ui.ctx().pixels_per_point();
     let side = if scale <= 1. { 24 } else { 48 };
     let dark = ui.visuals().dark_mode;
-    let id = egui::Id::new(("table-sign", add, side, populated, dark));
+    let origin = Origin::of(ui, ("table-sign", add), side);
+    let id = egui::Id::new(("table-sign", add, side, populated, dark, origin));
     let center = (at * scale).round() / scale;
     super::bitmap(
         ui,
         Rect::from_center_size(center, vec2(24., 24.)),
         id,
-        || sign_image(side, dark, add, populated),
+        || sign_image(side, dark, add, populated, origin),
     );
 }
 
@@ -644,7 +678,7 @@ fn disabled_table_minus_keeps_a_single_horizontal_stroke_at_both_scales() {
         (48, true, 17, 31, 150, 150),
         (48, false, 17, 31, 96, 96),
     ] {
-        let minus = sign_image(side, dark, false, false);
+        let minus = sign_image(side, dark, false, false, Origin::Retina);
         let bg = Color32::from_gray(if dark { 28 } else { 255 });
         let row = side / 2 - 2;
         let tone = |x| bg.blend(minus[(x, row)]).r();
@@ -904,4 +938,25 @@ fn logo_has_a_plus_cut_out_of_the_door() {
     for (x, y) in [(-3., -2.5), (1., -2.5), (-3., 2.), (1., 2.), (6., 0.)] {
         assert_eq!(alpha(x, y), 255);
     }
+}
+
+#[test]
+fn a_table_sign_first_drawn_at_one_x_fills_its_box() {
+    let row = |add, populated, dark: bool| {
+        let panel = Color32::from_gray(if dark { 28 } else { 255 });
+        let sign = sign_image(24, dark, add, populated, Origin::Native);
+        (3..21)
+            .map(|x| panel.blend(sign[(x, 11)]).r())
+            .collect::<Vec<_>>()
+    };
+    let expected = |edge, near, mid, cross, far| {
+        let mut row = vec![mid; 18];
+        (row[0], row[17], row[1], row[16]) = (edge, edge, near, far);
+        (row[8], row[9]) = (cross, cross);
+        row
+    };
+    assert_eq!(row(true, false, true), expected(28, 94, 159, 160, 104));
+    assert_eq!(row(false, false, true), expected(28, 89, 150, 150, 99));
+    assert_eq!(row(true, true, false), expected(255, 129, 3, 1, 109));
+    assert_eq!(row(false, false, false), expected(255, 175, 95, 95, 162));
 }
