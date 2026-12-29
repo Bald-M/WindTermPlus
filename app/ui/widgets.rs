@@ -124,14 +124,18 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, size: f32, color: Color32) {
 
 /// The contents of a field. Like the original's, it never joins ligatures.
 pub fn field_text(ui: &Ui, rect: Rect, contents: &str, color: Color32) {
-    // egui rounds advances to whole pixels, which fits an extra letter at 1x.
-    let long = contents.is_ascii() && theme::ui_width(contents) > rect.width();
-    let short = long.then(|| {
-        let columns = (rect.width() / theme::UI_ADVANCE) as usize;
-        elide(contents, columns, crate::Elide::Right)
-    });
-    let contents = short.as_deref().unwrap_or(contents);
+    let contents = &shortened(contents, rect.width());
     clipped_label(ui, rect, contents, FontId::monospace(12.), color, color);
+}
+
+/// Cut a long ASCII text to the letters that fit by their exact advances.
+/// egui rounds advances to whole pixels, which changes how many fit.
+pub fn shortened(contents: &str, width: f32) -> std::borrow::Cow<'_, str> {
+    if !contents.is_ascii() || theme::ui_width(contents) <= width {
+        return contents.into();
+    }
+    let columns = (width / theme::UI_ADVANCE) as usize;
+    elide(contents, columns, crate::Elide::Right).into()
 }
 
 /// Keep the glyph coverage independent of the surrounding panel's ink
@@ -454,4 +458,13 @@ pub fn primary(ui: &mut Ui, p: Palette, label: &str, size: Vec2) -> Response {
             .corner_radius(2)
             .stroke(egui::Stroke::new(1_f32, p.accent)),
     )
+}
+
+#[test]
+fn long_names_keep_every_letter_that_fits_the_column() {
+    // Nineteen cells of 7.1875 points fit in 137 points.
+    let name = "a-very-long-file-name.json";
+    assert_eq!(shortened(name, 137.), "a-very-long-file-n…");
+    assert_eq!(shortened(name, 136.), "a-very-long-file-…");
+    assert_eq!(shortened("script.sh", 137.), "script.sh");
 }

@@ -149,13 +149,10 @@ impl Entry {
                 tint,
                 inactive.then_some(p.selected),
             );
-            label(
-                cells[0]
-                    .with_min_x(row.left() + 25.)
-                    .with_max_x(cells[0].right() - 4.),
-                name,
-                p.tree_ink(),
-            );
+            let area = cells[0]
+                .with_min_x(row.left() + 25.)
+                .with_max_x(cells[0].right() - 5.);
+            label(area, &shortened(name, area.width()), p.tree_ink());
         }
         let cell = |n: usize, value: &str| {
             label(cells[n].shrink2(vec2(5., 0.)), value, ink);

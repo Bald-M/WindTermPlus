@@ -298,8 +298,8 @@ impl TerminalApp {
             let field = egui::TextEdit::singleline(&mut files.path)
                 .font(egui::FontId::monospace(12.))
                 .char_limit(4096);
-            let (left, top) = if p.dark { (4., 4.) } else { (3., 7.) };
-            let columns = edit.left() + left..=edit.right() - 28.;
+            let top = if p.dark { 4. } else { 7. };
+            let columns = edit.left() + 4.0..=edit.right() - 28.;
             let area = line_edit::row(ui, columns, edit.top() + top);
             let response = line_edit::show(ui, area, p.panel, id, length, field);
             ui.painter().rect_filled(
