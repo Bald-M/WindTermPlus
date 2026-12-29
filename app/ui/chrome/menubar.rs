@@ -100,7 +100,7 @@ impl TerminalApp {
                 if hot { popup::hot_ink(p) } else { p.text },
             );
             let opened = popup.is_open();
-            if let Some(command) = popup::show(popup, p, || self.top_menu(n)) {
+            if let Some(command) = popup::show_menu_bar(popup, p, |_| (), || self.top_menu(n)) {
                 *pending = Some(command);
             }
             buttons.push((egui::Popup::default_response_id(&button), opened));
@@ -134,9 +134,12 @@ impl TerminalApp {
             lang.pick("Window Layout", "窗口布局"),
             13.,
         );
-        if let Some(command) =
-            popup::show(popup::below(&layout, (0., 1.)), p, || self.layout_rows())
-        {
+        if let Some(command) = popup::show_menu_bar(
+            popup::below(&layout, (0., 1.)),
+            p,
+            |_| (),
+            || self.layout_rows(),
+        ) {
             *pending = Some(command);
         }
         let focus = hit(
@@ -241,7 +244,7 @@ impl TerminalApp {
             mnemonic(ui, r.left_top() + vec2(11., 13.), label, p.text);
         };
         let popup = popup::below(&tunnels, (-1., -1.5));
-        if let Some(command) = popup::show_below(popup, p, head, || self.tunnel_rows()) {
+        if let Some(command) = popup::show_menu_bar(popup, p, head, || self.tunnel_rows()) {
             *pending = Some(command);
         }
         if tool(
@@ -249,7 +252,7 @@ impl TerminalApp {
             p,
             right(find_x),
             ico::MAGNIFYING_GLASS,
-            lang.pick("Find    ⌘F", "查找    ⌘F"),
+            lang.pick("Find", "查找"),
             13.,
         )
         .clicked()
