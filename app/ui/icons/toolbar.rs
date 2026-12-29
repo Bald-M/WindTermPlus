@@ -25,7 +25,7 @@ pub(in crate::ui) enum Symbol {
     New,
     Disconnect,
     Connect,
-    Tray,
+    Logo,
     FolderArrow,
     Pin,
     PinBase,
@@ -356,7 +356,7 @@ impl Pen {
                 ]);
                 self.cross(vec2(1.75, 0.), 2., 1.);
             }
-            Tray => {
+            Logo => {
                 self.polygon(&[
                     vec2(-7.5, -7.5),
                     vec2(7.5, -7.5),
@@ -366,11 +366,30 @@ impl Pen {
                     vec2(5., -5.),
                 ]);
                 self.polygon(&[
-                    vec2(-5., -5.),
-                    vec2(2.5, -3.7),
-                    vec2(2.5, 3.7),
-                    vec2(-5., 5.),
+                    vec2(-5.15, -5.05),
+                    vec2(3.2, -4.),
+                    vec2(3.2, 4.),
+                    vec2(-5.15, 5.1),
                 ]);
+                // The opposite winding cuts the plus out of the door.
+                let (at, arm, half) = (vec2(-1., 0.), 2.5, 1.);
+                self.polygon(
+                    &[
+                        (-half, -arm),
+                        (-half, -half),
+                        (-arm, -half),
+                        (-arm, half),
+                        (-half, half),
+                        (-half, arm),
+                        (half, arm),
+                        (half, half),
+                        (arm, half),
+                        (arm, -half),
+                        (half, -half),
+                        (half, -arm),
+                    ]
+                    .map(|(x, y)| at + vec2(x, y)),
+                );
             }
         }
     }
@@ -427,7 +446,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         New,
         Disconnect,
         Connect,
-        Tray,
+        Logo,
         FolderArrow,
         Pin,
         PinBase,
@@ -443,5 +462,17 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
                     .all(|v| v.a() == 0)
             );
         }
+    }
+}
+
+#[test]
+fn logo_has_a_plus_cut_out_of_the_door() {
+    let pixels = image(Symbol::Logo, 48);
+    let alpha = |x: f32, y: f32| pixels[((24. + 2. * x) as usize, (24. + 2. * y) as usize)].a();
+    for (x, y) in [(-1., 0.), (-1., -2.), (-1., 1.5), (-3., 0.), (1., 0.)] {
+        assert_eq!(alpha(x, y), 0);
+    }
+    for (x, y) in [(-3., -2.5), (1., -2.5), (-3., 2.), (1., 2.), (6., 0.)] {
+        assert_eq!(alpha(x, y), 255);
     }
 }

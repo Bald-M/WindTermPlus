@@ -110,7 +110,7 @@ impl TerminalApp {
         } else {
             theme::hex(0xff0016)
         };
-        icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Tray, ink);
+        icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Logo, ink);
         egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
         let command = Rect::from_min_max(rect.min + vec2(48., 0.), rect.max - vec2(46., 0.));
         self.command_bar(ui, p, command);
