@@ -261,7 +261,7 @@ impl TerminalApp {
         });
     }
 
-    /// Open sessions, saved sessions and local shells below the address bar.
+    /// Open, recent and saved sessions and local shells below the address bar.
     pub(super) fn address_list(
         &self,
         popup: egui::Popup<'_>,
@@ -283,17 +283,31 @@ impl TerminalApp {
                     let target = &self.desk.panes[&id].target;
                     (Command::Focus(id), target.clone(), target.url())
                 });
+            let describe = |target: &Target| match target {
+                Target::Local(..) => target.location(),
+                Target::Remote(_, server) => format!("{} - {}", target.url(), server.label()),
+            };
+            let recent = self
+                .recent
+                .iter()
+                .enumerate()
+                .map(|(i, target)| (Command::Recent(i), target.clone(), describe(target)));
             let saved = self.cfg.servers.iter().enumerate().map(|(i, server)| {
                 let target = Target::Remote(server.protocol, server.clone());
-                let url = format!("{} - {}", target.url(), server.label());
-                (Command::Saved(i, server.protocol), target, url)
+                (Command::Saved(i, server.protocol), target)
             });
             let shells = self.docks.shells.iter().map(|&shell| {
                 let target = Target::Local(shell, PathBuf::new(), Default::default());
-                let url = target.location();
-                (Command::NewShell(shell), target, url)
+                (Command::NewShell(shell), target)
             });
-            let rows: Vec<_> = opened.chain(saved).chain(shells).collect();
+            let sessions = saved
+                .chain(shells)
+                .filter(|(_, target)| self.recent.iter().all(|other| other.url() != target.url()))
+                .map(|(command, target)| {
+                    let url = describe(&target);
+                    (command, target, url)
+                });
+            let rows: Vec<_> = opened.chain(recent).chain(sessions).collect();
             ScrollArea::vertical().max_height(336.).show(ui, |ui| {
                 for (n, (command, target, url)) in rows.iter().enumerate() {
                     let (r, _) = ui.allocate_exact_size(vec2(width, 28.), Sense::hover());
@@ -309,12 +323,17 @@ impl TerminalApp {
                         text(ui, left + vec2(x, 0.), align, label, 12., ink)
                     };
                     let live = matches!(command, Command::Focus(_));
-                    if live {
-                        let ink = if hot { ink } else { hex(0x3cb371) };
-                        put(13., Align2::LEFT_CENTER, lang.pick("Opened", "已打开"), ink);
-                    } else {
-                        put(13., Align2::LEFT_CENTER, lang.pick("Session", "会话"), ink);
-                    }
+                    let (label, color) = match command {
+                        Command::Focus(_) => (lang.pick("Opened", "已打开"), hex(0x3cb371)),
+                        Command::Recent(_) => (lang.pick("Recent", "最近"), hex(0xff8c00)),
+                        _ => (lang.pick("Session", "会话"), ink),
+                    };
+                    put(
+                        13.,
+                        Align2::LEFT_CENTER,
+                        label,
+                        if hot { ink } else { color },
+                    );
                     ui.painter().rect_filled(
                         Rect::from_min_max(
                             r.left_top() + vec2(116., 2.),
@@ -354,10 +373,9 @@ impl TerminalApp {
                     }
                 }
             });
+            ui.allocate_exact_size(vec2(width, 1.), Sense::hover());
             let (line, _) = ui.allocate_exact_size(vec2(width, 1.), Sense::hover());
             rule(ui, p, line);
-            let (space, _) = ui.allocate_exact_size(vec2(width, 1.), Sense::hover());
-            ui.painter().rect_filled(space, 0., p.canvas);
         });
     }
 }

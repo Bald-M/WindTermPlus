@@ -284,6 +284,29 @@ fn closed_sessions_can_be_opened_again() {
 }
 
 #[test]
+fn the_address_list_shows_recent_sessions_once() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.docks.shells = vec![Shell::Sh, Shell::Bash];
+    let mut open = |shell| {
+        let target = Target::Local(shell, std::env::temp_dir(), Default::default());
+        app.open(&ctx, target, None);
+        app.desk.active_id().unwrap()
+    };
+    let (_, bash) = (open(Shell::Sh), open(Shell::Bash));
+    app.close(&ctx, bash, true);
+    window_frame(&ctx, &mut app, vec![]);
+    window_click(&ctx, &mut app, egui::pos2(923., 75.));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert_eq!(labels(&out, "已打开").len(), 1);
+    assert_eq!(labels(&out, "最近").len(), 1);
+    let row = Target::Local(Shell::Bash, std::env::temp_dir(), Default::default()).location();
+    assert_eq!(labels(&out, &row).len(), 1);
+    click_label(&ctx, &mut app, &row);
+    assert_eq!(titles(&app), ["sh", "bash"]);
+    assert!(app.recent.is_empty());
+}
+
+#[test]
 fn wide_side_docks_leave_room_in_every_window() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.run(&ctx, Command::New);
