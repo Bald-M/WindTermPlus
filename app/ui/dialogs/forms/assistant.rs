@@ -246,12 +246,18 @@ impl AssistantForm {
         s.caption(12., 201.5, l.pick("&Model:", "模型:"));
         let row = s.pref(left, 190.);
         let split = row.right() - 72.;
+        let field = row.with_max_x(split - 6.);
+        let arrow = field.with_min_x(field.right() - 20.);
         s.edit(
-            row.with_max_x(split - 6.),
+            field.with_max_x(arrow.left()),
             &mut cfg.model,
-            l.pick("Type or choose a model", "输入或选择模型"),
+            l.pick("Type or choose", "输入或选择模型"),
             false,
         );
+        s.field_background(arrow);
+        controls::outline(s.ui, arrow, s.p.line);
+        s.arrow(arrow);
+        let open = hit(s.ui, arrow, l.pick("Choose model", "选择模型"));
         let button = controls::button(
             s.ui,
             s.p,
@@ -260,27 +266,40 @@ impl AssistantForm {
             false,
             self.listing.is_none(),
         );
-        if button.clicked() && self.models.is_empty() && self.listing.is_none() {
+        let refresh = button.clicked() && self.listing.is_none();
+        if refresh || (open.clicked() && self.models.is_empty() && self.listing.is_none()) {
             self.listing =
                 self.request(&ctx, cfg, |provider| async move { provider.models().await });
         }
-        egui::Popup::menu(&button)
-            .open_memory(
-                self.models
-                    .is_empty()
-                    .then_some(egui::SetOpenCommand::Bool(false)),
-            )
-            .show(|ui| {
+        let mut popup = egui::Popup::menu(&open).anchor(field).width(row.width());
+        if refresh {
+            popup = popup.open_memory(egui::SetOpenCommand::Bool(true));
+        }
+        popup.show(|ui| {
+            ui.set_width(row.width() - 14.);
+            if self.listing.is_some() {
+                ui.label(l.pick("Loading models...", "正在获取模型…"));
+            } else if self.models.is_empty() {
+                if let Some(Err(error)) = &self.result {
+                    ui.label(error);
+                } else {
+                    ui.label(l.pick(
+                        "No models found. Type a model name.",
+                        "没有可用模型，请手动输入模型名。",
+                    ));
+                }
+            } else {
                 ScrollArea::vertical().max_height(240.).show(ui, |ui| {
-                    ui.set_min_width(220.);
                     for name in &self.models {
-                        if ui.selectable_label(*name == cfg.model, name).clicked() {
+                        let mut selected = *name == cfg.model;
+                        if ui.checkbox(&mut selected, name).clicked() {
                             cfg.model.clone_from(name);
                             ui.close();
                         }
                     }
                 });
-            });
+            }
+        });
         s.caption(12., 231.5, l.pick("&Timeout:", "请求超时:"));
         let suffix = l.pick(" s", " 秒");
         s.spin(s.pref(left, 220.), &mut cfg.timeout, 3..=300, suffix);

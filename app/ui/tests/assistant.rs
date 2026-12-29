@@ -855,3 +855,33 @@ fn a_remote_shell_is_identified_and_kept_apart_from_local_ones() {
     let _ = sshd.kill();
     let _ = sshd.wait();
 }
+
+#[test]
+fn model_arrow_fetches_and_selects_without_a_second_click() {
+    let temp = tempfile::tempdir().unwrap();
+    let mock =
+        Mock::start(|_| Answer::Json(200, r#"{"data":[{"id":"first"},{"id":"second"}]}"#.into()));
+    let (ctx, mut app) = desk("/bin/cat", &[], temp.path().into());
+    app.cfg.ai = configured(&mock);
+    app.cfg.ai.model.clear();
+    app.run(&ctx, Command::Settings);
+    if let Some(Dialog::Preferences { page, .. }) = &mut app.dialog {
+        *page = dialogs::Page::Assistant;
+    }
+    wait_label(&ctx, &mut app, "获取列表");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    let arrow = label_rect(&out, "获取列表").unwrap().center() - egui::vec2(52., 0.);
+    window_click(&ctx, &mut app, arrow);
+    wait_label(&ctx, &mut app, "second");
+    click_label(&ctx, &mut app, "second");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "first").is_none());
+    assert!(label_rect(&out, "second").is_some());
+    window_click(&ctx, &mut app, arrow);
+    wait_label(&ctx, &mut app, "first");
+    assert_eq!(mock.count(), 1);
+    click_label(&ctx, &mut app, "first");
+    click_label(&ctx, &mut app, "获取列表");
+    wait_label(&ctx, &mut app, "second");
+    assert_eq!(mock.count(), 2);
+}
