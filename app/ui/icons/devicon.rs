@@ -50,7 +50,7 @@ pub(super) const NAMES: [&str; 42] = [
     "Vim",
 ];
 
-pub(super) const BRANDS: [(&str, &str); 20] = [
+pub(super) const BRANDS: [(&str, &str); 30] = [
     ("Tencent", "腾讯"),
     ("Alibaba", "阿里巴巴"),
     ("Meituan", "美团"),
@@ -71,6 +71,16 @@ pub(super) const BRANDS: [(&str, &str); 20] = [
     ("Doubao", "豆包"),
     ("Hunyuan", "腾讯混元"),
     ("Zhipu AI", "智谱"),
+    ("Facebook", "Facebook（脸书）"),
+    ("Instagram", "Instagram（Ins）"),
+    ("TikTok", "TikTok"),
+    ("Meta", "Meta"),
+    ("YouTube", "YouTube"),
+    ("X", "X（原推特）"),
+    ("WhatsApp", "WhatsApp"),
+    ("Telegram", "Telegram"),
+    ("Discord", "Discord"),
+    ("Reddit", "Reddit"),
 ];
 
 const COLUMNS: usize = 6;

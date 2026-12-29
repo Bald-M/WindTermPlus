@@ -172,10 +172,16 @@ pub(in crate::ui) fn picker(
     let bounds = ui.ctx().content_rect();
     let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
     let grid_height = rows as f32 * 29.;
-    let size = vec2(318., (grid_height + 23.).min(bounds.height()));
+    // Keep the first rows anchored below the button as the library grows.
+    // On compact screens allow the original twelve-row picker to move up.
+    let anchor_y = at.y + 11.;
+    let available = (bounds.bottom() - anchor_y)
+        .max(12. * 29. + 23.)
+        .min(bounds.height());
+    let size = vec2(318., (grid_height + 23.).min(available));
     let left =
         (at.x - size.x / 2.).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
-    let top = (at.y + 11.).min(bounds.bottom() - size.y).max(bounds.top());
+    let top = anchor_y.min(bounds.bottom() - size.y).max(bounds.top());
     popup
         .anchor(egui::pos2(left, top))
         .align(egui::RectAlign::BOTTOM_START)
@@ -257,6 +263,11 @@ fn saved_brand_ids_keep_their_localized_labels() {
         (162, "Meituan", "美团"),
         (163, "JD.com", "京东"),
         (164, "Baidu", "百度"),
+        (179, "Zhipu AI", "智谱"),
+        (180, "Facebook", "Facebook（脸书）"),
+        (181, "Instagram", "Instagram（Ins）"),
+        (182, "TikTok", "TikTok"),
+        (183, "Meta", "Meta"),
     ] {
         let icon = SessionIcon::try_from(id).unwrap();
         assert_eq!(label(Language::English, icon), en);

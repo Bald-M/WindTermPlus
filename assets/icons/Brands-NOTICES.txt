@@ -1,7 +1,8 @@
 Session brand icons (brands-16.png and brands-32.png)
 
-The JD letter badge was drawn for WindTermPlus. Meituan, Xiaomi and
-WeChat use Simple Icons via @iconify-json/simple-icons 1.2.108 (CC0-1.0).
+The JD letter badge was drawn for WindTermPlus. Meituan, Xiaomi, WeChat,
+Facebook, Instagram, TikTok, YouTube, X, WhatsApp, Telegram, Discord and
+Reddit use Simple Icons via @iconify-json/simple-icons 1.2.108 (CC0-1.0).
 https://github.com/simple-icons/simple-icons
 
 The other icons use @lobehub/icons-static-svg 1.107.0 (MIT, below).
