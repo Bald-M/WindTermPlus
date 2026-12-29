@@ -569,11 +569,12 @@ impl TerminalApp {
                         draft.session_defaults.ssh.jump_host.clone(),
                         draft.interface.columns.clone(),
                         draft.ai.clone(),
+                        draft.shortcuts.clone(),
                     )
                 });
                 let mut commands = forms::Commands {
                     keyboard,
-                    settings_path: self.path.as_deref(),
+                    settings_path: self.protected_settings(),
                     saved: self.saved_commands(),
                     clear: false,
                 };
@@ -590,12 +591,13 @@ impl TerminalApp {
                     commands.keyboard.cancel();
                 }
                 let changed = **draft != self.cfg || assistant.has_key();
-                if failed.is_some_and(|(dir, alias, cols, ai)| {
+                if failed.is_some_and(|(dir, alias, cols, ai, shortcuts)| {
                     !changed
                         || dir != draft.start_dir
                         || alias != draft.session_defaults.ssh.jump_host
                         || cols != draft.interface.columns
                         || ai != draft.ai
+                        || shortcuts != draft.shortcuts
                 }) {
                     error.clear();
                     ctx.request_repaint();
@@ -650,8 +652,8 @@ impl TerminalApp {
                         true,
                     )
                     .on_hover_text(lang.pick(
-                        "Sessions and their defaults, including the proxy and the wrap mode, the language and the AI assistant keep their settings. Nothing changes until you apply.",
-                        "会话及其默认设置（包括代理和换行模式）、语言和 AI 助手的设置保持不变。应用设置后才会生效。",
+                        "Sessions and their defaults, including the proxy and the wrap mode, the language, keyboard shortcuts and the AI assistant keep their settings. Nothing changes until you apply.",
+                        "会话及其默认设置（包括代理和换行模式）、语言、快捷键和 AI 助手的设置保持不变。应用设置后才会生效。",
                     ))
                     .clicked()
                     {

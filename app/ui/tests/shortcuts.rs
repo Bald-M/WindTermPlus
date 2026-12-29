@@ -515,3 +515,5 @@ fn exporting_a_profile_cannot_replace_active_settings_or_history() {
     cfg.export_shortcuts(&dir.path().join("keys.json"), Some(&path))
         .unwrap();
 }
+
+mod input;

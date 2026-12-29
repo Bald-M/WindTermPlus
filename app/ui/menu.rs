@@ -16,15 +16,17 @@ pub(super) struct Native {
 // context-dependent actions on the normal input path.
 fn accelerator(action: Command, chord: Chord) -> Option<KeyAccelerator> {
     use eframe::egui::Key as K;
-    if matches!(
-        action,
-        Command::Copy
-            | Command::Paste
-            | Command::SelectAll
-            | Command::Assistant
-            | Command::FocusCommandBar
-            | Command::Maximize
-    ) {
+    if chord.editor_key()
+        || matches!(
+            action,
+            Command::Copy
+                | Command::Paste
+                | Command::SelectAll
+                | Command::Assistant
+                | Command::FocusCommandBar
+                | Command::Maximize
+        )
+    {
         return None;
     }
     let mut mods = Modifiers::empty();
@@ -39,10 +41,6 @@ fn accelerator(action: Command, chord: Chord) -> Option<KeyAccelerator> {
         K::Space => Key::Character(" ".into()),
         K::Minus => Key::Character("-".into()),
         K::Quote => Key::Character("'".into()),
-        K::ArrowUp => Key::ArrowUp,
-        K::ArrowDown => Key::ArrowDown,
-        K::ArrowLeft => Key::ArrowLeft,
-        K::ArrowRight => Key::ArrowRight,
         k if k.symbol_or_name().len() == 1 => {
             Key::Character(k.symbol_or_name().to_ascii_lowercase())
         }
@@ -177,10 +175,12 @@ impl Native {
         add(&view, lang.pick("Zoom In", "放大"), Zoom(1))?;
         add(&view, lang.pick("Zoom Out", "缩小"), Zoom(-1))?;
         add(&view, lang.pick("Actual Size", "实际大小"), Zoom(0))?;
-        window.append_items(&[
-            &Standard::minimize(Some(lang.pick("Minimize", "最小化"))),
-            &Standard::fullscreen(Some(lang.pick("Toggle Full Screen", "切换全屏"))),
-        ])?;
+        window.append(&Standard::minimize(Some(lang.pick("Minimize", "最小化"))))?;
+        add(
+            &window,
+            lang.pick("Toggle Full Screen", "切换全屏"),
+            Fullscreen,
+        )?;
         add(
             &help,
             lang.pick("Keyboard Shortcuts", "键盘快捷键"),

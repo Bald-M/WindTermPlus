@@ -614,7 +614,7 @@ impl TerminalApp {
                 }
             }
             Paste => {
-                self.paste_requested = true;
+                self.paste_requested = Some(ctx.cumulative_frame_nr());
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
             }
             SelectAll => {

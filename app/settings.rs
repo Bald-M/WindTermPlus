@@ -239,7 +239,7 @@ impl Settings {
         Ok(())
     }
 
-    /// Keep the sessions and their defaults, the language, the assistant and the
+    /// Keep the sessions and defaults, language, shortcuts, assistant and the
     /// options of the command input, and reset every other preference.
     pub(crate) fn restore_defaults(&mut self) {
         let old = std::mem::take(self);

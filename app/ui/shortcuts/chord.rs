@@ -117,11 +117,37 @@ impl Chord {
         label
     }
 
+    /// A terminal shortcut may use these navigation keys, but text fields
+    /// need them for cursor movement, word deletion and selection.
+    pub fn editor_key(self) -> bool {
+        use Key::*;
+        matches!(
+            self.key,
+            ArrowLeft
+                | ArrowRight
+                | ArrowDown
+                | ArrowUp
+                | Home
+                | End
+                | Backspace
+                | Delete
+                | PageUp
+                | PageDown
+        )
+    }
+
     /// Keep ordinary typing, control sequences and system shortcuts available.
     pub fn available(self) -> bool {
         use Key::*;
         let m = self.mods;
+        let system_command = if cfg!(target_os = "macos") {
+            m.mac_cmd
+        } else {
+            m.ctrl
+        };
         if matches!(self.key, Escape | Copy | Paste | Cut | BrowserBack)
+            || (!cfg!(target_os = "macos") && m.alt && self.key == F4)
+            || (system_command && !m.alt && matches!(self.key, A | Y | Z))
             || (self.key == Tab && (m.mac_cmd || m.alt))
             || (m.mac_cmd && matches!(self.key, H | M | Space))
             || (m.mac_cmd && m.ctrl && matches!(self.key, F | Q))
@@ -130,11 +156,7 @@ impl Chord {
         }
         // egui-winit replaces these keys with clipboard events before we get
         // them. They can be restored on their own rows, never reassigned.
-        if (if cfg!(target_os = "macos") {
-            m.mac_cmd
-        } else {
-            m.ctrl
-        }) && matches!(self.key, C | V | X)
+        if system_command && matches!(self.key, C | V | X)
             || cfg!(windows)
                 && ((m.shift && matches!(self.key, Insert | Delete))
                     || (m.ctrl && self.key == Insert))
@@ -144,11 +166,7 @@ impl Chord {
         m.mac_cmd
             || m.alt
             || (m.ctrl && (m.shift || self.key == Tab))
-            || self
-                .key
-                .name()
-                .strip_prefix('F')
-                .is_some_and(|n| n.parse::<u8>().is_ok())
+            || (F1..=F35).contains(&self.key)
             || (m.shift && matches!(self.key, PageUp | PageDown | Home | End | Insert | Delete))
     }
 }

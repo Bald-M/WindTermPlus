@@ -114,6 +114,9 @@ pub struct TerminalApp {
     desk: Workspace,
     cfg: Settings,
     path: Option<PathBuf>,
+    /// Retain the original location for export protection when normal saves
+    /// are disabled after a settings read error.
+    unreadable_settings: Option<PathBuf>,
     docks: docks::Docks,
     focus_mode: focus::Mode,
     files: files::Files,
@@ -136,7 +139,8 @@ pub struct TerminalApp {
     reveal_tab: bool,
     on_top: bool,
     enter_down: bool,
-    paste_requested: bool,
+    /// Frame that issued RequestPaste. eframe delivers its result asynchronously.
+    paste_requested: Option<u64>,
     quitting: bool,
     #[cfg(target_os = "macos")]
     menu: Option<menu::Native>,
@@ -161,24 +165,7 @@ fn insert_pressed() -> bool {
 impl TerminalApp {
     pub fn new(ctx: &Context) -> Self {
         let lang = crate::Language::default();
-        let path = Settings::path();
-        let saved = path.as_ref().map(|p| Settings::read(p)).unwrap_or_else(|| {
-            Err(lang
-                .pick("Cannot find the settings directory.", "无法确定配置目录")
-                .into())
-        });
-        let mut app = match saved {
-            Ok(cfg) => Self::start(ctx, cfg, path),
-            Err(e) => {
-                let mut app = Self::start(ctx, Settings::default(), None);
-                app.dialog = Some(Dialog::Error(crate::language::local_format!(
-                    lang,
-                    "{e}\nUsing defaults for this session. The original settings file is unchanged.",
-                    "{e}\n本次使用默认设置，原文件将保留。"
-                )));
-                app
-            }
-        };
+        let mut app = Self::load_settings(ctx, Settings::path(), lang);
         // Only the real application reads shell history and the credential store.
         app.suggestions.home = dirs::home_dir();
         if app.path.is_some() {
@@ -194,6 +181,31 @@ impl TerminalApp {
             )),
         }
         app
+    }
+
+    fn load_settings(ctx: &Context, path: Option<PathBuf>, lang: crate::Language) -> Self {
+        let saved = path.as_ref().map(|p| Settings::read(p)).unwrap_or_else(|| {
+            Err(lang
+                .pick("Cannot find the settings directory.", "无法确定配置目录")
+                .into())
+        });
+        match saved {
+            Ok(cfg) => Self::start(ctx, cfg, path),
+            Err(e) => {
+                let mut app = Self::start(ctx, Settings::default(), None);
+                app.unreadable_settings = path;
+                app.dialog = Some(Dialog::Error(crate::language::local_format!(
+                    lang,
+                    "{e}\nUsing defaults for this session. The original settings file is unchanged.",
+                    "{e}\n本次使用默认设置，原文件将保留。"
+                )));
+                app
+            }
+        }
+    }
+
+    fn protected_settings(&self) -> Option<&std::path::Path> {
+        self.path.as_deref().or(self.unreadable_settings.as_deref())
     }
 
     pub fn start(ctx: &Context, cfg: Settings, path: Option<PathBuf>) -> Self {
@@ -229,6 +241,7 @@ impl TerminalApp {
             desk,
             cfg,
             path,
+            unreadable_settings: None,
             docks: Default::default(),
             focus_mode: Default::default(),
             files,
@@ -249,7 +262,7 @@ impl TerminalApp {
             reveal_tab: true,
             on_top: false,
             enter_down: false,
-            paste_requested: false,
+            paste_requested: None,
             quitting: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -533,6 +546,9 @@ impl TerminalApp {
             else {
                 return true;
             };
+            if shortcuts::Chord::event(*key, *modifiers).editor_key() {
+                return true;
+            }
             match self.cfg.shortcut(*key, *modifiers) {
                 // The editor, the search bar or the command bar handles these itself.
                 None
@@ -618,12 +634,11 @@ impl TerminalApp {
             ..
         }) = &mut self.dialog
         {
-            keyboard.capture(draft, raw, self.cfg.language);
+            keyboard.capture(draft, raw, self.cfg.language, ctx.input(|i| i.modifiers));
             return;
         }
         // egui never sees the keys that go to the terminal.
         let held = self.enter_down;
-        let requested = std::mem::take(&mut self.paste_requested);
         for event in &raw.events {
             if let Event::Key {
                 key: Key::Enter,
@@ -676,8 +691,7 @@ impl TerminalApp {
         let mut consume = false;
         let mut local_edit = false;
         let mut skip_text = false;
-        // A fast chord can end within the frame that delivers its events.
-        let mods = raw.modifiers | ctx.input(|i| i.modifiers);
+        let mut clipboard = shortcuts::clipboard_chords(raw, ctx.input(|i| i.modifiers));
         raw.events.retain(|event| {
             if std::mem::take(&mut skip_text) && matches!(event, Event::Text(_)) {
                 return false;
@@ -734,8 +748,15 @@ impl TerminalApp {
                         {
                             skip_text = shortcuts::Chord::event(*key, *modifiers).produces_text();
                             consume = self.dialog.is_some() || self.find.is_some();
-                            local_edit =
-                                matches!(command, Command::FocusCommandBar | Command::Assistant);
+                            local_edit = matches!(
+                                command,
+                                Command::FocusCommandBar
+                                    | Command::Assistant
+                                    | Command::FocusAddress
+                                    | Command::FocusSessions
+                            ) || (self.sender.focus
+                                && self.docks.layout.sending
+                                && self.docks.layout.bottom);
                         } else if *key == Key::Enter
                             && modifiers.is_none()
                             && let Some(id) = self.desk.active_id()
@@ -769,7 +790,8 @@ impl TerminalApp {
                     }
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
                     Event::Copy | Event::Cut => {
-                        let key = shortcuts::clipboard_key(event, mods);
+                        let shortcuts::Chord { key, mods } =
+                            clipboard.next().expect("clipboard event");
                         if !cfg!(target_os = "macos")
                             && mods.ctrl
                             && !mods.shift
@@ -786,7 +808,14 @@ impl TerminalApp {
                         }
                     }
                     Event::Paste(text) => {
-                        let key = shortcuts::clipboard_key(event, mods);
+                        let shortcuts::Chord { key, mods } =
+                            clipboard.next().expect("clipboard event");
+                        // eframe drains the old requests before processing new
+                        // viewport commands. Allow the intervening empty frame,
+                        // but expire a request for an empty clipboard.
+                        let requested = self.paste_requested.take().is_some_and(|sent| {
+                            ctx.cumulative_frame_nr().saturating_sub(sent) <= 2
+                        });
                         if !requested
                             && !mods.is_none()
                             && (mods.mac_cmd || mods.ctrl || key == Key::Insert)
@@ -946,7 +975,15 @@ impl eframe::App for TerminalApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.run(ctx, Command::Quit);
+            if let Some(Dialog::Preferences { keyboard, .. }) = &mut self.dialog
+                && keyboard.recording()
+            {
+                // Some window managers send a separate close request for
+                // Alt+F4. A gesture being recorded must never discard edits.
+                keyboard.cancel();
+            } else {
+                self.run(ctx, Command::Quit);
+            }
         }
         if ctx.input(|i| i.pointer.is_moving() || i.pointer.any_down()) {
             self.typing = false;

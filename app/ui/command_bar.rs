@@ -82,6 +82,7 @@ impl Bar {
                 modifiers,
                 ..
             } = e
+                && !shortcuts::Chord::event(*key, *modifiers).editor_key()
                 && let Some(cmd @ (Command::Cycle(_) | Command::Select(_) | Command::NextPane)) =
                     cfg.shortcut(*key, *modifiers)
             {

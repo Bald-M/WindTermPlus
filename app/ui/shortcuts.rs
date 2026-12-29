@@ -25,6 +25,11 @@ const CLEAR_SCREEN: Modifiers = if cfg!(target_os = "macos") {
 } else {
     EXTRA
 };
+const FULLSCREEN: Option<Chord> = if cfg!(target_os = "macos") {
+    key(PRIMARY.plus(CTRL), Key::F)
+} else {
+    None
+};
 // Ctrl+Shift+/ selects the current command on all platforms.
 const HELP: Modifiers = if cfg!(target_os = "macos") {
     PRIMARY
@@ -172,7 +177,7 @@ pub(super) const ALL: &[Binding] = {
         bind(VIEW, "toggle_on_top", ToggleOnTop, None, "Always on Top", "窗口置顶"),
         bind(VIEW, "focus_settings", FocusSettings, None, "Focus Mode Settings", "专注模式设置"),
         bind(VIEW, "focus_mode", FocusMode, key(EXTRA, Key::F), "Focus Mode", "专注模式"),
-        bind(VIEW, "fullscreen", Fullscreen, None, "Full Screen", "全屏"),
+        bind(VIEW, "fullscreen", Fullscreen, FULLSCREEN, "Full Screen", "全屏"),
         bind(VIEW, "zoom_in", Zoom(1), key(PRIMARY, Key::Equals), "Zoom In", "放大"),
         bind(VIEW, "zoom_out", Zoom(-1), key(PRIMARY, Key::Minus), "Zoom Out", "缩小"),
         bind(VIEW, "zoom_reset", Zoom(0), key(PRIMARY, Key::Num0), "Actual Size", "恢复默认字号"),
@@ -185,6 +190,7 @@ pub(super) const ALL: &[Binding] = {
         bind(APP, "settings", Settings, key(PRIMARY, Key::Comma), "Preferences", "偏好设置"),
         bind(APP, "shortcuts", Help, key(HELP, Key::Slash), "Keyboard Shortcuts", "键盘快捷键"),
         bind(APP, "quit", Quit, key(PRIMARY, Key::Q), "Quit", "退出"),
+        #[cfg(target_os = "macos")]
         bind(APP, "quit_alt", Quit, key(ALT, Key::F4), "Quit (alternate)", "退出（备用）"),
     ]
 };
@@ -368,18 +374,63 @@ impl Settings {
     }
 }
 
-/// egui-winit translates clipboard shortcuts before dispatch. Capture and
-/// execution must agree on the key behind each of these events.
-pub(super) fn clipboard_key(event: &Event, mods: Modifiers) -> Key {
-    match event {
-        Event::Copy if super::insert_pressed() => Key::Insert,
-        Event::Copy => Key::C,
-        Event::Cut if cfg!(windows) && mods.shift && !mods.ctrl => Key::Delete,
-        Event::Cut => Key::X,
-        Event::Paste(_) if cfg!(windows) && mods.shift && !mods.ctrl => Key::Insert,
-        Event::Paste(_) => Key::V,
-        _ => unreachable!("not a clipboard event"),
+/// egui-winit replaces a clipboard key-down with a clipboard event. A quick
+/// press and release can leave the frame with no modifiers. The matching
+/// key-up still identifies the original chord. Never copy the clipboard data.
+pub(super) fn clipboard_chords(
+    raw: &eframe::egui::RawInput,
+    previous: Modifiers,
+) -> std::vec::IntoIter<Chord> {
+    let held = if raw.modifiers.is_none() {
+        previous
+    } else {
+        raw.modifiers
+    };
+    let mut chords = Vec::new();
+    for (i, event) in raw.events.iter().enumerate() {
+        let key = match event {
+            Event::Copy if super::insert_pressed() => Key::Insert,
+            Event::Copy => Key::C,
+            Event::Cut if cfg!(windows) && held.shift && !held.ctrl => Key::Delete,
+            Event::Cut => Key::X,
+            Event::Paste(_) if cfg!(windows) && held.shift && !held.ctrl => Key::Insert,
+            Event::Paste(_) => Key::V,
+            _ => continue,
+        };
+        let mut chord = Chord::event(key, held);
+        for next in &raw.events[i + 1..] {
+            match next {
+                Event::Key {
+                    key,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } if matches!(
+                    (event, key),
+                    (Event::Copy, Key::C) | (Event::Cut, Key::X) | (Event::Paste(_), Key::V)
+                ) || cfg!(windows)
+                    && matches!(
+                        (event, key),
+                        (Event::Copy | Event::Paste(_), Key::Insert) | (Event::Cut, Key::Delete)
+                    ) =>
+                {
+                    let mods = if modifiers.is_none() {
+                        held
+                    } else {
+                        *modifiers
+                    };
+                    chord = Chord::event(*key, mods);
+                    break;
+                }
+                Event::Key { pressed: true, .. } | Event::Copy | Event::Cut | Event::Paste(_) => {
+                    break;
+                }
+                _ => (),
+            }
+        }
+        chords.push(chord);
     }
+    chords.into_iter()
 }
 
 pub(super) fn companion_text(event: &Event) -> bool {

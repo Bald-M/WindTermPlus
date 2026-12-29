@@ -246,13 +246,23 @@ impl Smoke {
 
     fn events(&mut self, ctx: &egui::Context, events: &mut Vec<Event>) -> Option<&'static str> {
         let cmd = Modifiers::MAC_CMD;
+        let primary = if cfg!(target_os = "macos") {
+            cmd
+        } else {
+            Modifiers::CTRL | Modifiers::SHIFT
+        };
+        let help = if cfg!(target_os = "macos") {
+            primary
+        } else {
+            primary | Modifiers::ALT
+        };
         let plain = Modifiers::NONE;
         let enter = key(Key::Enter, plain);
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
             ("shortcuts-light" | "shortcuts-compact", 0) => {
-                events.push(key(Key::Slash, cmd));
+                events.push(key(Key::Slash, help));
                 Some(if self.scenario == "shortcuts-light" {
                     "keys-light"
                 } else {
@@ -261,9 +271,9 @@ impl Smoke {
             }
             ("shortcuts", step) => {
                 match step {
-                    0 | 5 => events.push(key(Key::Slash, cmd)),
+                    0 | 5 => events.push(key(Key::Slash, help)),
                     1 => click(events, 736., 152.),
-                    2 => events.push(key(Key::N, cmd)),
+                    2 => events.push(key(Key::N, primary)),
                     3 => events.push(key(Key::F8, Modifiers::ALT)),
                     4 => click(events, 818., 620.),
                     6 => click(events, 591., 93.),
@@ -1147,7 +1157,7 @@ impl Smoke {
                 None
             }
             ("light", 4) => {
-                events.push(key(Key::Slash, cmd));
+                events.push(key(Key::Slash, help));
                 Some("shortcuts")
             }
             ("light", 5) => {

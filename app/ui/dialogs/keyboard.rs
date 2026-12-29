@@ -49,11 +49,20 @@ impl Keyboard {
 
     /// Take the entire gesture before the modal (including Escape), text fields
     /// or the PTY can act on it. Never inspect or save clipboard contents.
-    pub fn capture(&mut self, cfg: &mut Settings, raw: &mut egui::RawInput, lang: Language) {
+    pub fn capture(
+        &mut self,
+        cfg: &mut Settings,
+        raw: &mut egui::RawInput,
+        lang: Language,
+        previous: egui::Modifiers,
+    ) {
         let Some(binding) = self.recording else {
             return;
         };
+        // The window close handler will cancel recording and retain the draft.
+        let closing = raw.viewport().close_requested();
         let mut chord = None;
+        let mut clipboard = shortcuts::clipboard_chords(raw, previous);
         raw.events.retain(|event| {
             match event {
                 Event::Key {
@@ -66,14 +75,16 @@ impl Keyboard {
                     chord.get_or_insert_with(|| Chord::event(*key, *modifiers));
                 }
                 Event::Copy | Event::Paste(_) | Event::Cut => {
-                    let key = shortcuts::clipboard_key(event, raw.modifiers);
-                    chord.get_or_insert_with(|| Chord::event(key, raw.modifiers));
+                    chord = chord.or(clipboard.next());
                 }
                 Event::Key { .. } | Event::Text(_) | Event::Ime(_) => (),
                 _ => return true,
             }
             false
         });
+        if closing {
+            return;
+        }
         if !raw.focused
             || raw
                 .events

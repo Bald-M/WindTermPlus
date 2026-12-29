@@ -181,7 +181,9 @@ impl Assistant {
                 _ => (),
             }
         }
-        let open = cfg.binding(Command::Assistant);
+        let open = cfg
+            .binding(Command::Assistant)
+            .filter(|key| !key.editor_key());
         let ready = matches!(panel.stage, Stage::Ready(_));
         let mut action = None;
         shortcuts::filter_editor(&mut raw.events, |event| {
