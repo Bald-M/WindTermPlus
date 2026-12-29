@@ -60,7 +60,7 @@ impl TerminalApp {
         } else {
             theme::hex(0xe62129)
         };
-        icons::draw(ui, pivot, icons::Symbol::Tray, ink);
+        icons::draw(ui, pivot, icons::Symbol::Logo, ink);
         if let Some(command) = popup::show(egui::Popup::menu(&button), p, || self.add_rows(false)) {
             *pending = Some(command);
         }

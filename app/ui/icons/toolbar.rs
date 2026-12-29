@@ -32,7 +32,7 @@ pub(in crate::ui) enum Symbol {
     Connect,
     DisconnectDim,
     ConnectDim,
-    Tray,
+    Logo,
     FolderArrow,
     Pin,
     PinBase,
@@ -379,7 +379,7 @@ impl Pen {
                 ]);
                 self.cross(vec2(1.75, 0.), 2., 1.);
             }
-            Tray => {
+            Logo => {
                 self.polygon(&[
                     vec2(-7.5, -7.5),
                     vec2(7.5, -7.5),
@@ -389,11 +389,30 @@ impl Pen {
                     vec2(5., -5.),
                 ]);
                 self.polygon(&[
-                    vec2(-5., -5.),
-                    vec2(2.5, -3.7),
-                    vec2(2.5, 3.7),
-                    vec2(-5., 5.),
+                    vec2(-5.15, -5.05),
+                    vec2(3.2, -4.),
+                    vec2(3.2, 4.),
+                    vec2(-5.15, 5.1),
                 ]);
+                // The opposite winding cuts the plus out of the door.
+                let (at, arm, half) = (vec2(-1., 0.), 2.5, 1.);
+                self.polygon(
+                    &[
+                        (-half, -arm),
+                        (-half, -half),
+                        (-arm, -half),
+                        (-arm, half),
+                        (-half, half),
+                        (-half, arm),
+                        (half, arm),
+                        (half, half),
+                        (arm, half),
+                        (arm, -half),
+                        (half, -half),
+                        (half, -arm),
+                    ]
+                    .map(|(x, y)| at + vec2(x, y)),
+                );
             }
         }
     }
@@ -460,7 +479,7 @@ fn tool_mask(
     use Symbol::*;
     // Each glyph stores a pair of A8 planes interleaved per pixel. The
     // native themes have different pen weights and disabled opacities.
-    const TOOLS: [Symbol; 30] = [
+    const TOOLS: [Symbol; 29] = [
         Find,
         Tunnels,
         Focus,
@@ -479,7 +498,6 @@ fn tool_mask(
         Disconnect,
         Connect,
         CloseTab,
-        Tray,
         ResetLabel,
         Up,
         Sync,
@@ -511,23 +529,6 @@ fn tool_mask(
         .chunks_exact(2 * width * (width + overshoot))
         .nth(index)?;
     let mut image = egui::ColorImage::filled([side, side], Color32::TRANSPARENT);
-    // The light quick-bar icon is rendered in color before reduction.
-    // A single alpha value cannot express all three rounded edge channels.
-    if symbol == Tray && !dark && ink == Color32::from_rgb(230, 33, 41) {
-        const SMALL_LEN: usize = 16 * 16 * 4;
-        const TRAY: &[u8; 2 * SMALL_LEN + 32 * 32 * 4] =
-            include_bytes!("../../../assets/icons/tray.rgba");
-        let pixels = match side {
-            24 if origin == Origin::Retina => &TRAY[..SMALL_LEN],
-            24 => &TRAY[SMALL_LEN..2 * SMALL_LEN],
-            _ => &TRAY[2 * SMALL_LEN..],
-        };
-        for (i, &[r, g, b, a]) in pixels.as_chunks::<4>().0.iter().enumerate() {
-            image[(side / 6 + i % width, side / 6 + i / width)] =
-                Color32::from_rgba_premultiplied(r, g, b, a);
-        }
-        return Some(image);
-    }
     for (i, mask) in glyph.as_chunks::<2>().0.iter().enumerate() {
         let x = side / 6 + i % width;
         let y = side / 6 - overshoot + i / width;
@@ -725,20 +726,6 @@ fn toolbar_strike_keeps_the_overshoot_above_the_one_x_glyph_box() {
 }
 
 #[test]
-fn red_quick_icon_preserves_separate_channel_rounding() {
-    for (side, x, y, expected) in [(24, 5, 4, [41, 6, 8, 46]), (48, 11, 9, [183, 26, 32, 203])] {
-        let image = image(
-            Symbol::Tray,
-            side,
-            Color32::from_rgb(230, 33, 41),
-            false,
-            Origin::Retina,
-        );
-        assert_eq!(image[(x, y)].to_array(), expected);
-    }
-}
-
-#[test]
 fn marker_edges_are_fitted_to_each_native_scale() {
     let square = image(Symbol::Square, 24, Color32::WHITE, true, Origin::Retina);
     assert_eq!(square[(7, 10)].a(), 4);
@@ -796,7 +783,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         DisconnectDim,
         Connect,
         ConnectDim,
-        Tray,
+        Logo,
         FolderArrow,
         Pin,
         PinBase,
@@ -886,7 +873,6 @@ fn both_one_x_strikes_cover_the_same_pixels() {
         Disconnect,
         Connect,
         CloseTab,
-        Tray,
         ResetLabel,
         Up,
         Sync,
@@ -905,5 +891,17 @@ fn both_one_x_strikes_cover_the_same_pixels() {
             let shift = native.iter().zip(reduced).map(|(a, b)| a.abs_diff(b)).max();
             assert!(shift <= Some(1), "{native:?} {reduced:?}");
         }
+    }
+}
+
+#[test]
+fn logo_has_a_plus_cut_out_of_the_door() {
+    let pixels = image(Symbol::Logo, 48, Color32::WHITE, true, Origin::Retina);
+    let alpha = |x: f32, y: f32| pixels[((24. + 2. * x) as usize, (24. + 2. * y) as usize)].a();
+    for (x, y) in [(-1., 0.), (-1., -2.), (-1., 1.5), (-3., 0.), (1., 0.)] {
+        assert_eq!(alpha(x, y), 0);
+    }
+    for (x, y) in [(-3., -2.5), (1., -2.5), (-3., 2.), (1., 2.), (6., 0.)] {
+        assert_eq!(alpha(x, y), 255);
     }
 }

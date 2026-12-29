@@ -75,11 +75,15 @@ fn label(lang: Language, icon: SessionIcon) -> String {
 pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
     let scale = ui.ctx().pixels_per_point();
     let origin = Origin::of(ui, ("session", icon.index()), (24. * scale) as usize);
-    if scale == 1. && origin == Origin::Retina {
+    if scale == 1. && origin == Origin::Retina && !is_logo(icon) {
         strike(ui, center, icon, "session-reduced", &REDUCED);
     } else {
         marker(ui, center, icon);
     }
+}
+
+fn is_logo(icon: SessionIcon) -> bool {
+    icon.index() == PRESET_START + presets::LOGO
 }
 
 fn marker(ui: &Ui, center: Pos2, icon: SessionIcon) {
@@ -115,7 +119,7 @@ pub(in crate::ui) fn for_shell(label: &str) -> SessionIcon {
 /// Paint a marker in the session tree, explorer or tab strip. At 1x these
 /// lists use a sharper strike than the picker and the properties sheet.
 pub(in crate::ui) fn paint_row(ui: &Ui, center: Pos2, icon: SessionIcon) {
-    if ui.ctx().pixels_per_point() != 1. {
+    if ui.ctx().pixels_per_point() != 1. || is_logo(icon) {
         return paint(ui, center, icon);
     }
     strike(ui, center, icon, "session-row", &ROWS);

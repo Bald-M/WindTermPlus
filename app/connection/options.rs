@@ -89,7 +89,7 @@ pub struct TerminalOptions {
     pub mute: bool,
     pub bell_interval: u16,
     pub follow_title: bool,
-    /// Unset follows the protocol default, visible for Shell and hidden for SSH.
+    /// Unset means visible.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sysmon: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

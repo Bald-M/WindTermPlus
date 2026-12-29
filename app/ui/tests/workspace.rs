@@ -295,14 +295,9 @@ fn resources_toggle_preserves_the_underlying_docks() {
         .is_none()
     );
     // Attach a waiting monitor to the isolated PTY without making a connection.
-    app.desk
-        .panes
-        .get_mut(&id)
-        .unwrap()
-        .session
-        .as_mut()
-        .unwrap()
-        .monitor = crate::monitor::Monitor::prepare(&mut Launch {
+    let pane = app.desk.panes.get_mut(&id).unwrap();
+    pane.target = Target::Remote(Protocol::Ssh, Server::default());
+    pane.session.as_mut().unwrap().monitor = crate::monitor::Monitor::prepare(&mut Launch {
         env: Vec::new(),
         profile: Default::default(),
         program: "/usr/bin/ssh".into(),

@@ -45,6 +45,7 @@ fn atlas(side: usize) -> Option<ColorImage> {
 
 pub(super) const POWERSHELL: usize = 12;
 pub(super) const GIT_BASH: usize = 15;
+pub(super) const LOGO: usize = 10;
 
 fn fitted(ui: &Ui, at: Pos2, index: usize) -> bool {
     let side = match ui.ctx().pixels_per_point() {
@@ -109,7 +110,8 @@ fn ribbon(nodes: &[(f32, f32, f32)]) -> Vec<(f32, f32)> {
 }
 
 pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
-    if fitted(ui, at, index) {
+    // The sheets hold the original mark, so the own logo is always an outline.
+    if index != LOGO && fitted(ui, at, index) {
         return;
     }
     let p = ui.painter();
@@ -554,16 +556,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 ],
             );
         }
-        10 => {
-            block(5., -7.5, 2.5, 15., 0xe62129);
-            for s in [-1., 1.] {
-                fill(&[(-7.5, 7.5 * s), (5., 7.5 * s), (5., 5.1 * s)], 0xe62129);
-            }
-            fill(
-                &[(-5.6, -5.3), (3.7, -4.5), (3.7, 4.5), (-5.6, 5.6)],
-                0xe62129,
-            );
-        }
+        LOGO => super::draw(ui, at, super::Symbol::Logo, hex(0xe62129)),
         11 => {
             block(-7.5, -5., 15., 10., 0xb6b6b7);
             block(-6.6, -4.2, 13.1, 8.6, 0x474443);

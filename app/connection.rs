@@ -352,9 +352,7 @@ impl Target {
     }
 
     pub fn show_sysmon(&self) -> bool {
-        self.terminal_options()
-            .sysmon
-            .unwrap_or(matches!(self, Self::Local(..)))
+        self.terminal_options().sysmon.unwrap_or(true)
     }
 
     /// Only an SSH pane with file transfers enabled can open a companion SFTP pane.
