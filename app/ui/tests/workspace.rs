@@ -46,6 +46,33 @@ fn new_tabs_and_the_docked_shell_keep_separate_grids_and_input() {
 }
 
 #[test]
+fn shell_folder_precedes_saved_sessions_without_hiding_them_when_collapsed() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.docks.shells = vec![Shell::Sh];
+    app.cfg.servers.push(Server {
+        host: "sample.example.test".into(),
+        name: "Sample".into(),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let folder = label_rect(&frame, "Shell sessions").unwrap();
+    let saved = label_rect(&frame, "Sample").unwrap();
+    assert_eq!(saved.top() - folder.top(), widgets::ROW_HEIGHT);
+    assert_eq!(saved.left(), folder.left());
+
+    window_click(&ctx, &mut app, folder.center());
+    let expanded = window_frame(&ctx, &mut app, vec![]);
+    let moved = label_rect(&expanded, "Sample").unwrap();
+    assert_eq!(moved.top() - saved.top(), widgets::ROW_HEIGHT);
+    window_click(&ctx, &mut app, folder.center());
+    let collapsed = window_frame(&ctx, &mut app, vec![]);
+    assert_eq!(label_rect(&collapsed, "Sample"), Some(saved));
+}
+
+#[test]
 fn session_filter_accepts_text_without_typing_into_the_shell() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     app.cfg.servers = ["alpha", "beta"]

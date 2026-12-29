@@ -47,13 +47,78 @@ impl TerminalApp {
         pending: &mut Option<Command>,
     ) -> f32 {
         let lang = self.cfg.language;
+        const ICON_X: f32 = 26.;
+        const LABEL_X: f32 = 37.;
+        const INDENT: f32 = 20.;
         let mut width = 0_f32;
-        let row_width = |ui: &Ui, left, label: &str| left + label_width(ui, label) + 10.;
+        let row_width =
+            |ui: &Ui, indent, label: &str| LABEL_X + indent + label_width(ui, label) + 10.;
+        let paint_folder = |ui: &Ui, row: Rect, label: &str, open| {
+            let center = row.left_center();
+            icons::disclosure(ui, center + vec2(8., 0.), open, false);
+            folder_icon(ui, center + vec2(ICON_X, 0.));
+            clipped(
+                ui,
+                row.with_min_x(center.x + LABEL_X),
+                label,
+                12.,
+                p.tree_ink(),
+            );
+        };
         let active = self
             .desk
             .current(Group::Main)
             .map(|t| &self.desk.panes[&t.active].target);
         let matches = |s: &str| s.to_lowercase().contains(filter);
+        let group_name = lang.pick("Shell sessions", "Shell 会话");
+        let group_match = matches(group_name);
+        let shells = &self.docks.shells;
+        if group_match || shells.iter().any(|s| matches(&s.label())) {
+            let folder = list_row(ui, p, group_name, false);
+            if folder.clicked() {
+                self.docks.shells_open ^= true;
+            }
+            let menu = egui::Popup::context_menu(&folder);
+            if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
+                *pending = Some(command);
+            }
+            let open = self.docks.shells_open || !filter.is_empty();
+            paint_folder(ui, folder.rect, group_name, open);
+            width = width.max(row_width(ui, 0., group_name));
+            if open {
+                for &shell in shells {
+                    let name = shell.label();
+                    if !group_match && !matches(&name) {
+                        continue;
+                    }
+                    let selected =
+                        matches!(active, Some(Target::Local(s, ..)) if s.label() == name);
+                    let item = list_row(ui, p, &name, selected);
+                    let row = item.rect;
+                    shell_icon(ui, row.left_center() + vec2(ICON_X + INDENT, 0.), &name);
+                    clipped(
+                        ui,
+                        row.with_min_x(row.left() + LABEL_X + INDENT),
+                        &name,
+                        12.,
+                        p.tree_ink(),
+                    );
+                    width = width.max(row_width(ui, INDENT, &name));
+                    if double_click(&item, &name) {
+                        *pending = Some(Command::NewShell(shell));
+                    }
+                    let menu = egui::Popup::context_menu(&item);
+                    if let Some(command) = popup::show(menu, p, || self.shell_rows(Some(shell))) {
+                        *pending = Some(command);
+                    }
+                    item.on_hover_text(
+                        lang.pick("Double-click to open a local shell", "双击打开本地会话"),
+                    );
+                }
+            }
+        }
+
+        // Folders precede loose sessions without changing saved server indices.
         let mut groups = std::collections::BTreeMap::new();
         for (index, server) in self.cfg.servers.iter().enumerate() {
             if matches(server.label())
@@ -62,13 +127,13 @@ impl TerminalApp {
                 || matches(&server.description)
             {
                 groups
-                    .entry(server.group.as_str())
+                    .entry((server.group.is_empty(), server.group.as_str()))
                     .or_insert_with(Vec::new)
                     .push((index, server));
             }
         }
-        for (group, servers) in groups {
-            let grouped = !group.is_empty();
+        for ((ungrouped, group), servers) in groups {
+            let grouped = !ungrouped;
             if grouped {
                 let key = ui.make_persistent_id(("collapsed", group));
                 let mut closed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
@@ -81,32 +146,23 @@ impl TerminalApp {
                 if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
                     *pending = Some(command);
                 }
-                let center = folder.rect.left_center();
                 let open = !closed || !filter.is_empty();
-                icons::disclosure(ui, center + vec2(10., 0.), open, false);
-                folder_icon(ui, center + vec2(28., 0.));
-                clipped(
-                    ui,
-                    folder.rect.with_min_x(center.x + 39.),
-                    group,
-                    12.,
-                    p.tree_ink(),
-                );
-                width = width.max(row_width(ui, 39., group));
+                paint_folder(ui, folder.rect, group, open);
+                width = width.max(row_width(ui, 0., group));
                 if !open {
                     continue;
                 }
             }
-            let indent = if grouped { 20. } else { 0. };
+            let indent = if grouped { INDENT } else { 0. };
             for (index, server) in servers {
-                width = width.max(row_width(ui, 41. + indent, server.label()));
+                width = width.max(row_width(ui, indent, server.label()));
                 let target = Target::Remote(server.protocol, server.clone());
                 let response = list_row(ui, p, server.label(), active == Some(&target));
                 let row = response.rect;
-                target_icon(ui, row.left_center() + vec2(28. + indent, 0.), &target);
+                target_icon(ui, row.left_center() + vec2(ICON_X + indent, 0.), &target);
                 clipped(
                     ui,
-                    row.with_min_x(row.left() + 39. + indent),
+                    row.with_min_x(row.left() + LABEL_X + indent),
                     server.label(),
                     12.,
                     p.tree_ink(),
@@ -121,61 +177,6 @@ impl TerminalApp {
                 }
                 self.saved_menu(&response.on_hover_text(hint), index, p, pending);
             }
-        }
-        let group_name = lang.pick("Shell sessions", "Shell 会话");
-        let group_match = matches(group_name);
-        let shells = &self.docks.shells;
-        if !group_match && !shells.iter().any(|s| matches(&s.label())) {
-            return width;
-        }
-        let folder = list_row(ui, p, group_name, false);
-        if folder.clicked() {
-            self.docks.shells_open ^= true;
-        }
-        let menu = egui::Popup::context_menu(&folder);
-        if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
-            *pending = Some(command);
-        }
-        let open = self.docks.shells_open || !filter.is_empty();
-        let center = folder.rect.left_center();
-        icons::disclosure(ui, center + vec2(10., 0.), open, false);
-        folder_icon(ui, center + vec2(28., 0.));
-        clipped(
-            ui,
-            folder.rect.with_min_x(center.x + 39.),
-            group_name,
-            12.,
-            p.tree_ink(),
-        );
-        width = width.max(row_width(ui, 39., group_name));
-        if !open {
-            return width;
-        }
-        for &shell in shells {
-            let name = shell.label();
-            if !group_match && !matches(&name) {
-                continue;
-            }
-            let selected = matches!(active, Some(Target::Local(s, ..)) if s.label() == name);
-            let item = list_row(ui, p, &name, selected);
-            let row = item.rect;
-            shell_icon(ui, row.left_center() + vec2(48., 0.), &name);
-            clipped(
-                ui,
-                row.with_min_x(row.left() + 59.),
-                &name,
-                12.,
-                p.tree_ink(),
-            );
-            width = width.max(row_width(ui, 59., &name));
-            if double_click(&item, &name) {
-                *pending = Some(Command::NewShell(shell));
-            }
-            let menu = egui::Popup::context_menu(&item);
-            if let Some(command) = popup::show(menu, p, || self.shell_rows(Some(shell))) {
-                *pending = Some(command);
-            }
-            item.on_hover_text(lang.pick("Double-click to open a local shell", "双击打开本地会话"));
         }
         width
     }

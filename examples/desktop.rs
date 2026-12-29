@@ -195,7 +195,7 @@ impl Smoke {
         let top = if mode == "new" { 92. } else { 64. };
         match (mode, self.step) {
             ("edit", 0) => {
-                click(events, 1035., 124.);
+                click(events, 1035., 148.);
                 events.pop();
                 for event in events {
                     if let Event::PointerButton { button, .. } = event {
@@ -203,7 +203,7 @@ impl Smoke {
                     }
                 }
             }
-            ("edit", 1) => click(events, 1090., 309.),
+            ("edit", 1) => click(events, 1090., 333.),
             (_, 0) => events.push(key(Key::N, Modifiers::MAC_CMD)),
             ("default", 1) => click(events, 347., 667.),
             (_, 1) => {}
@@ -751,7 +751,7 @@ impl Smoke {
                 Some(name)
             }
             ("edit", 0 | 7) => {
-                click(events, 1035., 100.);
+                click(events, 1035., 124.);
                 events.pop();
                 for event in events {
                     if let Event::PointerButton { button, .. } = event {
@@ -761,7 +761,7 @@ impl Smoke {
                 (self.step == 0).then_some("saved-menu")
             }
             ("edit", 1 | 8) => {
-                click(events, 1090., 285.);
+                click(events, 1090., 309.);
                 (self.step == 1).then_some("edit-general")
             }
             ("edit", 2) => {
