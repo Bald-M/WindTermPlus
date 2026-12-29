@@ -328,13 +328,12 @@ pub(super) fn session(
 }
 
 fn sysmon(s: &mut Sheet<'_>, y: f32, form: &mut ConnectionForm, draft: &mut Server) {
-    let local = form.local();
-    let setting = if local {
+    let setting = if form.local() {
         &mut form.local_options.sysmon
     } else {
         &mut draft.options.terminal.sysmon
     };
-    let mut visible = setting.unwrap_or(local);
+    let mut visible = setting.unwrap_or(true);
     let row = field_row(s, y, s.lang.pick("Sys&mon:", "会话信息:"), false);
     s.switch(
         row,
@@ -344,7 +343,7 @@ fn sysmon(s: &mut Sheet<'_>, y: f32, form: &mut ConnectionForm, draft: &mut Serv
         ),
         &mut visible,
     );
-    *setting = (visible != local).then_some(visible);
+    *setting = (!visible).then_some(false);
 }
 
 fn description(s: &mut Sheet<'_>, draft: &mut Server, y: f32, local: bool) {

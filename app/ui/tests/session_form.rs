@@ -186,6 +186,29 @@ fn sysmon_switch_in_shell_defaults_does_not_change_ssh_settings() {
 }
 
 #[test]
+fn ssh_sysmon_is_on_by_default_and_can_be_switched_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    app.run(&ctx, Command::Connect);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    let row = label_rect(&frame, "Sysmon:").unwrap();
+    window_click(&ctx, &mut app, egui::pos2(598., row.center().y));
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!()
+    };
+    assert_eq!(draft.options.terminal.sysmon, Some(false));
+    assert!(!Target::Remote(Protocol::Ssh, draft.clone()).show_sysmon());
+}
+
+#[test]
 fn a_long_description_stays_inside_its_own_scroll_area() {
     let (ctx, mut app) = desk_in(
         "/bin/cat",
