@@ -365,15 +365,8 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
         } else {
             12.
         };
-        mnemonic(ui, r.left_center() + vec2(inset, 0.), &item.label, ink);
-        if let Some(on) = item.checked {
-            let ink = match (enabled && !hot, p.dark) {
-                (false, _) => ink,
-                (true, true) => p.muted,
-                (true, false) => egui::Color32::BLACK,
-            };
-            icons::checkbox(ui, r.min + vec2(0.5, 2.), on, ink, false);
-        }
+        // Paint the shortcut under the label to match WindTerm's edge
+        // rounding where the two runs overlap, as in the Edit menu.
         if !item.keys.is_empty() {
             text(
                 ui,
@@ -383,6 +376,15 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
                 12.,
                 ink,
             );
+        }
+        mnemonic(ui, r.left_center() + vec2(inset, 0.), &item.label, ink);
+        if let Some(on) = item.checked {
+            let ink = match (enabled && !hot, p.dark) {
+                (false, _) => ink,
+                (true, true) => p.muted,
+                (true, false) => egui::Color32::BLACK,
+            };
+            icons::checkbox(ui, r.min + vec2(0.5, 2.), on, ink, false);
         }
         if item.arrow {
             icons::triangle(

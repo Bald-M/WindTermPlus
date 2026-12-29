@@ -172,6 +172,7 @@ enum Scan {
 
 pub(crate) struct Tap<R> {
     source: R,
+    log: Option<super::log::Sink>,
     state: Arc<Mutex<State>>,
     scan: Scan,
     payload: Vec<u8>,
@@ -182,6 +183,7 @@ impl<R> Tap<R> {
     fn new(source: R, state: Arc<Mutex<State>>) -> Self {
         Self {
             source,
+            log: None,
             state,
             scan: Scan::Ground,
             payload: Vec::new(),
@@ -246,6 +248,13 @@ impl<R: Read> Read for Tap<R> {
         // them, because the caller only returns for the rest on new PTY output.
         let room = (buf.len() / 4).max(1).min(buf.len());
         let count = self.source.read(&mut buf[..room])?;
+        if self
+            .log
+            .as_ref()
+            .is_some_and(|log| !log.record(&buf[..count]))
+        {
+            self.log = None;
+        }
         if self.scan == Scan::Ground && !buf[..count].contains(&0x1b) {
             return Ok(count);
         }
@@ -289,8 +298,10 @@ impl<P: EventedReadWrite> Read for Output<P> {
 }
 
 impl<P> Tapped<P> {
-    pub fn new(pty: P, state: Arc<Mutex<State>>) -> Self {
-        Self(Tap::new(Output(pty), state))
+    pub fn new(pty: P, state: Arc<Mutex<State>>, log: Option<super::log::Sink>) -> Self {
+        let mut tap = Tap::new(Output(pty), state);
+        tap.log = log;
+        Self(tap)
     }
 
     fn pty(&mut self) -> &mut P {

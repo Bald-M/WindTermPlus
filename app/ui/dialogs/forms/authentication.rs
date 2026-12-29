@@ -123,6 +123,7 @@ pub(super) fn authentication(
     let regular = if p.dark { 524. } else { 521. };
     let grown = ((bottom - regular) / 2.).floor().max(0.);
     let sheet = &mut Sheet::new(ui, p, 414. + grown);
+    sheet.session_fields(&mut form.visited_fields, false);
     let lang = sheet.lang;
     sheet.caption(
         0.,
@@ -191,13 +192,6 @@ pub(super) fn authentication(
     // Each platform owns its cursor and undo stack for this draft only.
     let slot = form.platform as usize;
     let id = sheet.ui.make_persistent_id(("identity", slot));
-    if !form.identity_visited[slot] {
-        sheet
-            .ui
-            .ctx()
-            .data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
-        form.identity_visited[slot] = true;
-    }
     let editor = if form.platform == Platform::HOST {
         sheet.path_with_hint(identity, path, false, "", Some(id))
     } else {
@@ -213,15 +207,33 @@ pub(super) fn authentication(
         lang.pick("&Execute command after authentication:", "认证后执行命令:"),
     );
     let cmd = sheet.row(0., 337. + after, sheet.width() - 112.);
-    sheet.readout(cmd, "", false);
     let tip = lang.pick(
-        "Automatic commands are not supported. Use Sender after connecting.",
-        "当前不支持自动执行命令，请在连接后使用发送面板。",
+        "Run one line in the remote POSIX shell after SSH authentication. Saved as plain text and visible in process arguments. Do not enter secrets.",
+        "SSH 认证后在远端 POSIX Shell 中执行一行命令。命令以明文保存并出现在进程参数中，请勿填写密码等敏感信息。",
     );
-    sheet.explain(cmd, tip);
+    let options = &mut draft.options;
+    // The identity picker adds one extra widget only on the host platform.
+    let command_id = sheet.ui.make_persistent_id("startup-command");
+    sheet
+        .edit_with_id(
+            cmd,
+            &mut options.startup_command,
+            "",
+            false,
+            Some(command_id),
+        )
+        .on_hover_text(tip);
     let delay = sheet.row(sheet.width() - 106., 337. + after, 106.);
-    sheet.readout(delay, lang.pick("Delay: 1s", "延迟: 1秒"), false);
-    sheet.arrows(delay);
+    let mut seconds = f32::from(options.startup_delay);
+    sheet.formatted_number(
+        delay,
+        &mut seconds,
+        0.0..=65535.0,
+        1.,
+        (lang.pick("Delay: ", "延迟: "), lang.pick("s", "秒")),
+        "",
+    );
+    options.startup_delay = seconds as u16;
     sheet.explain(delay, tip);
     sheet.caption(
         0.,

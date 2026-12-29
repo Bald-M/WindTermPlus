@@ -47,6 +47,8 @@ Section
     SetOutPath "$INSTDIR"
     File "${STAGE}\WindTermPlus.exe"
     File "${STAGE}\RobotoMono-LICENSE.txt"
+    File "${STAGE}\FiraCode-OFL.txt"
+    File "${STAGE}\NerdFonts-LICENSE.txt"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\WindTermPlus.lnk" "$INSTDIR\WindTermPlus.exe"
     WriteRegStr HKCU "${KEY}" "DisplayName" "WindTermPlus"
@@ -64,6 +66,8 @@ Section "Uninstall"
     Delete "$INSTDIR\WindTermPlus.exe"
     !insertmacro STOP_IF_RUNNING
     Delete "$INSTDIR\RobotoMono-LICENSE.txt"
+    Delete "$INSTDIR\FiraCode-OFL.txt"
+    Delete "$INSTDIR\NerdFonts-LICENSE.txt"
     Delete "$INSTDIR\Uninstall.exe"
     ; Only removes an empty directory, so files added by the user survive.
     RMDir "$INSTDIR"

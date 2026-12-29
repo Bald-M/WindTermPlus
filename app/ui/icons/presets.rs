@@ -21,7 +21,7 @@ pub(super) const NAMES: [&str; 18] = [
     "openSUSE",
     "Kali",
     "GNOME",
-    "WindTermPlus",
+    "WindTerm",
     "Command Prompt",
     "PowerShell",
     "AWS",
@@ -45,7 +45,7 @@ fn atlas(side: usize) -> Option<ColorImage> {
 
 pub(super) const POWERSHELL: usize = 12;
 pub(super) const GIT_BASH: usize = 15;
-pub(super) const LOGO: usize = 10;
+const LOGO: usize = 10;
 
 fn fitted(ui: &Ui, at: Pos2, index: usize) -> bool {
     let side = match ui.ctx().pixels_per_point() {
@@ -110,8 +110,7 @@ fn ribbon(nodes: &[(f32, f32, f32)]) -> Vec<(f32, f32)> {
 }
 
 pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
-    // The sheets hold the original mark, so the own logo is always an outline.
-    if index != LOGO && fitted(ui, at, index) {
+    if fitted(ui, at, index) {
         return;
     }
     let p = ui.painter();
@@ -556,7 +555,26 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 ],
             );
         }
-        LOGO => super::draw(ui, at, super::Symbol::Logo, hex(0xe62129)),
+        LOGO => {
+            // The session preset is distinct from the application's Plus badge.
+            shape(
+                0,
+                0xe62129,
+                &[
+                    (-7.5, -7.5),
+                    (7.5, -7.5),
+                    (7.5, 7.5),
+                    (-7.5, 7.5),
+                    (5., 5.),
+                    (5., -5.),
+                ],
+            );
+            shape(
+                1,
+                0xe62129,
+                &[(-5.15, -5.05), (3.2, -4.), (3.2, 4.), (-5.15, 5.1)],
+            );
+        }
         11 => {
             block(-7.5, -5., 15., 10., 0xb6b6b7);
             block(-6.6, -4.2, 13.1, 8.6, 0x474443);

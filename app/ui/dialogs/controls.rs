@@ -13,6 +13,50 @@ fn disabled_text(p: Palette) -> Color32 {
 }
 
 #[test]
+fn default_buttons_keep_native_color_at_every_display_scale() {
+    for scale in [1., 1.25, 1.5, 2., 3.] {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        let frame = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(80., 24.));
+                button(ui, Palette::new(true), rect, "Save", true, true);
+                bevel::draw(ui, rect, bevel::Style::DefaultHover, true);
+            });
+        });
+        let mut count = 0;
+        for (_, delta) in frame.textures_delta.set {
+            let egui::ImageData::Color(image) = delta.image;
+            if matches!(image.size, [12, 24] | [24, 48]) {
+                let edge = image[(image.width() / 2, 0)];
+                assert_eq!(edge, Color32::from_rgb(90, 158, 230), "{scale}×");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 2);
+    }
+}
+
+#[test]
+fn long_folder_hints_are_elided_without_replacing_the_value() {
+    let ctx = egui::Context::default();
+    let hint = "/tmp/reference/settings/dark/Downloads";
+    let mut value = String::new();
+    let out = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let mut sheet = Sheet::new(ui, Palette::new(true), 60.);
+            sheet.path_with_hint(sheet.row(0., 10., 140.), &mut value, true, hint, None);
+        });
+    });
+    let expected = shortened(hint, 96.);
+    assert_ne!(expected, hint);
+    assert!(out.shapes.iter().any(|s| matches!(
+        &s.shape, egui::Shape::Text(t) if t.galley.text()==expected.as_ref()
+    )));
+    assert!(value.is_empty());
+}
+
+#[test]
 fn the_edit_caret_is_a_single_point_wide_and_contrasts_with_its_paper() {
     for dark in [false, true] {
         let ctx = egui::Context::default();
@@ -129,6 +173,7 @@ pub(super) struct Sheet<'a> {
     pub lang: crate::Language,
     /// Give the keyboard to the next drop-down.
     pub focus_combo: bool,
+    session_fields: Option<(&'a mut std::collections::HashSet<egui::Id>, bool)>,
     rect: Rect,
 }
 impl<'a> Sheet<'a> {
@@ -138,10 +183,18 @@ impl<'a> Sheet<'a> {
         Self {
             lang: crate::Language::current(ui.ctx()),
             focus_combo: false,
+            session_fields: None,
             ui,
             p,
             rect,
         }
+    }
+    pub fn session_fields(
+        &mut self,
+        visited: &'a mut std::collections::HashSet<egui::Id>,
+        local: bool,
+    ) {
+        self.session_fields = Some((visited, local));
     }
     pub fn width(&self) -> f32 {
         self.rect.width()
@@ -264,7 +317,17 @@ impl<'a> Sheet<'a> {
         id: Option<egui::Id>,
     ) -> Response {
         self.field_background(r);
-        let id = id.unwrap_or_else(|| self.ui.next_auto_id());
+        let mut id = id.unwrap_or_else(|| self.ui.next_auto_id());
+        // Modal IDs are reused across drafts. Keep undo within a draft and
+        // protocol, including when a page is hidden and reopened.
+        if let Some((visited, local)) = &mut self.session_fields {
+            if *local {
+                id = id.with("shell");
+            }
+            if visited.insert(id) {
+                line_edit::reset(self.ui, id);
+            }
+        }
         self.ui.skip_ahead_auto_ids(1);
         let length = val.chars().count();
         let hint = RichText::new(hint).monospace().size(12.).color(ink);
@@ -293,10 +356,38 @@ impl<'a> Sheet<'a> {
         hint: &str,
         id: Option<egui::Id>,
     ) -> Response {
+        self.path_picker(r, val, hint, id, |dialog| {
+            if folder {
+                dialog.pick_folder()
+            } else {
+                dialog.pick_file()
+            }
+            .map(|path| path.to_string_lossy().into_owned())
+        })
+    }
+
+    pub fn output_path(&mut self, r: Rect, val: &mut String) -> Response {
+        self.path_picker(r, val, "", None, |dialog| {
+            dialog
+                .save_file()
+                .map(|path| crate::LogOptions::picked_path(&path))
+        })
+    }
+
+    fn path_picker(
+        &mut self,
+        r: Rect,
+        val: &mut String,
+        hint: &str,
+        id: Option<egui::Id>,
+        pick: impl FnOnce(rfd::FileDialog) -> Option<String>,
+    ) -> Response {
         self.field_background(r);
         let divider = r.right() - 32.;
         let field = r.with_max_x(divider - 2.);
-        let edit = self.edit_with_id(field, val, hint, false, id);
+        // Reserve the same two five-point margins as the editable text.
+        let hint = shortened(hint, field.width() - 10.);
+        let edit = self.edit_with_id(field, val, &hint, false, id);
         self.ui.painter().rect_filled(
             r.with_min_x(field.right() - 1.)
                 .with_max_x(divider)
@@ -332,16 +423,10 @@ impl<'a> Sheet<'a> {
             12.,
             self.p.text,
         );
-        if response.clicked() {
-            let dialog = rfd::FileDialog::new();
-            let path = if folder {
-                dialog.pick_folder()
-            } else {
-                dialog.pick_file()
-            };
-            if let Some(path) = path {
-                *val = path.to_string_lossy().into_owned();
-            }
+        if response.clicked()
+            && let Some(path) = pick(rfd::FileDialog::new())
+        {
+            *val = path;
         }
         edit
     }
@@ -485,6 +570,18 @@ impl<'a> Sheet<'a> {
         suffix: &str,
         special: &'static str,
     ) {
+        self.formatted_number(r, value, range, step, ("", suffix), special);
+    }
+
+    pub fn formatted_number(
+        &mut self,
+        r: Rect,
+        value: &mut f32,
+        range: std::ops::RangeInclusive<f32>,
+        step: f32,
+        (prefix, suffix): (&str, &str),
+        special: &'static str,
+    ) {
         let digits = if step < 0.1 {
             2
         } else if step < 1. {
@@ -518,7 +615,7 @@ impl<'a> Sheet<'a> {
                                 .or_else(|| (typed == special).then_some(f64::from(least)))
                         });
                 } else {
-                    number = number.suffix(suffix);
+                    number = number.prefix(prefix).suffix(suffix);
                 }
                 ui.add(number);
             });

@@ -502,6 +502,7 @@ impl TerminalApp {
                         &self.cfg,
                         ctx,
                         self.desk.integration.as_deref(),
+                        &mut self.desk.log_writers,
                     );
                     pane.copy = copy;
                     pane.plain = plain;

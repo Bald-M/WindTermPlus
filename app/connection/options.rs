@@ -63,6 +63,18 @@ pub struct SessionOptions {
     pub interactive: bool,
     pub gssapi: bool,
     pub agent: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub startup_command: String,
+    #[serde(skip_serializing_if = "default_delay")]
+    pub startup_delay: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward_x11: Option<bool>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub x11_display: String,
+    /// Display order only. Never turn a list of reference rows into an
+    /// OpenSSH configuration, which could re-enable obsolete algorithms.
+    #[serde(skip_serializing_if = "default_order")]
+    pub display_order: [Vec<String>; 4],
     pub other_identities: [String; 2],
     pub keepalive: Option<u16>,
     pub timeout: Option<u16>,
@@ -78,6 +90,10 @@ pub struct SessionOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TerminalOptions {
+    #[serde(skip_serializing_if = "crate::LogOptions::is_default")]
+    pub logging: Box<crate::LogOptions>,
+    #[serde(skip_serializing_if = "ModemOptions::is_default")]
+    pub modem: Box<ModemOptions>,
     pub wrap: bool,
     pub new_line: bool,
     pub cursor_keys: bool,
@@ -104,6 +120,57 @@ impl TerminalOptions {
     pub(crate) const WORD_SEPARATORS: &'static str = r#"`!@#$^*()=[{]}|;:'",<>?"#;
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModemProtocol {
+    X,
+    Y,
+    #[default]
+    Z,
+}
+
+/// Transfer presets are kept separately from both the SSH login command
+/// and the OpenSSH SFTP prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModemOptions {
+    pub protocol: ModemProtocol,
+    pub upload_directory: String,
+    pub download_directory: String,
+    pub remember: bool,
+    pub commands: [String; 3],
+    pub use_1k: [bool; 2],
+    #[serde(flatten)]
+    pub other: crate::Unknown,
+}
+
+impl Default for ModemOptions {
+    fn default() -> Self {
+        Self {
+            protocol: ModemProtocol::Z,
+            upload_directory: String::new(),
+            download_directory: String::new(),
+            remember: false,
+            commands: ["rx".into(), "rb".into(), "rz".into()],
+            use_1k: [false, true],
+            other: Default::default(),
+        }
+    }
+}
+
+impl ModemOptions {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn default_order(value: &[Vec<String>; 4]) -> bool {
+    value.iter().all(Vec::is_empty)
+}
+
+fn default_delay(value: &u16) -> bool {
+    *value == 1
+}
+
 impl Default for SessionOptions {
     fn default() -> Self {
         Self {
@@ -112,6 +179,11 @@ impl Default for SessionOptions {
             interactive: true,
             gssapi: true,
             agent: true,
+            startup_command: String::new(),
+            startup_delay: 1,
+            forward_x11: None,
+            x11_display: String::new(),
+            display_order: Default::default(),
             other_identities: Default::default(),
             keepalive: None,
             timeout: None,
@@ -128,6 +200,8 @@ impl Default for SessionOptions {
 impl Default for TerminalOptions {
     fn default() -> Self {
         Self {
+            logging: Default::default(),
+            modem: Default::default(),
             wrap: true,
             new_line: false,
             cursor_keys: false,
@@ -147,6 +221,51 @@ impl Default for TerminalOptions {
 }
 
 impl SessionOptions {
+    pub(crate) fn validate_interactive(&self) -> Result<(), UiError> {
+        if self.startup_command.contains(['\0', '\r', '\n']) {
+            return Err(UiError::new(
+                "Enter a single command line.",
+                "认证后执行的命令只能包含一行。",
+            ));
+        }
+        let display = self.x11_display.trim();
+        if self.forward_x11 == Some(true) && !display.is_empty() {
+            let valid = display.rsplit_once(':').is_some_and(|(host, screen)| {
+                !host.starts_with('-')
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+                    && screen.split('.').count() <= 2
+                    && screen
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            });
+            if !valid {
+                return Err(UiError::new(
+                    "Enter an X display such as localhost:0.0, or leave it empty to inherit DISPLAY.",
+                    "请填写 localhost:0.0 等 X 显示地址，或留空继承 DISPLAY。",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // OpenSSH requests this command on the authenticated channel. Never
+    // type into the local PTY, where a password or host-key prompt may own it.
+    pub(crate) fn remote_command(&self) -> Option<String> {
+        let command = &self.startup_command;
+        if command.trim().is_empty() {
+            return None;
+        }
+        let mut script = String::new();
+        if self.startup_delay != 0 {
+            script.push_str(&format!("sleep {}\n", self.startup_delay));
+        }
+        script.push_str(command);
+        script.push_str("\nexec \"${SHELL:-/bin/sh}\" -l");
+        Some(script)
+    }
+
     pub(crate) fn validate_jump_host(alias: &str) -> Result<(), UiError> {
         // Only accept a single host alias. In particular, never pass a
         // proxy command, SSH expansion token, or shell expression.
@@ -191,6 +310,17 @@ impl SessionOptions {
         }
         if let Some(value) = self.timeout {
             option(format!("ConnectTimeout={value}"));
+        }
+        if protocol == Protocol::Ssh {
+            self.validate_interactive()?;
+            match self.forward_x11 {
+                Some(true) => {
+                    option("ForwardX11=yes".into());
+                    option("ForwardX11Trusted=no".into());
+                }
+                Some(false) => option("ForwardX11=no".into()),
+                None => {}
+            }
         }
         if let Some(alias) = &self.jump_host {
             Self::validate_jump_host(alias)?;
@@ -284,5 +414,83 @@ mod tests {
                 assert!(server.args(protocol).is_err());
             }
         }
+    }
+    #[test]
+    fn startup_command_and_external_display_only_apply_to_interactive_ssh() {
+        let server: Server = serde_json::from_value(serde_json::json!({
+            "host":"demo.test","options":{
+                "startup_command":"cd '/srv/site' && printf '%s' hello", "startup_delay":2,
+                "forward_x11":true,"x11_display":":17.0"
+            }
+        }))
+        .unwrap();
+        let shell = crate::connection::Target::Remote(Protocol::Ssh, server.clone())
+            .launch()
+            .unwrap();
+        assert_eq!(shell.env, [("DISPLAY".to_owned(), ":17.0".to_owned())]);
+        assert!(shell.args.iter().any(|s| s == "ForwardX11Trusted=no"));
+        assert!(shell.args.iter().any(|s| s == "ForwardX11=yes"));
+        let end = shell.args.iter().position(|a| a == "--").unwrap();
+        assert!(shell.args[..end].iter().any(|a| a == "-t"));
+        assert_eq!(&shell.args[end + 1], "demo.test");
+        assert!(
+            shell.args[end + 2].starts_with("sleep 2\ncd '/srv/site' && printf '%s' hello\nexec ")
+        );
+        assert_eq!(shell.args.len(), end + 3);
+        let sftp = crate::connection::Target::Remote(Protocol::Sftp, server)
+            .launch()
+            .unwrap();
+        assert_eq!(sftp.args, ["--", "demo.test"]);
+        assert!(sftp.env.is_empty());
+    }
+
+    #[test]
+    fn an_escaped_trailing_space_in_the_remote_command_is_preserved() {
+        let mut options = SessionOptions {
+            startup_command: r"printf hello\ ".into(),
+            startup_delay: 0,
+            ..SessionOptions::default()
+        };
+        assert!(
+            options
+                .remote_command()
+                .unwrap()
+                .starts_with("printf hello\\ \nexec ")
+        );
+        options.startup_command = "   ".into();
+        assert!(options.remote_command().is_none());
+    }
+
+    #[test]
+    fn startup_uses_no_local_shell_and_rejects_multiline_or_invalid_display_settings() {
+        for display in [
+            "-option",
+            "host:0\nother",
+            "server:0;echo",
+            "server:not-a-number",
+        ] {
+            let server: Server =
+                serde_json::from_value(serde_json::json!({"host":"demo.test","options":{
+                    "forward_x11":true,"x11_display":display
+                }}))
+                .unwrap();
+            assert!(server.args(Protocol::Ssh).is_err(), "{display:?}");
+        }
+        for command in ["one\ntwo", "one\rtwo", "one\0two"] {
+            let server: Server =
+                serde_json::from_value(serde_json::json!({"host":"demo.test","options":{
+                    "startup_command":command
+                }}))
+                .unwrap();
+            assert!(server.args(Protocol::Ssh).is_err());
+        }
+        let server: Server = serde_json::from_str(
+            r#"{"host":"demo.test","options":{"forward_x11":false,"startup_delay":8}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            server.args(Protocol::Ssh).unwrap(),
+            ["-o", "ForwardX11=no", "--", "demo.test"]
+        );
     }
 }

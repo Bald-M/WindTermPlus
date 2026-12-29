@@ -74,7 +74,7 @@ pub(in crate::ui) struct ConnectionForm {
     pub window: PanelSize,
     pub focus_group: bool,
     platform: crate::connection::Platform,
-    identity_visited: [bool; 3],
+    visited_fields: std::collections::HashSet<egui::Id>,
 }
 
 impl ConnectionForm {
@@ -111,7 +111,7 @@ impl ConnectionForm {
             window: PanelSize::session(),
             focus_group: false,
             platform: crate::connection::Platform::HOST,
-            identity_visited: [false; 3],
+            visited_fields: Default::default(),
         }
     }
 }

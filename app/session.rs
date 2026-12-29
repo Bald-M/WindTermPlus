@@ -1,5 +1,6 @@
 pub(crate) mod integration;
 pub(crate) mod lines;
+pub(crate) mod log;
 mod marks;
 mod prompt;
 pub(crate) use prompt::{Console, Input};
@@ -102,6 +103,7 @@ pub struct Session {
     pub grid: Arc<FairMutex<Grid>>,
     tx: EventLoopSender,
     events: Receiver<Event>,
+    log_errors: Option<Receiver<UiError>>,
     closed: Arc<AtomicBool>,
     output: Arc<AtomicBool>,
     code: Arc<OnceLock<Option<i32>>>,
@@ -187,12 +189,36 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
     pub fn spawn(
         cmd: Launch,
         dim: WindowSize,
         settings: &Settings,
         ctx: &egui::Context,
     ) -> Result<Self, UiError> {
+        Self::spawn_named(
+            cmd,
+            dim,
+            settings,
+            ctx,
+            "session",
+            &mut log::Writers::default(),
+        )
+    }
+
+    pub(crate) fn take_log_error(&self) -> Option<UiError> {
+        self.log_errors.as_ref()?.try_recv().ok()
+    }
+
+    pub fn spawn_named(
+        cmd: Launch,
+        dim: WindowSize,
+        settings: &Settings,
+        ctx: &egui::Context,
+        name: &str,
+        writers: &mut log::Writers,
+    ) -> Result<Self, UiError> {
+        let (log, log_errors) = writers.start(&cmd.profile.logging, name, ctx)?.unzip();
         let mut cmd = cmd;
         let monitor = crate::monitor::Monitor::prepare(&mut cmd);
         #[cfg(unix)]
@@ -269,7 +295,7 @@ impl Session {
                 pid: pty.child().id() as i32,
             })
         };
-        let pty = marks::Tapped::new(pty, marks.clone());
+        let pty = marks::Tapped::new(pty, marks.clone(), log);
         let io = EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| {
             UiError::new(
                 "Failed to start the terminal reader",
@@ -284,6 +310,7 @@ impl Session {
             grid,
             tx,
             events,
+            log_errors,
             closed,
             output,
             code,

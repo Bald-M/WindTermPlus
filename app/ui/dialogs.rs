@@ -389,7 +389,11 @@ impl TerminalApp {
                     .set(shadow, panel::shadow(ui, bounds, panel));
                 ui.painter()
                     .set(index, panel::background(ui, bounds, p.raised, panel));
-                panel::rim(ui, bounds);
+                if panel == panel::Style::Window {
+                    panel::window_rim(ui, bounds);
+                } else {
+                    panel::rim(ui, bounds);
+                }
                 match &mut dialog {
                     Dialog::Server {
                         form,
@@ -451,7 +455,21 @@ impl TerminalApp {
         let lang = self.cfg.language;
         if matches!(mode, SessionEdit::Defaults { .. }) {
             let mut cfg = self.cfg.clone();
+            form.local_options
+                .logging
+                .validate()
+                .map_err(|e| e.text(lang))?;
+            draft
+                .options
+                .terminal
+                .logging
+                .validate()
+                .map_err(|e| e.text(lang))?;
             let template = draft.trimmed();
+            template
+                .options
+                .validate_interactive()
+                .map_err(|e| e.text(lang))?;
             if template.identity != cfg.session_defaults.identity {
                 template.identity_path().map_err(|e| e.text(lang))?;
             }
@@ -477,6 +495,10 @@ impl TerminalApp {
         }
 
         if form.local() {
+            form.local_options
+                .logging
+                .validate()
+                .map_err(|e| e.text(lang))?;
             let path = session_directory(&form.directory, lang)?;
             self.open(
                 ctx,
@@ -489,6 +511,12 @@ impl TerminalApp {
             return Ok(());
         }
 
+        draft
+            .options
+            .terminal
+            .logging
+            .validate()
+            .map_err(|e| e.text(lang))?;
         let server = draft.trimmed();
         server
             .client_args(server.protocol)

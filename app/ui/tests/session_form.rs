@@ -1008,6 +1008,14 @@ fn unsupported_protocol_pages_show_their_settings_without_modifying_ssh() {
     assert_eq!(*draft.options, crate::SessionOptions::default());
 }
 
+fn undo(ctx: &Context, app: &mut TerminalApp) {
+    let mut event = press(Key::Z);
+    if let Event::Key { modifiers, .. } = &mut event {
+        *modifiers = Modifiers::COMMAND;
+    }
+    window_frame(ctx, app, vec![event]);
+}
+
 fn press(key: Key) -> Event {
     Event::Key {
         key,
@@ -1341,5 +1349,258 @@ fn every_page_of_every_protocol_fits_the_dialog_in_both_languages() {
                 assert!(shows(&ctx, &mut app, first), "{language:?} {tab}");
             }
         }
+    }
+}
+
+#[test]
+fn startup_command_delay_and_x11_are_drafts_until_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(dir.path().join("settings.json"));
+    app.cfg.servers.push(Server {
+        host: "startup.test".into(),
+        ..Default::default()
+    });
+    for commit in [false, true] {
+        app.run(&ctx, Command::Edit(0));
+        click_label(&ctx, &mut app, "Authentication");
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        let label = label_rect(&frame, "Execute command after authentication:").unwrap();
+        let bottom = label.left_center() + vec2(15., 26.);
+        window_click(&ctx, &mut app, bottom);
+        window_frame(&ctx, &mut app, vec![Event::Text("pwd".into())]);
+        window_click(&ctx, &mut app, label.left_center() + vec2(394., 19.));
+        click_label(&ctx, &mut app, "X11");
+        click_label(&ctx, &mut app, "External X display");
+        click_label(&ctx, &mut app, if commit { "Save" } else { "Cancel" });
+        assert!(app.dialog.is_none());
+        let argv = app.cfg.servers[0].args(Protocol::Ssh).unwrap();
+        assert_eq!(
+            argv.iter().any(|v| v.contains("sleep 2\npwd\n")),
+            commit,
+            "{argv:?}"
+        );
+        assert_eq!(argv.iter().any(|v| v == "ForwardX11=yes"), commit);
+    }
+    assert_eq!(
+        Settings::read(app.path.as_ref().unwrap()).unwrap().servers,
+        app.cfg.servers
+    );
+}
+
+#[test]
+fn logging_controls_persist_only_after_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(dir.path().join("settings.json"));
+    app.cfg.servers.push(Server {
+        host: "output.test".into(),
+        ..Default::default()
+    });
+    for save in [false, true] {
+        app.run(&ctx, Command::Edit(0));
+        click_label(&ctx, &mut app, "Logging");
+        click_label(&ctx, &mut app, "Log printable output");
+        click_label(&ctx, &mut app, "Append log file");
+        click_label(&ctx, &mut app, if save { "Save" } else { "Cancel" });
+        assert!(app.dialog.is_none());
+        let value = serde_json::to_value(&app.cfg.servers[0]).unwrap();
+        let log = &value["options"]["terminal"]["logging"];
+        assert_eq!(log["mode"] == "Printable", save);
+        assert_eq!(log["existing"] == "Append", save);
+    }
+    assert_eq!(
+        Settings::read(app.path.as_ref().unwrap()).unwrap().servers,
+        app.cfg.servers
+    );
+    for file in std::fs::read_dir(dir.path()).unwrap() {
+        assert!(matches!(
+            file.unwrap().file_name().to_str(),
+            Some("settings.json" | "settings.lock")
+        ));
+    }
+}
+
+#[test]
+fn reference_list_order_and_modem_fields_survive_reopening_without_overriding_ssh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(tmp.path().join("settings.json"));
+    app.cfg.servers.push(Server {
+        host: "options.test".into(),
+        ..Default::default()
+    });
+    let original = app.cfg.servers[0].args(Protocol::Ssh).unwrap();
+    app.run(&ctx, Command::Edit(0));
+    choose(&ctx, &mut app, "Ciphers");
+    let title = in_dialog(&ctx, &mut app, "Ciphers order:").unwrap();
+    let first = "aes256-gcm@openssh.com";
+    let next = "aes128-gcm@openssh.com";
+    let first_y = in_dialog(&ctx, &mut app, first).unwrap().center().y;
+    choose(&ctx, &mut app, first);
+    window_click(&ctx, &mut app, title.left_center() + vec2(29., 496.));
+    assert_eq!(in_dialog(&ctx, &mut app, next).unwrap().center().y, first_y);
+    choose(&ctx, &mut app, "X/Y/Z Modem");
+    choose(&ctx, &mut app, "Y Modem");
+    choose(&ctx, &mut app, "128 (YModem)");
+    choose(
+        &ctx,
+        &mut app,
+        "Use this as the default and do not ask again",
+    );
+    let field = in_dialog(&ctx, &mut app, "rb").unwrap();
+    window_click(&ctx, &mut app, field.right_center() + vec2(20., 0.));
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![press(Key::End), Event::Text("-custom".into())],
+    );
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("expected draft")
+    };
+    assert_eq!(draft.options.terminal.modem.commands[1], "rb-custom");
+    choose(&ctx, &mut app, "X Modem");
+    assert!(shows(&ctx, &mut app, "rx"));
+    choose(&ctx, &mut app, "Y Modem");
+    assert!(shows(&ctx, &mut app, "rb-custom"));
+    choose(&ctx, &mut app, "Save");
+    assert!(app.dialog.is_none());
+    let saved = Settings::read(app.path.as_ref().unwrap()).unwrap();
+    assert_eq!(saved.servers[0].args(Protocol::Ssh).unwrap(), original);
+    let data = serde_json::to_value(&saved.servers[0]).unwrap();
+    let modem = &data["options"]["terminal"]["modem"];
+    assert_eq!(modem["remember"], true);
+    assert_eq!(modem["use_1k"][1], false);
+    assert_eq!(modem["commands"][1], "rb-custom");
+    app.run(&ctx, Command::Edit(0));
+    choose(&ctx, &mut app, "Ciphers");
+    assert_eq!(in_dialog(&ctx, &mut app, next).unwrap().center().y, first_y);
+}
+
+#[test]
+fn undo_cannot_move_a_cancelled_startup_command_to_another_host() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    for host in ["first.test", "second.test"] {
+        app.cfg.servers.push(Server {
+            host: host.into(),
+            ..Default::default()
+        });
+    }
+    for index in 0..2 {
+        app.run(&ctx, Command::Edit(index));
+        click_label(&ctx, &mut app, "Authentication");
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        let label = label_rect(&frame, "Execute command after authentication:").unwrap();
+        window_click(&ctx, &mut app, label.left_center() + vec2(15., 26.));
+        assert!(TerminalApp::editing(&ctx));
+        if index == 0 {
+            window_frame(&ctx, &mut app, vec![Event::Text("pwd".into())]);
+            for _ in 0..65 {
+                window_frame(&ctx, &mut app, vec![]);
+            }
+        } else {
+            undo(&ctx, &mut app);
+        }
+        let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+            panic!("missing draft")
+        };
+        assert_eq!(
+            draft.options.startup_command,
+            if index == 0 { "pwd" } else { "" }
+        );
+        click_label(&ctx, &mut app, "Cancel");
+    }
+}
+
+#[test]
+fn x11_hover_and_right_click_distinguish_inheritance_from_an_explicit_override() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.);
+    app.run(&ctx, Command::Connect);
+    click_label(&ctx, &mut app, "X11");
+    let inherited = "Inherited from the system SSH configuration.";
+    for (choice, value, hint) in [
+        ("", None, inherited),
+        (
+            "No X display",
+            Some(false),
+            "X11 forwarding is off for this session.",
+        ),
+        (
+            "External X display",
+            Some(true),
+            "This session requests untrusted X11 forwarding.",
+        ),
+        ("reset", None, inherited),
+    ] {
+        let pos = in_dialog(&ctx, &mut app, "No X display").unwrap().center();
+        match choice {
+            "" => (),
+            "reset" => right_click(&ctx, &mut app, pos),
+            _ => click_label(&ctx, &mut app, choice),
+        }
+        let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+            panic!("missing draft")
+        };
+        assert_eq!(draft.options.forward_x11, value);
+        assert_eq!(
+            shows(&ctx, &mut app, "Session override"),
+            value == Some(false)
+        );
+        // egui suppresses tooltips immediately after a click.
+        for _ in 0..8 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        window_frame(
+            &ctx,
+            &mut app,
+            vec![Event::PointerMoved(pos + vec2(6., 0.))],
+        );
+        for _ in 0..10 {
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        let frame = window_frame(&ctx, &mut app, vec![]);
+        assert!(
+            frame.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Text(t) if t.galley.text().contains(hint)
+            )),
+            "{hint}"
+        );
+    }
+}
+
+#[test]
+fn undo_does_not_share_log_file_names_between_shell_and_ssh() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::Connect);
+    for local in [false, true] {
+        if local {
+            choose(&ctx, &mut app, "Shell");
+        }
+        choose(&ctx, &mut app, "Logging");
+        choose(&ctx, &mut app, "Log printable output");
+        let label = in_dialog(&ctx, &mut app, "Log file name:").unwrap();
+        window_click(&ctx, &mut app, label.left_center() + vec2(15., 26.));
+        assert!(TerminalApp::editing(&ctx));
+        if !local {
+            window_frame(
+                &ctx,
+                &mut app,
+                vec![press(Key::End), Event::Text(".ssh".into())],
+            );
+            for _ in 0..65 {
+                window_frame(&ctx, &mut app, vec![]);
+            }
+        } else {
+            undo(&ctx, &mut app);
+        }
+        let Some(Dialog::Server { form, draft, .. }) = &app.dialog else {
+            panic!("missing draft")
+        };
+        assert!(draft.options.terminal.logging.file.ends_with(".ssh"));
+        assert_eq!(
+            form.local_options.logging.file,
+            crate::LogOptions::default().file
+        );
     }
 }

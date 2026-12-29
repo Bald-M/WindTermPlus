@@ -18,6 +18,24 @@ pub(crate) fn connect(
     operation: &str,
     ctx: &egui::Context,
 ) -> (Session, Child, Server) {
+    connect_with_options(
+        root,
+        protocol,
+        trust_server,
+        operation,
+        ctx,
+        Default::default(),
+    )
+}
+
+fn connect_with_options(
+    root: &std::path::Path,
+    protocol: Protocol,
+    trust_server: bool,
+    operation: &str,
+    ctx: &egui::Context,
+    options: crate::SessionOptions,
+) -> (Session, Child, Server) {
     for key in ["host", "client"] {
         let status = Command::new("/usr/bin/ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-f"])
@@ -77,6 +95,7 @@ ForceCommand {operation}
     )
     .unwrap();
     let server = Server {
+        options: Box::new(options),
         host: "127.0.0.1".into(),
         port: port.to_string(),
         user: user.into(),
@@ -110,6 +129,52 @@ ForceCommand {operation}
         .spawn()
         .unwrap();
     (client, sshd, server)
+}
+
+#[test]
+#[ignore = "requires local OpenSSH server"]
+fn startup_command_runs_after_verified_ssh_login_only() {
+    for trusted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let options = crate::SessionOptions {
+            startup_command: "printf 'WTP-STARTED'; exit 0".into(),
+            ..Default::default()
+        };
+        // The one-shot server accepts only the literal test command.
+        let expected = options.remote_command().unwrap();
+        fs::write(root.join("expected"), expected).unwrap();
+        let operation = format!(
+            r#"test -t 0 && test "$SSH_ORIGINAL_COMMAND" = "$(/bin/cat '{}/expected')" && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND""#,
+            root.display()
+        );
+        let start = Instant::now();
+        let (mut session, mut child, _) = connect_with_options(
+            root,
+            Protocol::Ssh,
+            trusted,
+            &operation,
+            &egui::Context::default(),
+            options,
+        );
+        while !session.exited() && start.elapsed() < Duration::from_secs(10) {
+            session.update_test();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        session.update_test();
+        assert!(session.exited());
+        assert_eq!(
+            session.text().matches("WTP-STARTED").count(),
+            usize::from(trusted)
+        );
+        if trusted {
+            assert!(start.elapsed() >= Duration::from_secs(1));
+        } else {
+            assert!(session.text().contains("Host key verification failed"));
+        }
+    }
 }
 
 fn run(protocol: Protocol, trust_server: bool) {

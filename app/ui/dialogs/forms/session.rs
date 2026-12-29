@@ -271,6 +271,7 @@ pub(in crate::ui::dialogs) fn connection(
                 draft
             };
             let local = form.local();
+            let editable = local || form.remote();
             let opts = if local {
                 &mut form.local_options
             } else {
@@ -284,7 +285,10 @@ pub(in crate::ui::dialogs) fn connection(
                 Mode => terminal::mode(body, opts),
                 Keyboard => terminal::keyboard(body, opts),
                 Security => terminal::security(body),
-                Logging => terminal::logging(body),
+                Logging => {
+                    body.session_fields(&mut form.visited_fields, local);
+                    terminal::logging(body, opts)
+                }
                 Window => terminal::window(body, opts, form.scrollback, form.cursor),
                 Selection => terminal::selection(body, opts),
                 Connection if local => general::process(body, form, defaults, bottom.max(330.)),
@@ -302,11 +306,32 @@ pub(in crate::ui::dialogs) fn connection(
                         Hashes => 2,
                         _ => 3,
                     };
-                    transport::order(body, page, &mut form.selected_algorithm[slot], height)
+                    transport::order(
+                        body,
+                        page,
+                        &mut form.selected_algorithm[slot],
+                        &mut draft.options.display_order[slot],
+                        height,
+                    )
                 }
                 Sftp => transport::sftp(body, draft),
-                X11 => transport::x11(body),
-                Modem => transport::modem(body, &mut form.modem, bottom.max(330.)),
+                X11 => {
+                    body.session_fields(&mut form.visited_fields, local);
+                    transport::x11(body, &mut draft.options)
+                }
+                Modem => {
+                    body.session_fields(&mut form.visited_fields, local);
+                    if form.page != Modem && editable && opts.modem.remember {
+                        form.modem = opts.modem.protocol as usize;
+                    }
+                    transport::modem(
+                        body,
+                        &mut form.modem,
+                        bottom.max(330.),
+                        &mut opts.modem,
+                        editable,
+                    )
+                }
                 Transport => (),
                 _ => unreachable!(),
             }

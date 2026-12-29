@@ -1,7 +1,7 @@
 use crate::{
     connection::{Shell, Target, expand_home},
     layout::{Axis, Node},
-    session::{Session, size},
+    session::{Session, log::Writers, size},
     settings::{NextTab, Settings},
 };
 use eframe::egui;
@@ -29,6 +29,7 @@ impl Pane {
         cfg: &Settings,
         ctx: &egui::Context,
         integration: Option<&Path>,
+        writers: &mut Writers,
     ) -> Self {
         let session = target.launch().and_then(|mut cmd| {
             if let Some(dir) = integration
@@ -38,7 +39,7 @@ impl Pane {
             {
                 crate::session::integration::prepare(&mut cmd, dir);
             }
-            Session::spawn(cmd, size(96, 28), cfg, ctx)
+            Session::spawn_named(cmd, size(96, 28), cfg, ctx, &target.name(), writers)
         });
         Self {
             target,
@@ -91,6 +92,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Workspace {
+    pub(crate) log_writers: Writers,
     pub tabs: Vec<Tab>,
     pub focused: Group,
     selected: [Option<usize>; 2],
@@ -156,7 +158,13 @@ impl Workspace {
     ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
-        let mut pane = Pane::new(target, cfg, ctx, self.integration.as_deref());
+        let mut pane = Pane::new(
+            target,
+            cfg,
+            ctx,
+            self.integration.as_deref(),
+            &mut self.log_writers,
+        );
         // A split starts a tab group of its own, whose names start afresh.
         if axis.is_none() {
             let name = pane.target.name();

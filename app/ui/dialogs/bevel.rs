@@ -21,6 +21,8 @@ impl Style {
         }
     }
 
+    // Keep the native RGB values. The display profile applies to the
+    // entire window, including the default button on a saved session.
     fn edge(self, dark: bool) -> Color32 {
         match self {
             Self::Default | Self::DefaultHover | Self::Pressed => Color32::from_rgb(90, 158, 230),
@@ -45,7 +47,7 @@ impl Style {
         let lifted = self == Self::DefaultHover;
         match (dark, primary) {
             (true, _) if lifted => {
-                Color32::from_rgb(ramp(54.72, 46.13), ramp(60.78, 51.27), ramp(68.07, 57.41))
+                Color32::from_rgb(ramp(54.72, 46.13), ramp(60.78, 51.27), ramp(68.1, 57.41))
             }
             (false, _) if lifted => Color32::from_rgb(
                 ramp(252.296, 233.465),
@@ -235,6 +237,13 @@ pub(super) fn label(ui: &Ui, rect: Rect, label: &str, ink: Color32, style: Style
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovered_default_keeps_the_blue_highlight_distinct_from_the_next_row() {
+        let image = surface(Style::Default.hovered(), 48, true);
+        assert_eq!(image[(12, 2)], Color32::from_rgb(79, 84, 91));
+        assert_eq!(image[(12, 3)], Color32::from_rgb(79, 84, 90));
+    }
 
     #[test]
     fn accent_and_inner_highlight_follow_the_vertical_ramp() {

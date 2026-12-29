@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>WindTermPlus · 逐像素对照</title>
+<style>
+:root { color-scheme: dark; font: 14px/1.55 system-ui, sans-serif; background:#15171b; color:#e6e8eb; --line:#353940; --muted:#a4aebb; --accent:#7fcac9 }
+* { box-sizing:border-box } body { margin:0 auto; max-width:1900px; padding:20px 28px }
+header,nav,.row { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+header { justify-content:space-between; padding-bottom:15px } h1,h2,p { margin:0 } h1 { font-size:19px } h2 { font-size:16px; overflow-wrap:anywhere }
+b { color:var(--accent) } output, .stats { font-variant-numeric:tabular-nums }
+p, output, summary, .stats { color:var(--muted) } details { margin:12px 0 } summary { cursor:pointer }
+select,button,input { font:inherit; min-height:34px; max-width:100%; background:#24282e; color:inherit; border:1px solid #464e58; border-radius:5px; padding:5px 10px }
+button, select { cursor:pointer } button:hover,select:hover,input:focus { border-color:var(--accent) }
+nav { border-block:1px solid var(--line); padding-block:14px; margin:12px 0 17px }
+#list { flex:1 1 480px; min-width:0 } #search { flex:1 1 190px; min-width:0 }
+section, .row { margin:12px 0 } .row { justify-content:space-between }
+#stage { border:1px solid var(--line); border-radius:6px; overflow:auto; max-height:72vh; background:#0d0f12; display:flex; align-items:flex-start; gap:12px; padding:12px }
+figure { flex:none; margin:0 } figcaption { color:#bfc5cc; margin-bottom:7px }
+canvas { display:block; image-rendering:pixelated } [hidden] { display:none !important }
+#readout { display:block; font-family:ui-monospace,monospace; margin-top:8px; min-height:22px }
+#notice { margin-top:6px; color:#e0bc8d } #metrics { margin-top:4px }
+@media(max-width:760px){body{padding:12px}nav{gap:6px}#stage{padding:6px;gap:6px}}
+</style>
+<header>
+  <h1>WindTermPlus <b> / </b> 逐像素对照</h1>
+  <button id="export">导出当前列表 CSV</button>
+</header>
+<div id="summary" class="stats"></div>
+<details><summary>统计范围与读图方式</summary>
+  <p>整图计算所有未遮盖的 RGB 像素。去边只计算保留下来的像素。路径遮盖、边缘和角部重叠时只减一次。任一通道相差 1 级就计入差异。多个裁片可能重叠，因此总比例只描述这组样本。未计入的画面可单独查看。</p>
+  <p>差异图中黑色表示相同，蓝灰色表示未参与比较，其他颜色为各通道绝对差放大 16 倍。移动指针可查看原始数值。图像尺寸和排除范围均使用物理像素。平均误差按三个通道计算。</p>
+</details>
+<nav aria-label="查找样本">
+  <select id="group" aria-label="分组"><option value="">全部分组</option></select>
+  <select id="filter" aria-label="结果"><option value="">全部结果</option><option value="same">整图一致</option><option value="edge">仅边缘差异</option><option value="diff">内部仍有差异</option><option value="omit">未计入</option></select>
+  <input id="search" type="search" placeholder="编号、名称、主题或说明" aria-label="搜索画面">
+  <select id="list" aria-label="画面"></select>
+  <button id="prev" aria-label="上一组">←</button><button id="next" aria-label="下一组">→</button>
+</nav>
+<output id="counter"></output>
+<section id="detail">
+  <div class="row">
+    <h2 id="title"></h2>
+    <div>
+      <select id="mode" aria-label="显示"><option value="all">并排对照</option><option value="0">原版</option><option value="1">当前</option><option value="2">差异</option></select>
+      <select id="region" aria-label="统计方式"><option value="raw">整图</option><option value="inside">去边</option></select>
+      <select id="zoom" aria-label="缩放"><option value="0">适应宽度</option><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option><option value="8">800%</option></select>
+    </div>
+  </div>
+  <p id="metrics"></p><p id="notice"></p>
+  <output id="readout" aria-live="polite"></output>
+  <div id="stage">
+    <figure><figcaption>WindTerm 原版</figcaption><canvas></canvas></figure>
+    <figure><figcaption>WindTermPlus 当前</figcaption><canvas></canvas></figure>
+    <figure><figcaption>像素差异 ×16</figcaption><canvas></canvas></figure>
+  </div>
+</section>
+<!-- CAPTURES -->
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const {frames, summary} = JSON.parse(el('meta').textContent);
+const panels = Array.from(document.querySelectorAll('canvas'));
+const fmt = n => n.toLocaleString('en-US');
+const ratio = s => s.pixels ? (100 - 100 * s.diff / s.pixels).toFixed(5) + '%' : '无样本';
+const status = f => !f.valid ? 'omit' : f.raw.diff === 0 ? 'same' : f.inside.diff === 0 ? 'edge' : 'diff';
+const title = f => '#' + f.id + '  ' + [f.group, f.name, f.theme, f.scale + '×'].filter(Boolean).join(' · ');
+const headline = (label, v) => label + '一致 ' + fmt(v.exact) + ' 组，相同像素占 ' + ratio(v)
+   + '（差异 ' + fmt(v.diff) + ' / ' + fmt(v.pixels) + '）';
+el('summary').textContent = '有效 ' + fmt(summary.count) + ' 组，未计入 ' + summary.excluded + ' 组　│　'
+   + headline('整图', summary.raw) + '　│　' + headline('去边', summary.inside);
+for (const name of new Set(frames.map(f => f.group))) el('group').add(new Option(name, name));
+let selection = [], version = 0, current, data;
+function filter(keep) {
+  const q = el('search').value.trim().toLowerCase();
+  selection = frames.filter(f => (!el('group').value || f.group === el('group').value)
+    && (!el('filter').value || status(f) === el('filter').value)
+    && (title(f) + ' ' + f.note).toLowerCase().includes(q));
+  el('list').replaceChildren(...selection.map(f => new Option(title(f), f.id)));
+  if (selection.some(f => f.id === keep)) el('list').value = keep;
+  for (const id of ['export','prev','next','list']) el(id).disabled = !selection.length;
+  render();
+}
+function layout() {
+  if (!current) return;
+  const mode = el('mode').value, stage = el('stage');
+  const available = stage.clientWidth - parseFloat(getComputedStyle(stage).paddingLeft) * 2;
+  const width = mode === 'all' ? (available - 2 * parseFloat(getComputedStyle(stage).gap)) / 3 : available;
+  panels.forEach((c, i) => {
+    c.parentElement.hidden = mode !== 'all' && Number(mode) !== i;
+    c.style.width = (Number(el('zoom').value) * current.w || Math.min(width, current.w * 4)) + 'px';
+  });
+}
+function excluded(x, y) {
+  const {w,h,rim:[top,side,corner],hide} = current;
+  if (hide.some(([l,t,a,b]) => x >= l && x < l+a && y >= t && y < t+b)) return true;
+  return el('region').value === 'inside' && (y < top || y >= h-side || x < side || x >= w-side
+    || ((x < corner || x >= w-corner) && (y < corner || y >= h-corner)));
+}
+function compare() {
+  if (!current || !data) return;
+  const {w,h,raw,inside,rim,hide} = current;
+  const v = current[el('region').value];
+  el('metrics').textContent = [w + ' × ' + h, '整图 ' + ratio(raw), '去边 ' + ratio(inside),
+    '差异 ' + fmt(v.diff) + ' / ' + fmt(v.pixels), '通道最大差 ' + v.max, '平均误差 ' + v.mae.toFixed(6),
+    '去边（上、侧底、角）' + rim.join(' / '), '隐私遮盖 ' + fmt(w*h-raw.pixels)].join('　');
+  const ctx = panels[2].getContext('2d'), out = ctx.createImageData(w,h);
+  const [left,right] = data;
+  const interior = el('region').value === 'inside';
+  const [top,side,corner] = rim;
+  for (let y = 0, p = 0; y < h; ++y) {
+    const cut = interior && (y < top || y >= h-side);
+    const border = interior ? Math.max(side, y < corner || y >= h-corner ? corner : 0) : 0;
+    for (let x = 0; x < w; ++x, p+=4) {
+      if (cut || x < border || x >= w-border || (hide.length && excluded(x,y))) {
+        out.data[p]=55; out.data[p+1]=62; out.data[p+2]=71;
+      } else {
+        for (let j=p; j<p+3; ++j) out.data[j] = 16 * Math.abs(left[j] - right[j]);
+      }
+      out.data[p+3]=255;
+    }
+  }
+  ctx.putImageData(out,0,0);
+}
+async function render() {
+  const token = ++version;
+  data = null;
+  current = selection[el('list').selectedIndex];
+  el('counter').textContent = current ? '第 ' + (el('list').selectedIndex+1) + ' / ' + selection.length + ' 组' : '没有匹配的画面';
+  el('detail').hidden = !current;
+  if (!current) return;
+  const f = current;
+  el('title').textContent = title(f);
+  el('notice').textContent = (f.valid ? '' : '未计入汇总。') + f.note;
+  el('readout').textContent = '正在读取图像…';
+  el('metrics').textContent = '';
+  for (const c of panels) { c.width=f.w; c.height=f.h; }
+  layout();
+  try {
+    const images = await Promise.all([f.a,f.b].map(async id => {
+      const picture = new Image();
+      picture.src = 'data:image/webp;base64,' + el('i'+id).textContent;
+      await picture.decode();
+      return picture;
+    }));
+    if (version !== token) return;
+    data = images.map((img,i) => {
+      const ctx = panels[i].getContext('2d', {willReadFrequently:true});
+      ctx.drawImage(img,0,0);
+      return ctx.getImageData(0,0,f.w,f.h).data;
+    });
+    compare();
+    el('readout').textContent = '移动指针查看每个像素的 RGB 值';
+  } catch (error) {
+    if (version === token) el('readout').textContent = '图像读取失败 ' + error;
+  }
+}
+for (const c of panels) c.onpointermove = event => {
+  if (!current || !data) return;
+  const rect = c.getBoundingClientRect();
+  const x=Math.floor((event.clientX-rect.x)*c.width/rect.width), y=Math.floor((event.clientY-rect.y)*c.height/rect.height);
+  const p = (y*c.width+x)*4;
+  el('readout').textContent = '('+x+', '+y+')　' + (excluded(x,y) ? '不参与比较' :
+    '原版 ' + data[0].slice(p,p+3) + '　当前 ' + data[1].slice(p,p+3));
+};
+for (const id of ['group','filter','search']) el(id).oninput = () => filter(current?.id);
+el('list').onchange = render;
+el('prev').onclick = () => move(-1);
+el('next').onclick = () => move(1);
+function move(step) {
+  el('list').selectedIndex = (el('list').selectedIndex + step + selection.length) % selection.length;
+  render();
+}
+window.onresize = el('zoom').onchange = el('mode').onchange = layout;
+el('region').onchange = compare;
+el('export').onclick = () => {
+  const records = [['编号','分组','名称','主题','倍率','计入','整图像素','整图差异','整图最大通道差','整图平均误差','去边像素','去边差异','去边最大通道差','去边平均误差','说明']];
+  for (const f of selection) records.push([f.id,f.group,f.name,f.theme,f.scale,f.valid,
+    f.raw.pixels,f.raw.diff,f.raw.max,f.raw.mae,f.inside.pixels,f.inside.diff,f.inside.max,f.inside.mae,f.note]);
+  const quote = v => '"' + String(v).replace(/^([=+@\-\t\r])/, "'$1").replaceAll('"','""') + '"';
+  const csv = records.map(row => row.map(quote).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+  link.download = 'WindTermPlus-compare.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+filter(Number(location.hash.slice(1)));
+</script>
+</html>

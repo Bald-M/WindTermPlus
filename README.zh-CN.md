@@ -35,6 +35,7 @@ open dist/WindTermPlus.app
 - 界面默认使用英文。按 `⌘,`，选择 **Appearance → Language → 简体中文 → Apply**，当前窗口和 macOS 应用菜单会立即切换。选择「外观 → 语言 → English → 应用设置」可切回英文。
 - 在会话树右键选择 **Property**，打开 **SSH → Authentication** 设置认证方式和身份文件路径。**Session → Preferences → Default Session Settings...** 修改新会话使用的默认值。
 - 连接使用系统 OpenSSH。应用保存偏好设置和明确选择保存的连接参数。命令历史默认只留在内存，可选本机明文保存。密码和密钥口令由系统客户端在终端中询问。
+- 会话日志默认关闭。可在 **终端 → 日志** 选择记录可打印输出或原始输出。日志和已保存的 SSH 启动命令均为明文，可能包含敏感信息。[会话设置](docs/terminal.md#高级设置)
 - API Key 保存在 macOS 钥匙串。请求直接发往所配置的服务，默认只含输入的文字、操作系统和 Shell 名称，以及会话是本地还是 SSH。
 
 当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。

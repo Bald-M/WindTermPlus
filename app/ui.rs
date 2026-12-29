@@ -873,6 +873,10 @@ impl TerminalApp {
 }
 
 impl eframe::App for TerminalApp {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.desk.log_writers.finish();
+    }
+
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         self.click_input.clear();
         #[cfg(target_os = "macos")]
@@ -902,13 +906,24 @@ impl eframe::App for TerminalApp {
         let p = Palette::new(ctx.style().visuals.dark_mode);
         let terminal = p.terminal(self.theme());
         let active = self.desk.active_id();
+        let mut log_errors = Vec::new();
         for (&id, pane) in &mut self.desk.panes {
             if let Ok(s) = &mut pane.session {
                 s.poll(|n| terminal.rgb(n));
+                if let Some(error) = s.take_log_error() {
+                    log_errors.push(format!(
+                        "{} · {}",
+                        pane.target.name(),
+                        error.text(self.cfg.language)
+                    ));
+                }
                 // The first prompt of a new session is not news.
                 let news = s.take_output() && s.started.elapsed().as_secs() >= 2;
                 pane.unread = active != Some(id) && (pane.unread || news);
             }
+        }
+        if !log_errors.is_empty() {
+            self.notify(log_errors.join(" · "));
         }
         self.update_focus(ctx);
         self.suggest(ctx);

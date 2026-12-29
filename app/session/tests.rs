@@ -493,3 +493,26 @@ fn windows_prompts_are_recognized_in_the_command_history() {
     let commands: Vec<_> = s.commands().into_iter().map(|c| c.1).collect();
     assert_eq!(commands, ["dir /b", "gci", "..."]);
 }
+
+#[test]
+fn session_log_captures_output_before_internal_cursor_queries_and_excludes_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("capture.log");
+    let profile: crate::TerminalOptions = serde_json::from_value(serde_json::json!({
+        "logging":{"mode":"All","file":file}
+    }))
+    .unwrap();
+    let mut session = profiled_shell(
+        r#"stty -echo; printf '\033]133;A\007ready'; read -r input; printf 'received'"#,
+        profile,
+    );
+    wait(&mut session, |s| s.text().contains("ready"));
+    session.input(b"private input\r".to_vec());
+    wait(&mut session, |s| s.exited());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !std::fs::read(&file).is_ok_and(|v| v.ends_with(b"received")) && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read(file).unwrap(), b"\x1b]133;A\x07readyreceived");
+}

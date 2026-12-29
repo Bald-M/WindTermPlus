@@ -4,6 +4,7 @@ mod input;
 mod language;
 mod layout;
 pub use language::Language;
+pub use session::log::{LogExisting, LogMode, LogOptions};
 mod monitor;
 mod session;
 mod settings;
@@ -13,7 +14,8 @@ mod workspace;
 
 pub use ai::{AiSettings, Service};
 pub use connection::{
-    KeyAction, Protocol, Server, SessionIcon, SessionOptions, Shell, TerminalOptions,
+    KeyAction, ModemOptions, ModemProtocol, Protocol, Server, SessionIcon, SessionOptions, Shell,
+    TerminalOptions,
 };
 pub use settings::{
     Cursor, Elide, Interface, MarkerStyle, NextTab, RightClick, SearchEngine, SessionDefaults,

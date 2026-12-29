@@ -219,57 +219,98 @@ pub(super) fn security(s: &mut Sheet<'_>) {
     }
 }
 
-pub(super) fn logging(s: &mut Sheet<'_>) {
+pub(super) fn logging(s: &mut Sheet<'_>, opts: &mut TerminalOptions) {
+    use crate::{LogExisting, LogMode};
+    let log = &mut opts.logging;
     let l = s.lang;
     let note = l.pick(
-        "Terminal output is kept in memory only. No logs are written.",
-        "终端内容仅保留在内存中，不写入日志。",
+        "Only terminal output is recorded. It may include echoed input or sensitive data. Raw logs also contain control sequences.",
+        "仅记录终端输出，其中可能包含回显的输入和敏感信息。原始日志还包含控制序列。",
     );
     s.caption(0., 17., l.pick("Log types:", "日志类型:"));
-    for (i, name) in [
-        l.pick("Log &nothing", "不记录"),
-        l.pick("Log &printable output", "记录可打印输出"),
-        l.pick("Log &all session output", "记录所有会话输出"),
+    for (i, (name, mode)) in [
+        (l.pick("Log &nothing", "不记录"), LogMode::Off),
+        (
+            l.pick("Log &printable output", "记录可打印输出"),
+            LogMode::Printable,
+        ),
+        (
+            l.pick("Log &all session output", "记录所有会话输出"),
+            LogMode::All,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
-        s.locked_radio(
-            s.row(0., 31. + i as f32 * 30., s.width()),
-            name,
-            i == 0,
-            note,
-        );
-    }
-    s.caption(0., 129., l.pick("Log options:", "日志选项:"));
-    for (y, name) in [
-        (143., l.pick("&Overwrite log file", "覆盖日志文件")),
-        (173., l.pick("&Append log file", "追加日志文件")),
-    ] {
-        s.radio(s.row(0., y, s.width()), name, false, false);
-    }
-    s.caption(0., 211., l.pick("Log &file name:", "日志文件名:"));
-    s.display_path(
-        s.row(0., 225., s.width()),
-        "%n_%Y-%m-%d_%H-%M-%S.log",
-        true,
-        note,
-    );
-    for (y, name, val) in [
-        (255., l.pick("Log &maximum size:", "日志最大大小:"), "∞"),
-        (
-            285.,
-            l.pick("Log &content pattern:", "日志内容格式:"),
-            "[%Y-%m-%d %H:%M:%S] %v",
-        ),
-    ] {
-        s.caption(0., y + 12., name);
-        let r = s.row(150., y, s.width() - 150.);
-        s.readout(r, val, false);
-        if y == 255. {
-            s.arrows(r);
+        let r = s.row(0., 31. + i as f32 * 30., s.width());
+        if s.radio(r, name, log.mode == mode, true) {
+            log.mode = mode;
         }
         s.explain(r, note);
+    }
+    let active = log.mode != LogMode::Off;
+    s.caption(0., 129., l.pick("Log options:", "日志选项:"));
+    for (y, name, action) in [
+        (
+            143.,
+            l.pick("&Overwrite log file", "覆盖日志文件"),
+            LogExisting::Overwrite,
+        ),
+        (
+            173.,
+            l.pick("&Append log file", "追加日志文件"),
+            LogExisting::Append,
+        ),
+    ] {
+        let r = s.row(0., y, s.width());
+        if s.radio(r, name, active && log.existing == action, active) {
+            log.existing = action;
+        }
+        if active && s.ui.rect_contains_pointer(r) && s.ui.input(|i| i.pointer.secondary_clicked())
+        {
+            log.existing = LogExisting::Create;
+        }
+        s.explain(r, l.pick(
+            "Overwrite erases the existing file on first output. Right-click to require a new file.",
+            "覆盖模式会在首次写入时清空已有文件。右键可恢复仅创建新文件。",
+        ));
+    }
+    s.caption(0., 211., l.pick("Log &file name:", "日志文件名:"));
+    let file = s.row(0., 225., s.width());
+    if active {
+        s.output_path(file, &mut log.file).on_hover_text(l.pick(
+            "Use an absolute path or a filename under ~/WindTermPlus/logs. %n inserts the session name.",
+            "请填写绝对路径或 ~/WindTermPlus/logs 下的文件名。%n 表示会话名。",
+        ));
+    } else {
+        s.display_path(file, &log.file, true, note);
+    }
+    s.caption(0., 267., l.pick("Log &maximum size:", "日志最大大小:"));
+    let size = s.row(150., 255., s.width() - 150.);
+    if active {
+        s.spin_or(size, &mut log.max_mib, 0..=u16::MAX, " MiB", "∞");
+    } else {
+        s.readout(size, "∞", false);
+        s.arrows(size);
+        s.explain(size, note);
+    }
+    s.caption(0., 297., l.pick("Log &content pattern:", "日志内容格式:"));
+    let pattern = s.row(150., 285., s.width() - 150.);
+    if log.mode == LogMode::Printable {
+        s.edit(pattern, &mut log.pattern, "", false)
+            .on_hover_text(l.pick(
+                "Use %v once for the line text. Use %% for a literal percent sign.",
+                "使用一个 %v 表示该行正文。%% 表示百分号。",
+            ));
+    } else {
+        s.readout(pattern, &log.pattern, false);
+        s.explain(
+            pattern,
+            l.pick(
+                "Only printable logs use this pattern.",
+                "此格式仅用于可打印输出。",
+            ),
+        );
     }
 }
 

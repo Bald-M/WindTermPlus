@@ -1,6 +1,8 @@
 mod options;
 use crate::language::UiError;
-pub use options::{KeyAction, Platform, SessionIcon, SessionOptions, TerminalOptions};
+pub use options::{
+    KeyAction, ModemOptions, ModemProtocol, Platform, SessionIcon, SessionOptions, TerminalOptions,
+};
 use serde::{Deserialize, Serialize};
 use std::{env, net::Ipv6Addr, path::PathBuf};
 
@@ -165,7 +167,16 @@ impl Server {
             destination = format!("{}@{destination}", self.user);
         }
         // Pass a literal argv to the system client, never an interpolated shell command.
+        let command = if protocol == Protocol::Ssh {
+            self.options.remote_command()
+        } else {
+            None
+        };
+        if command.is_some() {
+            args.push("-t".into());
+        }
         args.extend(["--".into(), destination]);
+        args.extend(command);
         Ok(args)
     }
 }
@@ -417,7 +428,16 @@ impl Target {
                 program: protocol.program(),
                 args: server.client_args(*protocol)?,
                 cwd: home(),
-                env: Vec::new(),
+                env: match (
+                    *protocol,
+                    server.options.forward_x11,
+                    server.options.x11_display.trim(),
+                ) {
+                    (Protocol::Ssh, Some(true), value) if !value.is_empty() => {
+                        vec![("DISPLAY".into(), value.into())]
+                    }
+                    _ => Vec::new(),
+                },
             }),
         }
     }

@@ -1,7 +1,9 @@
 //! Rounded, titleless sheets and the session window share a continuous
 //! outer curve, including where a protocol tab meets the window edge.
+mod frame;
 use super::SessionEdit;
 use eframe::egui::{self, Color32, ColorImage, Rect, Shape, Ui, pos2};
+use frame::Frame;
 
 const RADIUS: f32 = 12.;
 
@@ -59,7 +61,6 @@ enum Edge {
     Open,
     Square,
     Plain,
-    Title,
     Grip,
     Outlined,
 }
@@ -98,8 +99,6 @@ fn corner(side: usize, fill: Color32, edge: Edge, right: bool, bottom: bool) -> 
         let (x, y) = (i % side, i / side);
         let ink = if outlined && (x == 0 || y == 0) {
             rim
-        } else if edge == Edge::Title {
-            title_gloss(fill, side, x, y)
         } else if edge == Edge::Grip {
             grip_dot(fill, x * 12 / side, y * 12 / side)
         } else {
@@ -208,15 +207,18 @@ pub(super) fn shadow(ui: &Ui, rect: Rect, style: Style) -> Shape {
     } else {
         2
     };
-    let id = egui::Id::new(("panel-shadow", kind, scale));
+    let frame = (style == Style::Window).then(|| Frame::from_ui(ui));
+    let id = egui::Id::new(("panel-shadow", kind, scale, frame));
     let texture = ui
         .data(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
-            let handle = ui.ctx().load_texture(
-                "panel shadow",
-                kind.image(scale),
-                egui::TextureOptions::LINEAR,
-            );
+            let mut image = kind.image(scale);
+            if let Some(frame) = frame {
+                frame.corners(&mut image, SPREAD as usize * scale);
+            }
+            let handle = ui
+                .ctx()
+                .load_texture("panel shadow", image, egui::TextureOptions::LINEAR);
             ui.data_mut(|d| d.insert_temp(id, handle.clone()));
             handle
         });
@@ -254,41 +256,6 @@ pub(super) fn shadow(ui: &Ui, rect: Rect, style: Style) -> Shape {
     Shape::mesh(mesh)
 }
 
-fn title_gloss(fill: Color32, side: usize, x: usize, y: usize) -> Color32 {
-    if side == 12 && fill == INACTIVE_TITLE[0] {
-        return if y == 0 { INACTIVE_LINE } else { fill };
-    }
-    if side == 12 {
-        return match (x, y) {
-            (_, 0) => Color32::from_rgb(244, 245, 243),
-            (6, 1) => Color32::from_rgb(242, 242, 240),
-            (4, 2) => Color32::from_rgb(241, 242, 240),
-            _ => fill,
-        };
-    }
-    const GLOSS: &[u8; 24 * 24] = include_bytes!("../../../assets/ui/gloss-24.a8");
-    fill.blend(Color32::from_white_alpha(GLOSS[y * side + x]))
-}
-
-// An inactive title bar is opaque. Its two display scales differ by a level.
-const INACTIVE_TITLE: [Color32; 2] = [
-    Color32::from_rgb(232, 231, 230),
-    Color32::from_rgb(231, 230, 230),
-];
-const INACTIVE_LINE: Color32 = Color32::from_rgb(237, 237, 236);
-
-fn title_fill(small: bool, focused: bool) -> Color32 {
-    if !focused {
-        INACTIVE_TITLE[usize::from(!small)]
-    } else if small {
-        Color32::from_rgb(240, 241, 239)
-    } else {
-        Color32::from_rgb(240, 240, 238)
-    }
-}
-
-const TITLE_TINT: Color32 = Color32::from_rgb(239, 241, 239);
-
 // The compositor draws the title in translucent black on a half-float
 // surface. Quantize in that space before storing the final 8-bit color.
 #[cfg(target_os = "macos")]
@@ -301,7 +268,12 @@ pub(super) fn title_image(
     use crate::ui::core_text::window_title;
     use half::f16;
     let mut image = window_title(label, scale, false)?;
-    let fill = title_fill(scale == 1, focused);
+    let frame = Frame {
+        scale,
+        dark,
+        active: focused,
+    };
+    let fill = frame.title();
     if !focused {
         // Two faint strikes overlap: one with white and one with black ink.
         let light = window_title(label, scale, true)?;
@@ -323,19 +295,14 @@ pub(super) fn title_image(
     let width = image.width();
     for (row, line) in image.pixels.chunks_mut(width).enumerate() {
         let bg = if scale == 1 && row < 12 {
-            TITLE_TINT
+            frame.tint()
         } else {
             fill
         };
         for pixel in line.iter_mut().filter(|p| p.a() != 0) {
             let a = f32::from(pixel.a());
-            // The 70% title ink rounds upward except for the light 1x
-            // material. Use the non-dithered strike for stable output.
-            let opacity = if scale == 1 && !dark {
-                ((a * 179. + 1.) / 255.).floor()
-            } else {
-                (a * 179. / 255.).ceil()
-            };
+            // Both themes round the 70% ink upward before tinting.
+            let opacity = (a * 179. / 255.).ceil();
             let factor = f16::ONE - f16::from_f32(opacity / 255.);
             let channel = |v: u8| {
                 let value = f16::from_f32(f32::from(v) / 255.) * factor;
@@ -350,28 +317,25 @@ pub(super) fn title_image(
 // The new-session window has a system title bar above the protocol tabs.
 // Keep the top highlight clipped to the same curve as the sheet.
 pub(super) fn title_bar(ui: &Ui, rect: Rect) {
-    let small = ui.ctx().pixels_per_point() <= 1.;
-    let focused = ui.input(|i| i.focused);
-    let fill = title_fill(small, focused);
+    let frame = Frame::from_ui(ui);
+    let fill = frame.title();
     let split = rect.top() + RADIUS;
     let painter = ui.painter();
     painter.add(strip(
         ui,
         rect.with_max_y(split),
         fill,
-        [Edge::Title; 2],
+        [Edge::Open; 2],
         false,
     ));
     painter.rect_filled(rect.with_min_y(split), 0., fill);
     let line = rect
         .shrink2(egui::vec2(RADIUS, 0.))
         .with_max_y(rect.top() + 1.);
-    if small && !focused {
-        painter.rect_filled(line, 0., INACTIVE_LINE);
-    } else if small && rect.width() > 144. {
+    if frame.scale == 1 && frame.active && rect.width() > 144. {
         // At 1x the tinted band curves around the title's lower inset.
         let band = rect.shrink2(egui::vec2(48., 0.));
-        painter.rect_filled(band, 0., TITLE_TINT);
+        painter.rect_filled(band, 0., frame.tint());
         let inset = rect.shrink2(egui::vec2(64., 0.));
         let mut y = split;
         for x in [8., 6., 5., 4., 3., 2., 1., 1.] {
@@ -380,30 +344,8 @@ pub(super) fn title_bar(ui: &Ui, rect: Rect) {
             y += 1.;
         }
         painter.rect_filled(inset.with_min_y(y), 0., fill);
-        painter.rect_filled(line, 0., Color32::from_rgb(244, 245, 243));
-        painter.rect_filled(
-            line.shrink2(egui::vec2(36., 0.)),
-            0.,
-            Color32::from_rgb(243, 245, 243),
-        );
-        // Slightly cooler bands at each end of the one-pixel highlight.
-        for (offset, red) in [(19., 244), (70., 243)] {
-            for x in [rect.left() + offset, rect.right() - offset - 13.] {
-                let band = line.with_min_x(x).with_max_x(x + 13.);
-                painter.rect_filled(band, 0., Color32::from_rgb(red, 244, 243));
-            }
-        }
-    } else {
+    } else if frame.scale == 2 {
         painter.rect_filled(line, 0., fill.blend(Color32::from_white_alpha(64)));
-        painter.rect_filled(
-            line.with_max_y(rect.top() + 0.5),
-            0.,
-            if focused {
-                Color32::from_rgb(248, 248, 247)
-            } else {
-                Color32::from_gray(244)
-            },
-        );
     }
 }
 
@@ -467,14 +409,18 @@ fn strip(ui: &Ui, rect: Rect, fill: Color32, edges: [Edge; 2], bottom: bool) -> 
 // A header owns its top corners. Don't composite a second copy of the
 // frame underneath the translucent boundary.
 pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Shape {
-    let edge = style.edge(ui);
+    let edge = if style == Style::Window {
+        Edge::Open
+    } else {
+        style.edge(ui)
+    };
     let top = if matches!(style, Style::Preferences | Style::Nested) {
         edge
     } else {
         Edge::Open
     };
     let lower_right = match (ui.visuals().dark_mode, style) {
-        (false, Style::Window | Style::Preferences) => Edge::Grip,
+        (false, Style::Preferences) => Edge::Grip,
         _ => edge,
     };
     Shape::Vec(vec![
@@ -626,6 +572,10 @@ fn rim_texture(ui: &Ui) -> egui::TextureHandle {
     handle
 }
 
+pub(super) fn window_rim(ui: &Ui, rect: Rect) {
+    Frame::from_ui(ui).rim(ui, rect);
+}
+
 pub(super) fn rim(ui: &Ui, rect: Rect) {
     let texture = rim_texture(ui);
     let h = rect.shrink2(egui::vec2(RADIUS, 0.));
@@ -653,12 +603,17 @@ mod tests {
 
     #[test]
     fn title_highlight_follows_the_continuous_top_edge() {
-        let fill = Color32::from_rgb(240, 240, 238);
-        let cap = corner(24, fill, Edge::Title, false, false);
-        assert_eq!(cap[(0, 0)], Color32::TRANSPARENT);
-        assert_eq!(cap[(15, 1)], Color32::from_rgb(248, 248, 247));
-        assert_eq!(cap[(6, 6)], Color32::from_rgb(246, 246, 244));
-        assert_eq!(cap[(18, 10)], fill);
+        let frame = Frame {
+            scale: 2,
+            dark: true,
+            active: true,
+        };
+        let mut cap = ColorImage::filled([96; 2], Color32::TRANSPARENT);
+        frame.corners(&mut cap, 24);
+        assert_eq!(cap[(24, 24)].r(), 0);
+        assert_eq!(cap[(39, 25)], Color32::from_rgb(246, 246, 245));
+        assert_eq!(cap[(30, 30)], Color32::from_rgb(245, 245, 243));
+        assert_eq!(cap[(42, 34)], frame.title());
     }
 
     #[test]

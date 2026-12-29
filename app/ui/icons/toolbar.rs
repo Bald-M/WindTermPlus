@@ -5,7 +5,7 @@ use crate::ui::theme::{Palette, attenuate};
 use egui::Vec2;
 use std::f32::consts::{PI, TAU};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::ui) enum Symbol {
     Settings,
     ResetLabel,
@@ -458,6 +458,22 @@ pub(super) enum Origin {
 }
 
 impl Origin {
+    // The original loads these standard actions with the application
+    // toolbar even if a panel or a menu still hides their buttons.
+    fn tool(ui: &Ui, symbol: Symbol, side: usize) -> Self {
+        use Symbol::*;
+        match symbol {
+            Find | ClearPath | FolderArrow | Pin | PinBase | Restore | ResetLabel => {
+                Self::standard(ui, side)
+            }
+            _ => Self::of(ui, symbol, side),
+        }
+    }
+
+    fn standard(ui: &Ui, side: usize) -> Self {
+        Self::of(ui, "standard-actions", side)
+    }
+
     /// Record that `icon` is drawn on a canvas of `side` device pixels.
     pub(super) fn of(ui: &Ui, icon: impl std::hash::Hash, side: usize) -> Self {
         let id = egui::Id::new(("icon-origin", icon, ui.visuals().dark_mode));
@@ -591,7 +607,7 @@ fn sign_image(
     } else {
         Palette::new(dark).tool_ink()
     };
-    let native = side == 24 && origin == Origin::Native;
+    let native = side == 24 && (origin == Origin::Native || (populated && !dark));
     // The disabled variant uses the untinted mask in either theme.
     let mut sign = if native {
         native_sign(ink, add)
@@ -609,6 +625,12 @@ fn sign_image(
             }
         }
         if dark && disabled {
+            if native {
+                // The disabled leading cap has exactly half coverage.
+                for y in [10, 11] {
+                    sign[(4, y)] = ink.gamma_multiply_u8(128);
+                }
+            }
             // The disabled dark icon truncates its premultiplied channel.
             for pixel in &mut sign.pixels {
                 let a = pixel.a();
@@ -644,7 +666,7 @@ pub(in crate::ui) fn table_sign(ui: &Ui, at: Pos2, add: bool, populated: bool) {
     let scale = ui.ctx().pixels_per_point();
     let side = if scale <= 1. { 24 } else { 48 };
     let dark = ui.visuals().dark_mode;
-    let origin = Origin::of(ui, ("table-sign", add), side);
+    let origin = Origin::standard(ui, side);
     let id = egui::Id::new(("table-sign", add, side, populated, dark, origin));
     let center = (at * scale).round() / scale;
     super::bitmap(
@@ -660,7 +682,7 @@ pub(in crate::ui) fn draw(ui: &Ui, at: Pos2, symbol: Symbol, ink: Color32) {
     let center = (at * scale).round() / scale;
     let side = (24. * scale).round().clamp(12., 120.) as usize;
     let dark = ui.visuals().dark_mode;
-    let origin = Origin::of(ui, symbol, side);
+    let origin = Origin::tool(ui, symbol, side);
     let key = egui::Id::new(("symbol", symbol, side, ink, dark, origin));
     super::bitmap(
         ui,
@@ -956,10 +978,63 @@ fn a_table_sign_first_drawn_at_one_x_fills_its_box() {
         row
     };
     assert_eq!(row(true, false, true), expected(28, 94, 159, 160, 104));
-    assert_eq!(row(false, false, true), expected(28, 89, 150, 150, 99));
+    assert_eq!(row(false, false, true), expected(28, 90, 150, 150, 99));
     assert_eq!(row(true, true, false), expected(255, 129, 3, 1, 109));
     assert_eq!(row(false, false, false), expected(255, 175, 95, 95, 162));
     let plus = sign_image(24, true, true, false, Origin::Native);
     let column: Vec<_> = (0..24).filter(|&y| plus[(11, y)].a() > 0).collect();
     assert_eq!(column, (3..19).collect::<Vec<_>>());
+}
+
+#[test]
+fn file_tools_keep_the_shared_strike_after_moving_to_standard_density() {
+    use Symbol::*;
+    egui::__run_test_ui(|ui| {
+        // The toolbar is present immediately. The other controls may be
+        // hidden until after the viewport has changed display.
+        let _ = Origin::tool(ui, Find, 48);
+        for (symbol, dark_sample, light_sample) in [
+            (ClearPath, (6, 10, 141), (12, 8, 226)),
+            (FolderArrow, (5, 4, 103), (4, 7, 2)),
+            (Pin, (8, 5, 69), (12, 4, 90)),
+            (PinBase, (13, 4, 80), (11, 5, 145)),
+            (Restore, (7, 10, 31), (8, 11, 197)),
+        ] {
+            for (dark, (x, y, expected)) in [(true, dark_sample), (false, light_sample)] {
+                let panel = Color32::from_gray(if dark { 28 } else { 236 });
+                let glyph = image(
+                    symbol,
+                    24,
+                    Palette::new(dark).tool_ink(),
+                    dark,
+                    Origin::tool(ui, symbol, 24),
+                );
+                assert_eq!(
+                    panel.blend(glyph[(x, y)]).r(),
+                    expected,
+                    "{symbol:?} in dark mode {dark}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn populated_light_table_keeps_the_full_sign_after_a_display_change() {
+    for add in [true, false] {
+        let glyph = sign_image(24, false, add, true, Origin::Retina);
+        assert_eq!(
+            glyph.pixels,
+            sign_image(24, false, add, true, Origin::Native).pixels
+        );
+    }
+}
+
+#[test]
+fn table_signs_share_the_toolbar_cache_before_the_dialog_is_opened() {
+    egui::__run_test_ui(|ui| {
+        assert!(Origin::standard(ui, 24) == Origin::Native);
+        let _ = Origin::tool(ui, Symbol::Find, 48);
+        assert!(Origin::standard(ui, 24) == Origin::Retina);
+    });
 }

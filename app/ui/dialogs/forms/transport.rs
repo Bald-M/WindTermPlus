@@ -210,7 +210,13 @@ pub(super) fn agent(
 
 // These names describe the reference UI only. Never pass a legacy algorithm
 // list to OpenSSH or override its system policy during negotiation.
-pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height: f32) {
+pub(super) fn order(
+    s: &mut Sheet<'_>,
+    page: Page,
+    selected: &mut usize,
+    saved: &mut Vec<String>,
+    height: f32,
+) {
     let l = s.lang;
     let (name, names): (&str, &[&str]) = match page {
         Page::Ciphers => (
@@ -289,9 +295,20 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
     };
     s.caption(0., 17., name);
     let hint = l.pick(
-        "WindTerm reference order. OpenSSH uses its own policy.",
-        "此处展示 WindTerm 的原始顺序。实际协商由 OpenSSH 策略决定。",
+        "The arrows change the display order. Right-click an arrow to reset. OpenSSH controls negotiation.",
+        "箭头调整此列表的显示顺序，右键点击箭头恢复默认顺序。实际协商由 OpenSSH 决定。",
     );
+    // Rows are identified by name so a saved order survives additions to
+    // the list. Never display duplicates or arbitrary text from a profile.
+    let mut rows = names.to_vec();
+    if !saved.is_empty() {
+        rows.sort_by_key(|name| {
+            saved
+                .iter()
+                .position(|entry| entry == name)
+                .unwrap_or(usize::MAX)
+        });
+    }
     let end = (height - 9. - if page == Page::Exchange { 82. } else { 0. }).max(130.);
     let list = Rect::from_min_max(s.at(0., 31.), s.at(s.width(), end));
     s.field_background(list);
@@ -300,7 +317,7 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
     let tree = &mut sub_ui(s.ui, body, "order-list");
     tree.spacing_mut().item_spacing.y = 0.;
     ScrollArea::vertical().show(tree, |ui| {
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in rows.iter().enumerate() {
             let (row, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 20.), Sense::click());
             if response.clicked() {
@@ -330,9 +347,32 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
     let footer = list.with_min_y(list.bottom() - 21.);
     controls::outline(s.ui, footer, s.p.line);
     for (offset, down) in [(10.5, false), (29.5, true)] {
-        icons::order_arrow(s.ui, footer.left_center() + vec2(offset, 0.), down);
+        let center = footer.left_center() + vec2(offset, 0.);
+        icons::order_arrow(s.ui, center, down);
+        let label = if down {
+            l.pick("Move down", "下移")
+        } else {
+            l.pick("Move up", "上移")
+        };
+        let button = hit(s.ui, Rect::from_center_size(center, vec2(19., 20.)), label);
+        if button.secondary_clicked() {
+            saved.clear();
+            *selected = 0;
+        } else if button.clicked() {
+            let next = if down {
+                (*selected + 1).min(rows.len() - 1)
+            } else {
+                selected.saturating_sub(1)
+            };
+            rows.swap(*selected, next);
+            *selected = next;
+            saved.clear();
+            if rows != names {
+                saved.extend(rows.iter().map(|name| (*name).to_owned()));
+            }
+        }
+        button.on_hover_text(hint);
     }
-    s.explain(footer, hint);
     if page == Page::Exchange {
         s.caption(0., end + 14., l.pick("Key re-exchange:", "重新交换密钥:"));
         for (i, (name, val)) in [
@@ -359,7 +399,13 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             let r = s.row(237., y, s.width() - 237.);
             s.readout(r, val, false);
             s.arrows(r);
-            s.explain(r, hint);
+            s.explain(
+                r,
+                l.pick(
+                    "Rekey limits are managed by OpenSSH.",
+                    "密钥更新限制由 OpenSSH 管理。",
+                ),
+            );
         }
     }
 }
@@ -428,33 +474,72 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
     };
 }
 
-pub(super) fn x11(s: &mut Sheet<'_>) {
+pub(super) fn x11(s: &mut Sheet<'_>, options: &mut SessionOptions) {
     let l = s.lang;
     s.caption(0., 17., l.pick("X11 display:", "X11 显示:"));
     let hint = l.pick(
         "Configured by the system SSH client.",
         "由系统 SSH 客户端配置。",
     );
-    s.locked_radio(
-        s.row(0., 31., s.width()),
+    let off = s.row(0., 31., s.width());
+    if s.radio(
+        off,
         l.pick("&No X display", "不启用 X 显示"),
+        options.forward_x11 != Some(true),
         true,
-        hint,
-    );
+    ) {
+        options.forward_x11 = Some(false);
+    }
     s.radio(
         s.row(0., 61., s.width()),
         l.pick("&Internal X display", "内置 X 显示"),
         false,
         false,
     );
-    s.locked_radio(
-        s.row(0., 91., 160.),
+    let external = s.row(0., 91., 160.);
+    if s.radio(
+        external,
         l.pick("&External X display", "外部 X 显示"),
-        false,
-        hint,
-    );
+        options.forward_x11 == Some(true),
+        true,
+    ) {
+        options.forward_x11 = Some(true);
+    }
+    if (s.ui.rect_contains_pointer(off) || s.ui.rect_contains_pointer(external))
+        && s.ui.input(|i| i.pointer.secondary_clicked())
+    {
+        options.forward_x11 = None;
+    }
+    let state = match options.forward_x11 {
+        None => l.pick(
+            "Inherited from the system SSH configuration. Click No X display to disable forwarding for this session.",
+            "当前继承系统 SSH 设置。点击“不启用 X 显示”可为此会话明确关闭转发。",
+        ),
+        Some(false) => l.pick(
+            "X11 forwarding is off for this session. Right-click to restore the system SSH configuration.",
+            "此会话已关闭 X11 转发。右键恢复继承系统 SSH 设置。",
+        ),
+        Some(true) => l.pick(
+            "This session requests untrusted X11 forwarding. Right-click to restore the system SSH configuration.",
+            "此会话请求非受信任的 X11 转发。右键恢复继承系统 SSH 设置。",
+        ),
+    };
+    if options.forward_x11 == Some(false) {
+        s.caption(180., 43., l.pick("Session override", "此会话已明确关闭"));
+    }
+    for row in [off, external] {
+        s.explain(row, state);
+    }
     let field = s.row(167., 91., s.width() - 167.);
-    s.disabled_hint(field, "localhost:0.0", hint);
+    if options.forward_x11 == Some(true) {
+        s.edit(field, &mut options.x11_display, "localhost:0.0", false)
+            .on_hover_text(l.pick(
+                "Leave empty to inherit DISPLAY from the local system.",
+                "留空时继承本机 DISPLAY 环境变量。",
+            ));
+    } else {
+        s.disabled_hint(field, "localhost:0.0", state);
+    }
     s.caption(
         0.,
         129.,
@@ -474,7 +559,14 @@ pub(super) fn x11(s: &mut Sheet<'_>) {
     );
 }
 
-pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
+pub(super) fn modem(
+    s: &mut Sheet<'_>,
+    tab: &mut usize,
+    bottom: f32,
+    options: &mut crate::ModemOptions,
+    editable: bool,
+) {
+    use crate::ModemProtocol;
     let l = s.lang;
     s.caption(
         0.,
@@ -484,33 +576,55 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
             "拖放文件时指定协议:",
         ),
     );
-    s.fixed_combo(
-        s.row(0., 31., s.width()),
-        &["X Modem", "Y Modem", "Z Modem"],
-        2,
+    let note = l.pick(
+        "These are saved transfer presets. File transfers in this version use SFTP.",
+        "可保存这些传输预设。当前版本的文件传输使用 SFTP。",
     );
+    let protocols = [ModemProtocol::X, ModemProtocol::Y, ModemProtocol::Z];
+    let labels = ["X Modem", "Y Modem", "Z Modem"];
+    let dropdown = s.row(0., 31., s.width());
+    if editable {
+        if let Some(i) = s.combo(dropdown, &labels, options.protocol as usize) {
+            options.protocol = protocols[i];
+            *tab = i;
+        }
+        s.explain(dropdown, note);
+    } else {
+        s.fixed_combo(dropdown, &labels, 2);
+    }
     let downloads = crate::connection::home().join("Downloads");
-    for (y, name) in [
-        (68., l.pick("&Upload directory:", "上传目录:")),
-        (120., l.pick("&Download directory:", "下载目录:")),
+    let hint = downloads.to_string_lossy();
+    for (y, name, dir) in [
+        (
+            68.,
+            l.pick("&Upload directory:", "上传目录:"),
+            &mut options.upload_directory,
+        ),
+        (
+            120.,
+            l.pick("&Download directory:", "下载目录:"),
+            &mut options.download_directory,
+        ),
     ] {
         s.caption(0., y, name);
-        s.display_path(
-            s.row(0., y + 14., s.width()),
-            &downloads.to_string_lossy(),
-            false,
-            s.note(),
-        );
+        let r = s.row(0., y + 14., s.width());
+        if editable {
+            s.path_with_hint(r, dir, true, &hint, None)
+                .on_hover_text(note);
+        } else {
+            s.display_path(r, &hint, false, note);
+        }
     }
-    s.fixed_check(
-        164.,
-        l.pick(
-            "&Use this as the default and do not ask again",
-            "设为默认值，不再询问",
-        ),
-        false,
-        s.note(),
+    let remember = l.pick(
+        "&Use this as the default and do not ask again",
+        "设为默认值，不再询问",
     );
+    if editable {
+        s.check_at(s.row(0., 164., s.width()), remember, &mut options.remember)
+            .on_hover_text(note);
+    } else {
+        s.fixed_check(164., remember, false, note);
+    }
     let extra = if s.p.dark { 0. } else { 3. };
     let tabs = [
         ("&X Modem", 0., 9.35),
@@ -519,11 +633,14 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
     ];
     authentication::tab_panel(s, tabs, 205., tab, 195., bottom);
     s.caption(10., 237. + extra, l.pick("&Upload command:", "上传命令:"));
-    s.fixed(
-        s.row(10., 251. + extra, s.width() - 20.),
-        ["rx", "rb", "rz"][*tab],
-        false,
-    );
+    let command = s.row(10., 251. + extra, s.width() - 20.);
+    if editable {
+        let id = s.ui.make_persistent_id(("modem-command", *tab));
+        s.edit_with_id(command, &mut options.commands[*tab], "", false, Some(id))
+            .on_hover_text(note);
+    } else {
+        s.fixed(command, &options.commands[*tab], false);
+    }
     let sizes = match *tab {
         0 => ["128 (&XModem)", "1024 (&XModem-1K)"],
         1 => ["128 (&YModem)", "1024 (&YModem-1K)"],
@@ -534,6 +651,14 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
     let second = ((s.width() - 119.) / 2.).max(147.);
     let x = s.width() - 10. - second;
     for (i, (x, width)) in [(103., x - 109.), (x, second)].into_iter().enumerate() {
-        s.locked_radio(s.row(x, 281. + extra, width), sizes[i], i == *tab, s.note());
+        let r = s.row(x, 281. + extra, width);
+        if editable {
+            if s.radio(r, sizes[i], options.use_1k[*tab] == (i == 1), true) {
+                options.use_1k[*tab] = i == 1;
+            }
+            s.explain(r, note);
+        } else {
+            s.locked_radio(r, sizes[i], i == *tab, note);
+        }
     }
 }

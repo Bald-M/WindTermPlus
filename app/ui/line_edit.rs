@@ -41,6 +41,14 @@ pub(super) fn row(ui: &Ui, x: impl Into<egui::Rangef>, top: f32) -> Rect {
     Rect::from_x_y_ranges(x, top..=top + height)
 }
 
+/// Forget both egui's undo stack and our copy of the previous field's text.
+pub(super) fn reset(ui: &Ui, id: Id) {
+    ui.data_mut(|data| {
+        data.remove::<egui::text_edit::TextEditState>(id);
+        data.remove::<Scroll>(id);
+    });
+}
+
 /// Show `edit` in `area`, the text's own rectangle inside the border.
 /// `paper` is the background behind it and `length` its number of characters.
 pub(super) fn show(

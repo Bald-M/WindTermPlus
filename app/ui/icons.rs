@@ -30,16 +30,19 @@ enum ControlState {
 }
 
 impl WindowControl {
-    fn image(self, side: usize, state: ControlState) -> egui::ColorImage {
-        // The disabled minimize button is shared. Close and zoom have
-        // separate antialiased symbols for pointer entry into the group
-        // and a darker strike while held. Unfocused buttons are all gray.
-        const SMALL: usize = 8 * 12 * 12 * 4;
-        const LARGE: usize = 8 * 24 * 24 * 4;
+    fn image(self, side: usize, state: ControlState, dark: bool) -> egui::ColorImage {
+        // The native material dithers the three inactive controls separately.
+        // Standard density also tints the light theme's normal and idle rings.
+        const SMALL: usize = 16 * 12 * 12 * 4;
+        const LARGE: usize = 10 * 24 * 24 * 4;
         const DATA: &[u8; SMALL + LARGE] = include_bytes!("../../assets/icons/window.rgba");
         let base = if side == 12 { 0 } else { SMALL };
         let index = match (self, state) {
-            (_, ControlState::Inactive) => 7,
+            (_, ControlState::Inactive) if side == 12 && !dark => 13 + self as usize,
+            (_, ControlState::Inactive) => 7 + self as usize,
+            (_, ControlState::Normal) | (Self::Minimize, _) if side == 12 && !dark => {
+                10 + self as usize
+            }
             (Self::Close, ControlState::Hover) => 3,
             (Self::Zoom, ControlState::Hover) => 4,
             (Self::Close, ControlState::Pressed) => 5,
@@ -60,9 +63,10 @@ impl WindowControl {
         };
         let scale = ui.ctx().pixels_per_point();
         let side = if scale <= 1. { 12 } else { 24 };
-        let id = egui::Id::new(("window-control", self, side, state));
+        let dark = ui.visuals().dark_mode;
+        let id = egui::Id::new(("window-control", self, side, state, dark));
         let rect = Rect::from_center_size(center, vec2(12., 12.));
-        bitmap(ui, rect, id, || self.image(side, state));
+        bitmap(ui, rect, id, || self.image(side, state, dark));
     }
 }
 
@@ -74,24 +78,24 @@ fn window_symbols_have_transparent_corners_and_a_fine_outline() {
             WindowControl::Minimize,
             WindowControl::Zoom,
         ] {
-            let icon = button.image(side, ControlState::Normal);
+            let icon = button.image(side, ControlState::Normal, true);
             assert_eq!(icon[(0, 0)], Color32::TRANSPARENT);
             let center = (side / 2, side / 2);
             let middle = icon[center];
             assert_eq!(middle.a(), 255);
             assert!(icon[(side / 2, 0)].g() < middle.g());
             assert!(icon.pixels.iter().any(|p| (1..255).contains(&p.a())));
-            let hot = button.image(side, ControlState::Hover);
+            let hot = button.image(side, ControlState::Hover, true);
             assert_eq!(hot[(side / 2, 0)], icon[(side / 2, 0)]);
             assert_eq!(
                 hot[center] == middle,
                 matches!(button, WindowControl::Minimize)
             );
-            let down = button.image(side, ControlState::Pressed);
+            let down = button.image(side, ControlState::Pressed, true);
             assert!(
                 matches!(button, WindowControl::Minimize) || down[center].g() < hot[center].g()
             );
-            let idle = button.image(side, ControlState::Inactive);
+            let idle = button.image(side, ControlState::Inactive, true);
             assert!(idle[center].r().abs_diff(idle[center].b()) <= 2);
             assert_eq!(idle[(0, 0)], Color32::TRANSPARENT);
         }
