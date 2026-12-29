@@ -624,6 +624,9 @@ pub fn show(
             if p.dark { hex(0x454545) } else { hex(0xafafaf) },
         );
     }
+    for at in view.wraps {
+        lines::wrap_symbol(&paint, at);
+    }
     response
 }
 #[cfg(test)]

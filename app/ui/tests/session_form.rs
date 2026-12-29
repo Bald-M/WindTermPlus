@@ -510,7 +510,14 @@ fn saved_menu_arrow_and_keyboard_focus_do_not_open_the_default_connection() {
     }
     let frame = window_frame(&ctx, &mut app, vec![]);
     let open = label_rect(&frame, "Open").unwrap();
-    window_click(&ctx, &mut app, open.left_center() + vec2(139., 0.));
+    // Shortcuts are longer on other systems, which moves the arrow to the right.
+    let arrow = frame.shapes.iter().find_map(|s| {
+        let mark = s.shape.visual_bounding_rect();
+        let at = mark.center();
+        (mark.size() == vec2(4., 8.) && at.x > open.right() && open.y_range().contains(at.y))
+            .then_some(at)
+    });
+    window_click(&ctx, &mut app, arrow.unwrap());
     for _ in 0..3 {
         window_frame(&ctx, &mut app, vec![]);
     }

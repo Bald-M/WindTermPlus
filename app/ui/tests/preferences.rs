@@ -527,7 +527,7 @@ fn every_preferences_page_uses_one_language() {
         "http",
         "gpt-",
         "80, 100",
-        "1.zsh",
+        "1.",
         "Shell",
         "WindTerm Issues",
     ];
@@ -826,9 +826,10 @@ fn hovering_opens_a_tab_once_and_never_undoes_the_keyboard() {
         frame(&mut app, 0.1, None);
     }
     let output = frame(&mut app, 0.1, None);
-    // The bottom dock has a tab of its own with the same name.
+    // The bottom dock has a tab of its own with the same name, which depends on
+    // the login shell.
     let tab = output.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text() == "1.zsh" => {
+        egui::Shape::Text(t) if t.galley.text().starts_with("1.") => {
             let center = t.visual_bounding_rect().center();
             (center.y < 60.).then_some(center)
         }

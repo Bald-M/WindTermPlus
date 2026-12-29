@@ -513,7 +513,10 @@ fn arrows_beside_crowded_tabs_scroll_without_switching() {
     };
     let first = |out: &egui::FullOutput| {
         out.shapes.iter().any(|s| match &s.shape {
-            egui::Shape::Text(t) => t.galley.text() == "1.sh" && s.clip_rect.contains(t.pos),
+            // The bottom dock may have a tab with the same name.
+            egui::Shape::Text(t) => {
+                t.galley.text() == "1.sh" && t.pos.y < 60. && s.clip_rect.contains(t.pos)
+            }
             _ => false,
         })
     };
