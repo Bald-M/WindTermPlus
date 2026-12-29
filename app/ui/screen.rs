@@ -449,9 +449,9 @@ pub fn show(
     }
     match shape {
         CursorShape::Block => {
-            // At one pixel per point its fractional sides are blended.
+            // Its fractional sides are blended.
             let block = egui::epaint::RectShape::filled(cursor, 0., screen.caret);
-            paint.add(block.with_round_to_pixels(ui.ctx().pixels_per_point() != 1.));
+            paint.add(block.with_round_to_pixels(false));
         }
         CursorShape::Beam => {
             paint.rect_filled(
