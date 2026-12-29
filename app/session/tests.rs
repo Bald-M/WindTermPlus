@@ -48,6 +48,17 @@ fn real_pty_interactive_input_ansi_unicode_and_exit() {
 }
 
 #[test]
+fn output_right_before_exit_survives_a_busy_screen() {
+    let mut s = profiled_shell("sleep 0.2; echo last-words", Default::default());
+    // The reader cannot parse while a frame is being drawn.
+    let frame = s.grid.clone();
+    let frame = frame.lock();
+    std::thread::sleep(Duration::from_millis(500));
+    drop(frame);
+    wait(&mut s, |s| s.text().contains("last-words"));
+}
+
+#[test]
 fn resizing_updates_the_child_tty() {
     let mut s = shell("stty size; read -r text; stty size");
     wait(&mut s, |s| s.text().contains("24 80"));

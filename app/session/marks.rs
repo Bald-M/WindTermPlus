@@ -276,7 +276,15 @@ pub(super) struct Output<P>(P);
 
 impl<P: EventedReadWrite> Read for Output<P> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.reader().read(buf)
+        let read = self.0.reader().read(buf);
+        // Linux reports a closed terminal as an error. The event loop would then
+        // drop what it has read but not parsed yet, such as the last output.
+        #[cfg(target_os = "linux")]
+        if matches!(&read, Err(e) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()))
+        {
+            return Ok(0);
+        }
+        read
     }
 }
 
