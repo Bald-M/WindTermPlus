@@ -1,7 +1,7 @@
-//! The OpenAI-compatible chat completions protocol.
+//! HTTP transport for OpenAI-compatible services and Anthropic Messages.
 use super::{
     credentials::Secret,
-    provider::{Endpoint, Provider, Reply, is_loopback},
+    provider::{Endpoint, Provider, Reply, Service, is_loopback},
 };
 use crate::language::UiError;
 use reqwest::{Client, RequestBuilder, StatusCode, header, redirect::Policy};
@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 const MAX_REPLY: usize = 1024 * 1024;
 
-pub(super) struct OpenAi {
+pub(super) struct HttpProvider {
     client: Client,
     endpoint: Endpoint,
     key: Option<Secret>,
 }
 
-impl OpenAi {
+impl HttpProvider {
     pub fn new(endpoint: Endpoint, key: Option<Secret>) -> Result<Self, UiError> {
         // A redirect could carry the prompt to an address the user never configured.
         let mut client = Client::builder()
@@ -38,7 +38,18 @@ impl OpenAi {
     fn send(&self, request: RequestBuilder) -> Reply<Value> {
         let key = self.key.clone();
         let mut request = request.header(header::ACCEPT, "application/json");
-        if let Some(key) = &key {
+        if self.endpoint.service == Service::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+            if let Some(key) = &key {
+                let Ok(mut value) = header::HeaderValue::from_str(key.expose()) else {
+                    return Box::pin(async {
+                        Err(UiError::new("Invalid API key", "API Key 格式无效"))
+                    });
+                };
+                value.set_sensitive(true);
+                request = request.header("x-api-key", value);
+            }
+        } else if let Some(key) = &key {
             request = request.bearer_auth(key.expose());
         }
         Box::pin(async move {
@@ -128,8 +139,23 @@ fn rejected(status: StatusCode, body: &[u8], key: Option<&Secret>) -> UiError {
     }
 }
 
-impl Provider for OpenAi {
+impl Provider for HttpProvider {
     fn complete(&self, system: &str, user: &str) -> Reply<String> {
+        if self.endpoint.service == Service::Anthropic {
+            let body = json!({
+                "model": self.endpoint.model,
+                "max_tokens": 4096,
+                "system": system,
+                "messages": [{"role": "user", "content": user}],
+            });
+            let reply = self.send(
+                self.client
+                    .post(format!("{}/messages", self.endpoint.base))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body.to_string()),
+            );
+            return Box::pin(async move { claude_text(&reply.await?) });
+        }
         let body = json!({
             "model": self.endpoint.model,
             "messages": [
@@ -153,7 +179,12 @@ impl Provider for OpenAi {
     }
 
     fn models(&self) -> Reply<Vec<String>> {
-        let reply = self.send(self.client.get(format!("{}/models", self.endpoint.base)));
+        let path = if self.endpoint.service == Service::Anthropic {
+            "models?limit=500"
+        } else {
+            "models"
+        };
+        let reply = self.send(self.client.get(format!("{}/{path}", self.endpoint.base)));
         Box::pin(async move {
             let reply = reply.await?;
             let mut names: Vec<String> = reply["data"]
@@ -169,4 +200,24 @@ impl Provider for OpenAi {
             Ok(names)
         })
     }
+}
+
+fn claude_text(reply: &Value) -> Result<String, UiError> {
+    // Never offer a partial command after truncation or refusal.
+    if reply["stop_reason"] != "end_turn" {
+        return Err(UiError::new(
+            "Claude did not finish the response",
+            "Claude 未完整返回结果",
+        ));
+    }
+    let mut text = String::new();
+    for block in reply["content"].as_array().ok_or_else(unreadable)? {
+        if block["type"] == "text" {
+            text.push_str(block["text"].as_str().ok_or_else(unreadable)?);
+        }
+    }
+    if text.trim().is_empty() {
+        return Err(unreadable());
+    }
+    Ok(text)
 }

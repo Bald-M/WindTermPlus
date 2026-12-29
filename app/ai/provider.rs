@@ -1,4 +1,4 @@
-use super::{credentials::Secret, openai::OpenAi};
+use super::{credentials::Secret, http::HttpProvider};
 use crate::language::UiError;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,9 @@ use std::{future::Future, pin::Pin, time::Duration};
 pub enum Service {
     #[default]
     OpenAi,
+    Anthropic,
     DeepSeek,
+    VolcengineArk,
     Qwen,
     Zhipu,
     Ollama,
@@ -17,9 +19,11 @@ pub enum Service {
 }
 
 impl Service {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::OpenAi,
+        Self::Anthropic,
         Self::DeepSeek,
+        Self::VolcengineArk,
         Self::Qwen,
         Self::Zhipu,
         Self::Ollama,
@@ -30,7 +34,9 @@ impl Service {
     pub(crate) fn label(self, lang: crate::Language) -> &'static str {
         match self {
             Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Anthropic (Claude)",
             Self::DeepSeek => "DeepSeek",
+            Self::VolcengineArk => lang.pick("Volcengine Ark", "火山引擎（方舟）"),
             Self::Qwen => lang.pick("Qwen", "通义千问"),
             Self::Zhipu => lang.pick("Zhipu AI", "智谱 AI"),
             Self::Ollama => "Ollama",
@@ -42,7 +48,9 @@ impl Service {
     pub(crate) fn base_url(self) -> &'static str {
         match self {
             Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
             Self::DeepSeek => "https://api.deepseek.com/v1",
+            Self::VolcengineArk => "https://ark.cn-beijing.volces.com/api/v3",
             Self::Qwen => "https://dashscope.aliyuncs.com/compatible-mode/v1",
             Self::Zhipu => "https://open.bigmodel.cn/api/paas/v4",
             Self::Ollama => "http://localhost:11434/v1",
@@ -92,14 +100,16 @@ pub(crate) fn is_loopback(base: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Endpoint {
+    pub service: Service,
     pub base: String,
     pub model: String,
     pub timeout: Duration,
 }
 
 impl Endpoint {
-    pub fn new(base: &str, model: &str, timeout: u16) -> Result<Self, UiError> {
+    pub fn new(service: Service, base: &str, model: &str, timeout: u16) -> Result<Self, UiError> {
         Ok(Self {
+            service,
             base: normalize(base)?,
             model: model.trim().into(),
             timeout: Duration::from_secs(timeout.into()),
@@ -109,8 +119,7 @@ impl Endpoint {
 
 pub(crate) type Reply<T> = Pin<Box<dyn Future<Output = Result<T, UiError>> + Send>>;
 
-/// One wire protocol. Native Claude or Gemini clients only need to implement
-/// this trait and be selected in `connect`.
+/// Operations shared by command generation, prediction and service settings.
 pub(crate) trait Provider: Send + Sync {
     fn complete(&self, system: &str, user: &str) -> Reply<String>;
     fn models(&self) -> Reply<Vec<String>>;
@@ -126,5 +135,5 @@ pub(crate) fn connect(
             "API Key 只会通过 HTTPS 发送，请改用 https 地址或删除 Key",
         ));
     }
-    Ok(Box::new(OpenAi::new(endpoint, key)?))
+    Ok(Box::new(HttpProvider::new(endpoint, key)?))
 }

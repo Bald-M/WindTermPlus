@@ -8,6 +8,8 @@ use std::{
 
 pub(crate) struct Request {
     pub line: String,
+    pub api_key: Option<String>,
+    pub version: Option<String>,
     pub authorization: Option<String>,
     pub body: String,
 }
@@ -39,6 +41,8 @@ fn serve(
     let mut request = Request {
         line: line.trim().into(),
         authorization: None,
+        api_key: None,
+        version: None,
         body: String::new(),
     };
     let mut length = 0;
@@ -50,6 +54,8 @@ fn serve(
         };
         match name.to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().ok()?,
+            "x-api-key" => request.api_key = Some(value.trim().into()),
+            "anthropic-version" => request.version = Some(value.trim().into()),
             "authorization" => request.authorization = Some(value.trim().into()),
             _ => (),
         }

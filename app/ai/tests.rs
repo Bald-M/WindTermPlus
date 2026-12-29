@@ -35,7 +35,7 @@ fn run<T: Send + 'static>(
 }
 
 fn endpoint(url: &str) -> Endpoint {
-    Endpoint::new(url, "test-model", 5).unwrap()
+    Endpoint::new(Service::OpenAi, url, "test-model", 5).unwrap()
 }
 
 #[test]
@@ -602,4 +602,101 @@ fn a_sample_key_makes_a_round_trip_through_the_system_store() {
             .get(&account)
             .is_ok_and(|key| key.is_none())
     );
+}
+
+#[test]
+fn claude_uses_native_messages_and_model_list() {
+    let mock = Mock::start(|request| {
+        if request.line.starts_with("GET ") {
+            Answer::Json(200, r#"{"data":[{"id":"claude-test"}]}"#.into())
+        } else {
+            Answer::Json(200, r#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"ignore"},{"type":"text","text":"pw"},{"type":"text","text":"d"}]}"#.into())
+        }
+    });
+    let cfg = AiSettings {
+        service: Service::Anthropic,
+        base_url: mock.url.clone(),
+        model: "claude-test".into(),
+        ..Default::default()
+    };
+    let provider = connect(cfg.endpoint().unwrap(), Secret::new("example-key")).unwrap();
+    assert_eq!(run(provider.models()).unwrap(), ["claude-test"]);
+    assert_eq!(
+        run(provider.complete("instructions", "query")).unwrap(),
+        "pwd"
+    );
+    let requests = mock.requests.lock().unwrap();
+    assert!(requests[0].line.starts_with("GET /v1/models?limit=500 "));
+    assert!(requests[1].line.starts_with("POST /v1/messages "));
+    for r in requests.iter() {
+        assert_eq!(r.api_key.as_deref(), Some("example-key"));
+        assert_eq!(r.version.as_deref(), Some("2023-06-01"));
+        assert!(r.authorization.is_none());
+    }
+    let body: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(body["system"], "instructions");
+    assert_eq!(body["model"], "claude-test");
+    assert!(body["max_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(
+        body["messages"],
+        serde_json::json!([{"role":"user","content":"query"}])
+    );
+}
+
+#[test]
+fn claude_rejects_incomplete_and_non_text_responses() {
+    for body in [
+        r#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"pwd"}]}"#,
+        r#"{"stop_reason":"end_turn","content":[{"type":"thinking"}]}"#,
+    ] {
+        let mock = Mock::start(move |_| Answer::Json(200, body.into()));
+        let endpoint = Endpoint::new(Service::Anthropic, &mock.url, "claude-test", 5).unwrap();
+        let provider = connect(endpoint, None).unwrap();
+        assert!(run(provider.complete("instructions", "query")).is_err());
+    }
+}
+
+#[test]
+fn volcengine_ark_lists_and_calls_the_selected_model() {
+    let service = Service::VolcengineArk;
+    assert_eq!(
+        service.base_url(),
+        "https://ark.cn-beijing.volces.com/api/v3"
+    );
+    let mock = Mock::start(|r| {
+        if r.line.starts_with("GET ") {
+            Answer::Json(
+                200,
+                r#"{"data":[{"id":"deepseek-v4-1-flash-261017"}]}"#.into(),
+            )
+        } else {
+            Answer::Json(200, content("pwd"))
+        }
+    });
+    let mut cfg = AiSettings {
+        service,
+        base_url: mock.url.replace("/v1", "/api/v3"),
+        ..Default::default()
+    };
+    let key = Secret::new("example-key");
+    let list = connect(cfg.endpoint().unwrap(), key.clone()).unwrap();
+    cfg.model = run(list.models()).unwrap().remove(0);
+    let provider = connect(cfg.endpoint().unwrap(), key).unwrap();
+    assert_eq!(
+        run(provider.complete("instructions", "query")).unwrap(),
+        "pwd"
+    );
+    let requests = mock.requests.lock().unwrap();
+    assert!(requests[0].line.starts_with("GET /api/v3/models "));
+    assert!(
+        requests[1]
+            .line
+            .starts_with("POST /api/v3/chat/completions ")
+    );
+    for r in requests.iter() {
+        assert_eq!(r.authorization.as_deref(), Some("Bearer example-key"));
+        assert!(r.api_key.is_none() && r.version.is_none());
+    }
+    let body: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(body["model"], "deepseek-v4-1-flash-261017");
 }

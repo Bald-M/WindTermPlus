@@ -863,6 +863,7 @@ fn model_arrow_fetches_and_selects_without_a_second_click() {
         Mock::start(|_| Answer::Json(200, r#"{"data":[{"id":"first"},{"id":"second"}]}"#.into()));
     let (ctx, mut app) = desk("/bin/cat", &[], temp.path().into());
     app.cfg.ai = configured(&mock);
+    app.cfg.ai.service = crate::Service::Anthropic;
     app.cfg.ai.model.clear();
     app.run(&ctx, Command::Settings);
     if let Some(Dialog::Preferences { page, .. }) = &mut app.dialog {
@@ -884,4 +885,11 @@ fn model_arrow_fetches_and_selects_without_a_second_click() {
     click_label(&ctx, &mut app, "获取列表");
     wait_label(&ctx, &mut app, "second");
     assert_eq!(mock.count(), 2);
+    assert!(
+        mock.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| request.version.is_some())
+    );
 }

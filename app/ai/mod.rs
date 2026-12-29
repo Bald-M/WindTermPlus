@@ -3,7 +3,7 @@
 pub(crate) mod context;
 pub(crate) mod credentials;
 pub(crate) mod history;
-mod openai;
+mod http;
 pub(crate) mod prediction;
 pub(crate) mod provider;
 pub(crate) mod safety;
@@ -94,13 +94,18 @@ impl AiSettings {
     }
 
     pub(crate) fn endpoint(&self) -> Result<provider::Endpoint, UiError> {
-        provider::Endpoint::new(&self.base_url, &self.model, self.timeout)
+        provider::Endpoint::new(self.service, &self.base_url, &self.model, self.timeout)
     }
 
     /// The on-device model used for predictions. A remote address is refused here,
     /// because sending input off the machine has its own switch.
     pub(crate) fn local_endpoint(&self) -> Result<provider::Endpoint, UiError> {
-        let endpoint = provider::Endpoint::new(&self.local_url, &self.local_model, self.timeout)?;
+        let endpoint = provider::Endpoint::new(
+            Service::Custom,
+            &self.local_url,
+            &self.local_model,
+            self.timeout,
+        )?;
         if !provider::is_loopback(&endpoint.base) {
             return Err(UiError::new(
                 "The local model address must be on this computer",

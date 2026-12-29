@@ -136,7 +136,11 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 #### 服务与密钥
 
-内置 OpenAI、DeepSeek、通义千问、智谱 AI、Ollama 和 LM Studio 的地址，也可填写其他兼容 OpenAI Chat Completions 的地址。请求由本机直接发出，不经过中转服务，也不跟随跳转。
+内置 OpenAI、Anthropic (Claude)、DeepSeek、火山引擎（方舟）、通义千问、智谱 AI、Ollama 和 LM Studio 的地址，也可填写其他兼容 OpenAI Chat Completions 的地址。请求由本机直接发出，不经过中转服务，也不跟随跳转。
+
+使用 Claude 时，在服务商中选择 **Anthropic (Claude)**，保留默认地址 `https://api.anthropic.com/v1`，填写工作区的 Anthropic API Key。点击模型下拉箭头获取并选择可用模型，也可以手动输入模型 ID。选定模型后点击「测试连接」，再点击「应用设置」。命令生成和云端预测使用 [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create)。
+
+使用火山引擎方舟时，选择 **Volcengine Ark**（火山引擎（方舟）），默认地址为 `https://ark.cn-beijing.volces.com/api/v3`。填写方舟 API Key，从下拉列表选择支持 Chat Completions 的模型，或手动输入方舟提供的模型 ID。通过方舟调用 DeepSeek 时也选择此服务商。点击「测试连接」验证所选模型后应用设置。
 
 API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使用凭据管理器，Linux 使用 Secret Service（如 GNOME 密钥环，需要已登录的桌面会话），不写入设置文件或日志。密钥按接口地址分别保存。更换地址后不会把旧密钥发往新地址，需要重新填写。除本机地址外，密钥只通过 HTTPS 发送。本地打包版使用临时签名，重新构建后 macOS 可能再次询问钥匙串访问权限。
 
