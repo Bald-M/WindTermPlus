@@ -181,9 +181,6 @@ impl Assistant {
                 _ => (),
             }
         }
-        let open = cfg
-            .binding(Command::Assistant)
-            .filter(|key| !key.editor_key());
         let ready = matches!(panel.stage, Stage::Ready(_));
         let mut action = None;
         shortcuts::filter_editor(&mut raw.events, |event| {
@@ -201,7 +198,7 @@ impl Assistant {
                 }
                 _ => return true,
             };
-            let pressed = if open == Some(shortcuts::Chord::event(key, modifiers)) {
+            let pressed = if cfg.editor_shortcut(key, modifiers) == Some(Command::Assistant) {
                 Action::Close
             } else {
                 match key {

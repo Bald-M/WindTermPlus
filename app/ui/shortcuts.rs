@@ -312,11 +312,22 @@ impl Settings {
         }
     }
 
-    pub(super) fn shortcut(&self, key: Key, mods: Modifiers) -> Option<Command> {
+    pub(super) fn editor_shortcut(&self, key: Key, mods: Modifiers) -> Option<Command> {
         let chord = Chord::event(key, mods);
+        if chord.editor_key() {
+            return None;
+        }
+        self.lookup(chord)
+    }
+
+    pub(super) fn shortcut(&self, key: Key, mods: Modifiers) -> Option<Command> {
+        self.lookup(Chord::event(key, mods))
+    }
+
+    fn lookup(&self, chord: Chord) -> Option<Command> {
         // Ordinary text is overwhelmingly the hottest path in a terminal.
         if chord.mods.is_none()
-            && !matches!(key, Key::Tab | Key::Escape | Key::ArrowRight)
+            && !matches!(chord.key, Key::Tab | Key::Escape | Key::ArrowRight)
             && !chord.available()
         {
             return None;
@@ -374,13 +385,49 @@ impl Settings {
     }
 }
 
+pub(super) struct ClipboardInput {
+    pub chord: Chord,
+    source: ClipboardSource,
+}
+
+enum ClipboardSource {
+    Frame,
+    KeyRelease,
+    ModifiersReleasedFirst,
+}
+
+impl ClipboardInput {
+    pub(super) fn allows_paste(&self, cfg: &Settings, requested: bool) -> bool {
+        let Chord { key, mods } = self.chord;
+        match self.source {
+            // A menu or RequestPaste response has no corresponding key-up.
+            ClipboardSource::Frame
+                if requested || !(mods.mac_cmd || mods.ctrl || key == Key::Insert) =>
+            {
+                return true;
+            }
+            // With no modifiers left, Ctrl+V and Ctrl+Shift+V are indistinguishable.
+            // Only accept this gesture when both still paste.
+            ClipboardSource::ModifiersReleasedFirst
+                if !cfg!(target_os = "macos")
+                    && key == Key::V
+                    && cfg.shortcut(key, CTRL) != Some(Command::Paste) =>
+            {
+                return false;
+            }
+            _ => (),
+        }
+        cfg.shortcut(key, mods) == Some(Command::Paste)
+    }
+}
+
 /// egui-winit replaces a clipboard key-down with a clipboard event. A quick
 /// press and release can leave the frame with no modifiers. The matching
 /// key-up still identifies the original chord. Never copy the clipboard data.
 pub(super) fn clipboard_chords(
     raw: &eframe::egui::RawInput,
     previous: Modifiers,
-) -> std::vec::IntoIter<Chord> {
+) -> std::vec::IntoIter<ClipboardInput> {
     let held = if raw.modifiers.is_none() {
         previous
     } else {
@@ -397,7 +444,10 @@ pub(super) fn clipboard_chords(
             Event::Paste(_) => Key::V,
             _ => continue,
         };
-        let mut chord = Chord::event(key, held);
+        let mut input = ClipboardInput {
+            chord: Chord::event(key, held),
+            source: ClipboardSource::Frame,
+        };
         for next in &raw.events[i + 1..] {
             match next {
                 Event::Key {
@@ -414,12 +464,20 @@ pub(super) fn clipboard_chords(
                         (Event::Copy | Event::Paste(_), Key::Insert) | (Event::Cut, Key::Delete)
                     ) =>
                 {
-                    let mods = if modifiers.is_none() {
+                    input.source = ClipboardSource::KeyRelease;
+                    let mods = if !modifiers.is_none() {
+                        *modifiers
+                    } else if !held.is_none() {
                         held
                     } else {
-                        *modifiers
+                        input.source = ClipboardSource::ModifiersReleasedFirst;
+                        match (event, key) {
+                            (Event::Copy, Key::Insert) => CTRL,
+                            (_, Key::Insert | Key::Delete) => SHIFT,
+                            _ => PRIMARY,
+                        }
                     };
-                    chord = Chord::event(*key, mods);
+                    input.chord = Chord::event(*key, mods);
                     break;
                 }
                 Event::Key { pressed: true, .. } | Event::Copy | Event::Cut | Event::Paste(_) => {
@@ -428,7 +486,7 @@ pub(super) fn clipboard_chords(
                 _ => (),
             }
         }
-        chords.push(chord);
+        chords.push(input);
     }
     chords.into_iter()
 }

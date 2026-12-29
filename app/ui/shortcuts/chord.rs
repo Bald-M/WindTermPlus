@@ -117,8 +117,16 @@ impl Chord {
         label
     }
 
-    /// A terminal shortcut may use these navigation keys, but text fields
-    /// need them for cursor movement, word deletion and selection.
+    fn system_command(self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.mods.mac_cmd
+        } else {
+            self.mods.ctrl
+        }
+    }
+
+    /// These keys can be bound in the terminal. Text fields keep navigation,
+    /// deletion, selection and undo/redo even with legacy assistant bindings.
     pub fn editor_key(self) -> bool {
         use Key::*;
         matches!(
@@ -133,21 +141,15 @@ impl Chord {
                 | Delete
                 | PageUp
                 | PageDown
-        )
+        ) || (self.system_command() && !self.mods.alt && matches!(self.key, A | Y | Z))
     }
 
     /// Keep ordinary typing, control sequences and system shortcuts available.
     pub fn available(self) -> bool {
         use Key::*;
         let m = self.mods;
-        let system_command = if cfg!(target_os = "macos") {
-            m.mac_cmd
-        } else {
-            m.ctrl
-        };
         if matches!(self.key, Escape | Copy | Paste | Cut | BrowserBack)
             || (!cfg!(target_os = "macos") && m.alt && self.key == F4)
-            || (system_command && !m.alt && matches!(self.key, A | Y | Z))
             || (self.key == Tab && (m.mac_cmd || m.alt))
             || (m.mac_cmd && matches!(self.key, H | M | Space))
             || (m.mac_cmd && m.ctrl && matches!(self.key, F | Q))
@@ -156,7 +158,7 @@ impl Chord {
         }
         // egui-winit replaces these keys with clipboard events before we get
         // them. They can be restored on their own rows, never reassigned.
-        if system_command && matches!(self.key, C | V | X)
+        if self.system_command() && matches!(self.key, C | V | X)
             || cfg!(windows)
                 && ((m.shift && matches!(self.key, Insert | Delete))
                     || (m.ctrl && self.key == Insert))

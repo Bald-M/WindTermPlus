@@ -193,15 +193,19 @@ impl TerminalApp {
             Ok(cfg) => Self::start(ctx, cfg, path),
             Err(e) => {
                 let mut app = Self::start(ctx, Settings::default(), None);
-                app.unreadable_settings = path;
-                app.dialog = Some(Dialog::Error(crate::language::local_format!(
-                    lang,
-                    "{e}\nUsing defaults for this session. The original settings file is unchanged.",
-                    "{e}\n本次使用默认设置，原文件将保留。"
-                )));
+                app.settings_error(path, e);
                 app
             }
         }
+    }
+
+    fn settings_error(&mut self, path: Option<PathBuf>, error: String) {
+        self.unreadable_settings = path;
+        self.dialog = Some(Dialog::Error(crate::language::local_format!(
+            self.cfg.language,
+            "{error}\nUsing defaults for this session. The original settings file is unchanged.",
+            "{error}\n本次使用默认设置，原文件将保留。"
+        )));
     }
 
     fn protected_settings(&self) -> Option<&std::path::Path> {
@@ -546,10 +550,7 @@ impl TerminalApp {
             else {
                 return true;
             };
-            if shortcuts::Chord::event(*key, *modifiers).editor_key() {
-                return true;
-            }
-            match self.cfg.shortcut(*key, *modifiers) {
+            match self.cfg.editor_shortcut(*key, *modifiers) {
                 // The editor, the search bar or the command bar handles these itself.
                 None
                 | Some(
@@ -661,7 +662,7 @@ impl TerminalApp {
         if self.find.is_some() {
             if let Some(index) = raw.events.iter().position(|e| {
                 matches!(e, Event::Key { key, pressed: true, modifiers, .. }
-                    if self.cfg.shortcut(*key, *modifiers) == Some(Command::FocusCommandBar))
+                    if self.cfg.editor_shortcut(*key, *modifiers) == Some(Command::FocusCommandBar))
             }) {
                 // Only the input after the shortcut belongs to the new editor.
                 let text = shortcuts::companion_text(&raw.events[index])
@@ -791,7 +792,7 @@ impl TerminalApp {
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
                     Event::Copy | Event::Cut => {
                         let shortcuts::Chord { key, mods } =
-                            clipboard.next().expect("clipboard event");
+                            clipboard.next().expect("clipboard event").chord;
                         if !cfg!(target_os = "macos")
                             && mods.ctrl
                             && !mods.shift
@@ -808,19 +809,14 @@ impl TerminalApp {
                         }
                     }
                     Event::Paste(text) => {
-                        let shortcuts::Chord { key, mods } =
-                            clipboard.next().expect("clipboard event");
+                        let input = clipboard.next().expect("clipboard event");
                         // eframe drains the old requests before processing new
                         // viewport commands. Allow the intervening empty frame,
                         // but expire a request for an empty clipboard.
                         let requested = self.paste_requested.take().is_some_and(|sent| {
                             ctx.cumulative_frame_nr().saturating_sub(sent) <= 2
                         });
-                        if !requested
-                            && !mods.is_none()
-                            && (mods.mac_cmd || mods.ctrl || key == Key::Insert)
-                            && self.cfg.shortcut(key, mods) != Some(Command::Paste)
-                        {
+                        if !input.allows_paste(&self.cfg, requested) {
                             return false;
                         }
                         if self.cfg.paste_to_command_bar {

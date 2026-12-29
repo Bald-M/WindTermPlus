@@ -248,6 +248,7 @@ mod tests {
         assert!(help.matches(Modifiers::SUPER, Key::Character("/".into())));
         assert!(accelerator(Command::Copy, chord).is_none());
         assert!(accelerator(Command::Assistant, chord).is_none());
+        assert!(accelerator(Command::New, Chord::parse("Cmd+Z").unwrap()).is_none());
         // AppKit through muda only supports F1 through F24.
         assert!(accelerator(Command::New, Chord::parse("Alt+F25").unwrap()).is_none());
     }

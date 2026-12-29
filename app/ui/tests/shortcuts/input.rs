@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::shortcuts::Chord;
+use crate::ui::shortcuts::{Chord, clipboard_chords};
 
 fn clipboard_modifiers() -> Modifiers {
     if cfg!(target_os = "macos") {
@@ -31,9 +31,21 @@ fn releasing_a_paste_shortcut_in_one_frame_does_not_bypass_unbinding() {
     };
     send(&ctx, &mut app, fast_paste());
     assert!(app.dialog.is_none());
+    let released_first = || {
+        vec![
+            Event::Paste("hidden\n".into()),
+            released(Key::V, Modifiers::NONE),
+        ]
+    };
+    send(&ctx, &mut app, released_first());
+    assert!(app.dialog.is_none());
+    // An unanswered request must not authorize a later physical shortcut.
+    app.paste_requested = Some(ctx.cumulative_frame_nr());
+    send(&ctx, &mut app, released_first());
+    assert!(app.dialog.is_none());
     app.run(&ctx, Command::Help);
     click_label(&ctx, &mut app, "新建本地终端");
-    window_frame(&ctx, &mut app, fast_paste());
+    window_frame(&ctx, &mut app, released_first());
     let out = window_frame(&ctx, &mut app, vec![]);
     let chord = Chord::event(Key::V, clipboard_modifiers()).label();
     assert!(
@@ -41,6 +53,27 @@ fn releasing_a_paste_shortcut_in_one_frame_does_not_bypass_unbinding() {
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(&chord)))
     );
+}
+
+#[test]
+fn a_paste_with_no_remaining_modifiers_requires_its_possible_bindings() {
+    let mut cfg = Settings::default();
+    let raw = RawInput {
+        events: vec![
+            Event::Paste("draft".into()),
+            released(Key::V, Modifiers::NONE),
+        ],
+        ..Default::default()
+    };
+    let gesture = clipboard_chords(&raw, Modifiers::NONE).next().unwrap();
+    assert!(gesture.allows_paste(&cfg, false));
+    if !cfg!(target_os = "macos") {
+        cfg.shortcuts.insert("paste_ctrl".into(), "F8".into());
+        assert!(!gesture.allows_paste(&cfg, false));
+        cfg.shortcuts.clear();
+    }
+    cfg.shortcuts.insert("paste".into(), "F8".into());
+    assert!(!gesture.allows_paste(&cfg, true));
 }
 
 #[test]
@@ -146,13 +179,36 @@ fn keyboard_help_has_its_own_platform_chord() {
 }
 
 #[test]
-fn edit_shortcuts_cannot_be_reassigned_to_window_actions() {
-    let mods = clipboard_modifiers();
-    let z = Chord::event(Key::Z, mods);
+fn a_legacy_assistant_binding_keeps_working_outside_editors() {
+    let dir = tempfile::tempdir().unwrap();
+    let z = Chord::event(Key::Z, clipboard_modifiers());
     let mut cfg = Settings::default();
-    cfg.shortcuts.insert("close_pane".into(), z.name());
-    assert!(cfg.validate_shortcuts(cfg.language).is_err());
-    assert_eq!(cfg.shortcut(z.key, z.mods), None);
+    cfg.ai.open_key = z.name();
+    cfg.shortcuts.insert("new".into(), "F8".into());
+    cfg.validate_shortcuts(cfg.language).unwrap();
+    cfg.export_shortcuts(&dir.path().join("bindings.json"), None)
+        .unwrap();
+    assert_eq!(cfg.shortcut(z.key, z.mods), Some(Command::Assistant));
+}
+
+#[test]
+fn editor_undo_is_not_replaced_by_a_window_action() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    let z = Chord::event(Key::Z, clipboard_modifiers());
+    app.cfg.shortcuts.insert("close_pane".into(), z.name());
+    assert_eq!(app.cfg.shortcut(z.key, z.mods), Some(Command::ClosePane));
+    app.run(&ctx, Command::FocusCommandBar);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    assert!(TerminalApp::editing(&ctx));
+    let mut raw = RawInput {
+        events: vec![press(z.key, z.mods)],
+        ..Default::default()
+    };
+    app.keyboard(&ctx, &mut raw);
+    assert_eq!(raw.events, [press(z.key, z.mods)]);
+    assert!(app.dialog.is_none());
 }
 
 #[cfg(target_os = "macos")]
@@ -176,8 +232,8 @@ fn bad_settings_stay_protected_without_reenabling_writes() {
     let history = temp.path().join("command-history.json");
     std::fs::write(&path, "malformed").unwrap();
     std::fs::write(&history, "keep").unwrap();
-    let ctx = Context::default();
-    let app = TerminalApp::load_settings(&ctx, Some(path.clone()), crate::Language::English);
+    let (_, mut app) = desk_without_shell(crate::Language::English);
+    app.settings_error(Some(path.clone()), Settings::read(&path).unwrap_err());
     assert!(app.path.is_none());
     assert!(matches!(app.dialog, Some(Dialog::Error(_))));
     for file in [&path, &history] {
@@ -236,4 +292,28 @@ fn arrow_bindings_leave_word_motion_in_focused_text_fields() {
     app.keyboard(&ctx, &mut raw);
     assert_eq!(raw.events, [press(Key::ArrowLeft, Modifiers::ALT)]);
     assert_eq!(app.desk.panes.len(), count);
+}
+
+#[test]
+fn reassigning_edit_command_does_not_take_word_motion_from_find() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    app.cfg
+        .shortcuts
+        .insert("edit_command".into(), "Alt+Left".into());
+    app.run(&ctx, Command::Find);
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::Text("first word".into()),
+            press(Key::ArrowLeft, Modifiers::ALT),
+        ],
+    );
+    assert_eq!(
+        app.find.as_ref().map(|s| s.query.as_str()),
+        Some("first word")
+    );
 }

@@ -75,7 +75,7 @@ impl Keyboard {
                     chord.get_or_insert_with(|| Chord::event(*key, *modifiers));
                 }
                 Event::Copy | Event::Paste(_) | Event::Cut => {
-                    chord = chord.or(clipboard.next());
+                    chord = chord.or(clipboard.next().map(|input| input.chord));
                 }
                 Event::Key { .. } | Event::Text(_) | Event::Ime(_) => (),
                 _ => return true,
