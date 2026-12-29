@@ -281,13 +281,19 @@ fn ssh_filer_header_targets_directory_and_property_changes_only_the_open_file() 
     right_click(&ctx, &mut app, sample);
     click_label(&ctx, &mut app, "属性…");
     wait(&ctx, &mut app, "UID / GID");
+    let select_all = Modifiers::MAC_CMD | Modifiers::COMMAND;
     click_label(&ctx, &mut app, "0600");
-    press(
-        &ctx,
-        &mut app,
-        Key::A,
-        Modifiers::MAC_CMD | Modifiers::COMMAND,
+    press(&ctx, &mut app, Key::A, select_all);
+    window_frame(&ctx, &mut app, vec![Event::Paste("00777".into())]);
+    click_label(&ctx, &mut app, "应用权限");
+    assert!(
+        app.file_job.is_none(),
+        "a five-digit mode must not be truncated and applied"
     );
+    wait(&ctx, &mut app, "请输入三位或四位八进制权限。");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    click_label(&ctx, &mut app, "00777");
+    press(&ctx, &mut app, Key::A, select_all);
     type_text(&ctx, &mut app, "640");
     click_label(&ctx, &mut app, "应用权限");
     let deadline = Instant::now() + Duration::from_secs(6);

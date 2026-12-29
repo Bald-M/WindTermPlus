@@ -448,11 +448,14 @@ impl Form {
                             editable = matches!(a.kind(), 0o040000 | 0o100000);
                             let mut preview = mode;
                             if editable {
-                                ui.add(
-                                    field(&mut self.input, "0644")
-                                        .desired_width(55.)
-                                        .char_limit(4),
-                                );
+                                // Keep a pasted fifth digit so validation rejects the
+                                // entire value instead of applying a different mode.
+                                if ui
+                                    .add(field(&mut self.input, "0644").desired_width(55.))
+                                    .changed()
+                                {
+                                    self.error.clear();
+                                }
                                 let new_mode = parse_mode(&self.input);
                                 changed = new_mode != Some(mode & 0o7777);
                                 if let Some(bits) = new_mode {
