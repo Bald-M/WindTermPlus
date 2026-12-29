@@ -19,7 +19,7 @@ impl Files {
         } else {
             crate::language::local_format!(lang, "{} items", "{} 项", self.entries.len())
         };
-        if self.total_size > 0 {
+        if self.entries.iter().any(|entry| entry.size.is_some()) {
             status.push(' ');
             if let Some(entry) = selected.filter(|entry| entry.size.is_some()) {
                 status.push_str(&entry.size_label);
@@ -30,13 +30,19 @@ impl Files {
         status
     }
 
-    pub(super) fn footer(&self, ui: &mut Ui, p: Palette, foot: Rect) -> Option<Action> {
+    pub(super) fn footer(&mut self, ui: &mut Ui, p: Palette, foot: Rect) -> Option<Action> {
         // Changing the tool count on selection must not renumber the file
         // rows between the first and second click of a double-click.
         let ui = &mut sub_ui(ui, foot, "file-footer");
         let lang = Language::current(ui.ctx());
         let mut status = self.status(lang);
         let width = label_width(ui, &status);
+        if self.loading.is_none() {
+            // A shrinking window stops at the whole text. Text that is cut already
+            // does not widen the panel.
+            let least = (width + 45.7).ceil();
+            self.least = if least <= foot.width() { least } else { 0. };
+        }
         let (offset, visible) = toolbar(foot.width(), width);
         let first = foot.left_center() + vec2(offset, -1.);
         let label = foot.with_max_x(first.x - 16.).translate(vec2(0., -0.5));
@@ -74,10 +80,7 @@ impl Files {
         if visible < tools.len() {
             let center = foot.right_center() - vec2(8., 1.);
             let label = lang.pick("More Tools", "显示更多工具");
-            let more =
-                hit(ui, Rect::from_center_size(center, vec2(16., 24.)), label).on_hover_text(label);
-            let ink = egui::Color32::from_gray(if p.dark { 80 } else { 126 });
-            icons::draw(ui, center, icons::Symbol::Overflow, ink);
+            let more = overflow(ui, p, center, label);
             egui::Popup::menu(&more).show(|ui| {
                 for &(item, _, label) in &tools[visible..] {
                     if ui.button(label).clicked() {
@@ -89,6 +92,15 @@ impl Files {
         }
         action
     }
+}
+
+/// The arrow at the end of a tool bar that has more tools than space.
+pub(super) fn overflow(ui: &mut Ui, p: Palette, center: egui::Pos2, label: &str) -> egui::Response {
+    let area = Rect::from_center_size(center, vec2(16., 24.));
+    let more = hit(ui, area, label).on_hover_text(label);
+    let ink = egui::Color32::from_gray(if p.dark { 80 } else { 126 });
+    icons::draw(ui, center, icons::Symbol::Overflow, ink);
+    more
 }
 
 // Return the first tool's center and the number of tools on the bar.
@@ -134,7 +146,7 @@ mod tests {
     fn narrow_filer_keeps_both_hidden_actions_in_the_overflow_menu() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("example"), "data").unwrap();
-        let files = Files {
+        let mut files = Files {
             entries: list(dir.path(), false).unwrap(),
             selected: Some(0),
             total_size: 4,
@@ -146,7 +158,7 @@ mod tests {
             ("Go to Session Directory", Action::Home),
         ] {
             let ctx = egui::Context::default();
-            let frame = |click: Option<egui::Pos2>| {
+            let mut frame = |click: Option<egui::Pos2>| {
                 let raw = click
                     .map(|pos| pointer_input(pos, true))
                     .unwrap_or_default();
@@ -175,6 +187,48 @@ mod tests {
             assert!(frame(Some(at)).1 == Some(expected), "{name}");
             assert!(!egui::Popup::is_any_open(&ctx));
         }
+    }
+
+    #[test]
+    fn sizes_are_shortened_like_the_original() {
+        for (size, label) in [
+            (999, "999 Bytes"),
+            (1_234, "1.2 KB"),
+            (12_000, "12 KB"),
+            (150_400, "150.4 KB"),
+            (999_999, "1,000.0 KB"),
+            (1_000_000, "1 MB"),
+            (1_500_000, "1.50 MB"),
+            (1_998_000, "2.00 MB"),
+            (1_234_567_890, "1.23 GB"),
+        ] {
+            assert_eq!(bytes(size), label);
+        }
+    }
+
+    #[test]
+    fn whole_text_holds_the_panel_open_and_cut_text_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..9 {
+            fs::write(dir.path().join(i.to_string()), "").unwrap();
+        }
+        let mut files = Files {
+            entries: list(dir.path(), false).unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(files.status(Language::English), "9 items 0 Bytes");
+        let mut least = |width: f32| {
+            let foot = Rect::from_min_size(egui::pos2(10., 10.), vec2(width, 30.));
+            let _ = egui::Context::default().run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    files.footer(ui, Palette::new(true), foot);
+                });
+            });
+            files.least
+        };
+        assert_eq!(least(193.), 154.);
+        assert_eq!(least(154.), 154.);
+        assert_eq!(least(151.), 0.);
     }
 
     #[test]

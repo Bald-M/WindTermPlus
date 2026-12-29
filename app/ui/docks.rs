@@ -242,8 +242,8 @@ impl TerminalApp {
                 (rect.width() - 260.).max(min)
             };
             let range = if side == 0 {
-                // The file list's footer needs the wider side.
-                let least = if lower { 161_f32.min(half) } else { min };
+                let least = if lower { self.files.least } else { 0. };
+                let least = least.min(half).max(min);
                 least..=remaining.max(least)
             } else {
                 let least = rect.width() - remaining;

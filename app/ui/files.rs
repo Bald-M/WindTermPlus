@@ -12,6 +12,8 @@ struct Entry {
     path: PathBuf,
     directory: bool,
     symlink: bool,
+    /// The name in lower case, for sorting.
+    folded: String,
     extension: String,
     mode: Option<u32>,
     modified: Option<std::time::SystemTime>,
@@ -43,6 +45,7 @@ fn list(path: &Path, hidden: bool) -> Result<Vec<Entry>, UiError> {
             directory: metadata.as_ref().is_some_and(|m| m.is_dir()),
             symlink: metadata.as_ref().is_some_and(|m| m.is_symlink()),
             mode: metadata.as_ref().map(attributes::mode),
+            folded: item.file_name().to_string_lossy().to_lowercase(),
             extension,
             path,
             modified,
@@ -75,34 +78,38 @@ impl Sort {
     fn apply(&self, entries: &mut [Entry]) {
         entries.sort_by(|a, b| {
             let order = match self.column {
-                Column::Name => a.path.cmp(&b.path),
+                Column::Name => a.folded.cmp(&b.folded),
                 Column::Modified => a.modified.cmp(&b.modified),
                 Column::Kind => a.kind(self.language).cmp(b.kind(self.language)),
                 Column::Size => a.size.cmp(&b.size),
                 Column::Permissions => a.mode.cmp(&b.mode),
             }
-            .then(a.path.cmp(&b.path));
-            b.directory.cmp(&a.directory).then(if self.descending {
+            .then_with(|| a.path.cmp(&b.path));
+            let order = b.directory.cmp(&a.directory).then(order);
+            if self.descending {
                 order.reverse()
             } else {
                 order
-            })
+            }
         });
     }
 }
 
+/// Whole units have no fraction, kilobytes have one digit and larger units two.
 pub(super) fn bytes(size: u64) -> String {
-    if size < 1000 {
-        return format!("{size} Bytes");
+    let (unit, name, digits) = match size {
+        0..1_000 => (1, "Bytes", 0),
+        1_000..1_000_000 => (1_000, "KB", 1),
+        1_000_000..1_000_000_000 => (1_000_000, "MB", 2),
+        1_000_000_000..1_000_000_000_000 => (1_000_000_000, "GB", 2),
+        _ => (1_000_000_000_000, "TB", 2),
+    };
+    if size.is_multiple_of(unit) {
+        return format!("{} {name}", size / unit);
     }
-    let mut n = size as f64 / 1000.;
-    for unit in ["KB", "MB", "GB", "TB"] {
-        if n < 1000. || unit == "TB" {
-            return format!("{n:.2} {unit}");
-        }
-        n /= 1000.;
-    }
-    unreachable!()
+    let label = format!("{:.digits$} {name}", size as f64 / unit as f64);
+    // Rounding up to the next unit keeps the smaller one.
+    label.replacen("1000.", "1,000.", 1)
 }
 
 fn more_rows(l: crate::Language, local: bool, hidden: bool) -> Vec<popup::Row<Command>> {
@@ -147,6 +154,8 @@ pub(super) struct Files {
     sort: Sort,
     total_size: u64,
     size_chars: Option<usize>,
+    /// The width that the footer needs to keep its text whole.
+    pub(super) least: f32,
     error: Option<UiError>,
     loading: Option<mpsc::Receiver<Result<Vec<Entry>, UiError>>>,
     queued: Option<Context>,
@@ -270,7 +279,12 @@ impl TerminalApp {
                 };
             }
         }
-        let bar = top(&mut rect, if p.dark { 31. } else { 37. });
+        let mut bar = top(&mut rect, if p.dark { 31. } else { 37. });
+        // In the narrowest panel an overflow arrow stands in for the last tool.
+        let narrow = bar.width() < 154.;
+        if narrow {
+            bar.max.x += 12.;
+        }
         let at = |dx| bar.right_center() - vec2(dx, 0.);
         let mut visit = None;
         let edit = bar.shrink2(vec2(4., 4.)).with_max_x(bar.right() - 94.);
@@ -373,14 +387,19 @@ impl TerminalApp {
         {
             visit = Some(files.directory.clone());
         }
-        let more = tool(
-            ui,
-            p,
-            at(15.) + vec2(0., 1.5),
-            ico::DOTS_THREE_VERTICAL,
-            lang.pick("More", "更多"),
-            16.,
-        );
+        let label = lang.pick("More", "更多");
+        let more = if narrow {
+            footer::overflow(ui, p, at(20.), label)
+        } else {
+            tool(
+                ui,
+                p,
+                at(15.) + vec2(0., 1.5),
+                ico::DOTS_THREE_VERTICAL,
+                label,
+                16.,
+            )
+        };
         let hidden = self.cfg.interface.hidden_files;
         let popup = popup::below(&more, (-1., -0.5));
         if let Some(command) = popup::show(popup, p, || more_rows(lang, local.is_some(), hidden)) {
@@ -560,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn filer_type_and_permission_sorts_keep_directories_first() {
+    fn filer_descending_sorts_put_directories_last() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("folder")).unwrap();
         fs::write(dir.path().join("a.sh"), "").unwrap();
@@ -578,11 +597,28 @@ mod tests {
         sort.column = Column::Permissions;
         sort.descending = true;
         sort.apply(&mut rows);
-        assert!(rows[0].directory);
-        assert!(rows[1].path.ends_with("a.sh"));
+        assert!(rows[0].path.ends_with("a.sh"));
+        assert!(rows[2].directory);
         sort.descending = false;
         sort.apply(&mut rows);
         assert!(rows[1].path.ends_with("z.txt"));
+    }
+
+    #[test]
+    fn names_sort_without_regard_to_case_or_digits() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Zz2", "zz", "b", "A1", "a b", "_x", "9z", "10z", "中文"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        let rows = list(dir.path(), false).unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["10z", "9z", "_x", "a b", "A1", "b", "zz", "Zz2", "中文"]
+        );
     }
 
     #[test]
