@@ -36,7 +36,7 @@ pub enum KeyAction {
 pub struct SessionIcon(u8);
 
 impl SessionIcon {
-    pub const COUNT: u8 = 160;
+    pub const COUNT: u8 = 180;
     pub const DEFAULT: Self = Self(40);
 
     pub const fn index(self) -> usize {

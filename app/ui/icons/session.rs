@@ -66,7 +66,12 @@ fn pointer_rows(anchor: Pos2) -> impl Iterator<Item = Rect> {
 fn label(lang: Language, icon: SessionIcon) -> String {
     let n = icon.index();
     if n >= DEVICON_START {
-        return devicon::NAMES[n - DEVICON_START].to_owned();
+        let index = n - DEVICON_START;
+        if let Some(name) = devicon::NAMES.get(index) {
+            return (*name).to_owned();
+        }
+        let (en, zh) = devicon::BRANDS[index - devicon::NAMES.len()];
+        return lang.pick(en, zh).to_owned();
     }
     if n >= PRESET_START {
         return presets::NAMES[n - PRESET_START].to_owned();
@@ -244,10 +249,26 @@ fn palette_pointer_offsets_with_its_anchor_without_a_fringe() {
 }
 
 #[test]
+fn saved_brand_ids_keep_their_localized_labels() {
+    for (id, en, zh) in [
+        (159, "Vim", "Vim"),
+        (160, "Tencent", "腾讯"),
+        (161, "Alibaba", "阿里巴巴"),
+        (162, "Meituan", "美团"),
+        (163, "JD.com", "京东"),
+        (164, "Baidu", "百度"),
+    ] {
+        let icon = SessionIcon::try_from(id).unwrap();
+        assert_eq!(label(Language::English, icon), en);
+        assert_eq!(label(Language::SimplifiedChinese, icon), zh);
+    }
+}
+
+#[test]
 fn palette_has_labels_for_every_stored_value() {
     assert_eq!(
         SessionIcon::COUNT as usize,
-        DEVICON_START + devicon::NAMES.len()
+        DEVICON_START + devicon::NAMES.len() + devicon::BRANDS.len()
     );
     for language in [Language::English, Language::SimplifiedChinese] {
         let names: std::collections::HashSet<_> = (0..SessionIcon::COUNT)

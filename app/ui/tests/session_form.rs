@@ -1647,6 +1647,9 @@ fn compact_session_icon_picker_scrolls_to_the_last_technology_icon() {
             frame(vec![]);
         }
         frame(click_and_type(egui::pos2(458., 418.), vec![]));
-        assert_eq!(selected.unwrap().index(), 159);
+        assert_eq!(
+            selected.unwrap().index(),
+            usize::from(crate::SessionIcon::COUNT) - 1
+        );
     }
 }
