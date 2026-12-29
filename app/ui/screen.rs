@@ -449,9 +449,11 @@ pub fn show(
     }
     match shape {
         CursorShape::Block => {
-            // Its fractional sides are blended.
+            // Its fractional sides are blended. At other scales the rows are fractional
+            // too, and it would bleed into the next one.
             let block = egui::epaint::RectShape::filled(cursor, 0., screen.caret);
-            paint.add(block.with_round_to_pixels(false));
+            let snap = !matches!(ui.ctx().pixels_per_point(), 1. | 2.);
+            paint.add(block.with_round_to_pixels(snap));
         }
         CursorShape::Beam => {
             paint.rect_filled(

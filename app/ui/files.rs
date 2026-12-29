@@ -172,7 +172,6 @@ impl Files {
         }
     }
 
-    // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     /// The path field ends in a separator, as in the original.
     fn typed_path(&self) -> String {
         let mut path = self.directory.to_string_lossy().into_owned();
@@ -182,6 +181,7 @@ impl Files {
         path
     }
 
+    // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
         self.recent.retain(|dir| *dir != path);
         self.recent.insert(0, path.clone());
@@ -259,6 +259,8 @@ impl TerminalApp {
             files.pane = main;
             if let Some(path) = local {
                 files.visit(ui.ctx(), path.clone());
+                // A draft belongs to the pane it was typed in.
+                files.path = files.typed_path();
             } else {
                 *files = Files {
                     pane: main,

@@ -71,8 +71,8 @@ impl TerminalApp {
         // font's own advance, not the one quantized for painting.
         let date_width = (date.len() as f32 * 12. * 1229. / 2048.).ceil() + 14.;
         let english = lang == crate::Language::English;
-        // Date, link and lock boxes, 6 apart, the labels with a padding of 4. In a narrow window these three
-        // shrink to a common width before the fields give way.
+        // Date, link and lock boxes, 6 apart, the labels with a padding of 4. In a
+        // narrow window these three shrink to a common width before the fields give way.
         let mut boxes = [date_width, 147., if english { 126. } else { 70. }];
         if let Some(fields) = &fields
             && r.width() > 735.

@@ -280,10 +280,12 @@ pub(super) fn draw(
             } else {
                 info.number.to_string()
             };
-            // Aligning to the right would round the width of the text.
-            let digits = label.len() as f32;
+            // Aligning to the right would round the width of the text. The margin
+            // does not take part in the character spacing.
+            let digit = m.cell.x / spacing(display.preferences.character_spacing);
+            let width = digit * label.len() as f32;
             paint.text(
-                pos2(m.area.left() - m.cell.x * (2.6 + digits) + 0.25, y),
+                pos2(m.area.left() - m.cell.x * 2.6 - width + 0.25, y),
                 egui::Align2::LEFT_CENTER,
                 label,
                 font.clone(),
@@ -291,12 +293,15 @@ pub(super) fn draw(
             );
         }
         // The last line of the buffer has no end yet, so its prompt is still open.
-        if bands[index] > 0 && !info.last && display.preferences.highlight_prompt {
+        // A fold button takes the place of the last plain run.
+        let button =
+            info.folded && numbers && lines[index + 1..].iter().any(|line| line.prompt.is_some());
+        let times = bands[index].saturating_sub(2 * usize::from(button));
+        if times > 0 && !info.last && display.preferences.highlight_prompt {
             paint.rect_filled(
                 Rect::from_min_size(cell.min, vec2(m.area.width(), m.cell.y)),
                 0.,
-                // The fold button takes the place of the last run.
-                band(p, bands[index].saturating_sub(2 * usize::from(info.folded))),
+                band(p, times),
             );
         }
         if info.wraps && display.preferences.show_wrap {
