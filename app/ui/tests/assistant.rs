@@ -13,7 +13,7 @@ use std::path::Path;
 const CONFIRMABLE: Duration = Duration::from_millis(650);
 
 /// A real interactive zsh with the bundled integration and nothing of the user's.
-fn zsh(home: &Path, ai: AiSettings) -> (Context, TerminalApp) {
+pub(super) fn zsh(home: &Path, ai: AiSettings) -> (Context, TerminalApp) {
     let (ctx, mut app) = desk("/bin/cat", &[], home.into());
     app.cfg.ai = ai;
     app.desk.integration = Some(home.join("integration"));
@@ -41,7 +41,7 @@ fn shell(ctx: &Context, app: &TerminalApp, home: &Path) -> Session {
     Session::spawn(launch, size(100, 24), &app.cfg, ctx).unwrap()
 }
 
-fn replace(ctx: &Context, app: &mut TerminalApp, home: &Path) {
+pub(super) fn replace(ctx: &Context, app: &mut TerminalApp, home: &Path) {
     let session = shell(ctx, app, home);
     let id = app.desk.active_id().unwrap();
     let pane = app.desk.panes.get_mut(&id).unwrap();
@@ -77,7 +77,7 @@ fn line(app: &TerminalApp) -> Option<String> {
     }
 }
 
-fn ready(ctx: &Context, app: &mut TerminalApp) {
+pub(super) fn ready(ctx: &Context, app: &mut TerminalApp) {
     until(ctx, app, "prompt", |app| {
         app.settled_line().is_some_and(|l| l.text.is_empty())
     });

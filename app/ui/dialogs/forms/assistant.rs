@@ -412,7 +412,7 @@ fn privacy(l: crate::Language) -> &'static str {
     )
 }
 
-fn wrapped(s: &Sheet<'_>, r: Rect, text: &str, color: egui::Color32) {
+pub(super) fn wrapped(s: &Sheet<'_>, r: Rect, text: &str, color: egui::Color32) {
     let galley = s.ui.painter().layout(
         text.into(),
         egui::FontId::proportional(12.),

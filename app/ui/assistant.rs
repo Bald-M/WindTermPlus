@@ -91,7 +91,7 @@ pub(super) struct Facts {
     host: Option<Host>,
     socket: Option<PathBuf>,
     remote: bool,
-    private: Vec<(String, &'static str)>,
+    pub(super) private: Vec<(String, &'static str)>,
 }
 
 impl Facts {
@@ -856,7 +856,6 @@ fn editor(ui: &mut Ui, p: Palette, width: f32, add: impl FnOnce(&mut Ui) -> egui
     );
 }
 
-#[cfg(test)]
 impl Assistant {
     pub fn is_open(&self) -> bool {
         self.panel.is_some()

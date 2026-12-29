@@ -10,6 +10,7 @@ mod files;
 mod focus;
 mod icons;
 mod line_edit;
+mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
@@ -78,6 +79,7 @@ enum Dialog {
         text: String,
         delivery: Option<sender::Options>,
     },
+    Mcp(mcp::Pending),
     Execute {
         id: u64,
         text: String,
@@ -124,6 +126,7 @@ pub struct TerminalApp {
     command_bar: command_bar::Bar,
     suggestions: suggestion::Suggestions,
     assistant: assistant::Assistant,
+    mcp: mcp::State,
     find: Option<Search>,
     dialog: Option<Dialog>,
     notice: Option<(String, Instant)>,
@@ -183,6 +186,7 @@ impl TerminalApp {
         };
         // Only the real application reads shell history and the credential store.
         app.suggestions.home = dirs::home_dir();
+        app.mcp.directory = crate::mcp::Server::local_dir().ok();
         if app.path.is_some() {
             app.assistant.vault = std::sync::Arc::new(crate::ai::credentials::System::default());
         }
@@ -238,6 +242,7 @@ impl TerminalApp {
             command_bar: Default::default(),
             suggestions: Default::default(),
             assistant: Default::default(),
+            mcp: Default::default(),
             dialog: None,
             find: None,
             notice: None,
@@ -878,6 +883,7 @@ impl TerminalApp {
 
 impl eframe::App for TerminalApp {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.mcp.server = None;
         self.desk.log_writers.finish();
     }
 
@@ -929,6 +935,7 @@ impl eframe::App for TerminalApp {
         if !log_errors.is_empty() {
             self.notify(log_errors.join(" · "));
         }
+        self.poll_mcp(ctx);
         self.update_focus(ctx);
         self.suggest(ctx);
         let title = self

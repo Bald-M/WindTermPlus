@@ -4,6 +4,14 @@ use eframe::egui;
 use windterm_plus::TerminalApp;
 
 fn main() -> eframe::Result {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--mcp-stdio")) {
+        if windterm_plus::mcp_stdio(args.next().as_deref()).is_err() {
+            eprintln!("WindTermPlus MCP unavailable. Enable MCP in Preferences → MCP Connectors.");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/WindTermPlus.png"))
         .expect("bundled PNG icon");
     let options = eframe::NativeOptions {

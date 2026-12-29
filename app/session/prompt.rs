@@ -174,15 +174,60 @@ impl Session {
 
     /// The most recent visible output, for a request the user explicitly attached it to.
     pub(crate) fn recent_output(&self, rows: i32) -> String {
+        self.output_rows(rows + 1, true).0
+    }
+
+    /// Redact whole logical lines with context before cropping to the requested
+    /// screen rows. Neither the context nor the line being typed is returned.
+    pub(crate) fn completed_output(
+        &self,
+        rows: u16,
+        redact: impl FnOnce(String) -> String,
+    ) -> String {
+        let (text, skip) = self.output_rows(i32::from(rows), false);
+        redact(text)
+            .split('\n')
+            .skip(skip)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn output_rows(&self, rows: i32, include_cursor: bool) -> (String, usize) {
         let term = self.grid.lock();
         if term.mode().contains(TermMode::ALT_SCREEN) {
-            return String::new();
+            return Default::default();
         }
-        let end = term.grid().cursor.point;
-        let start = term.topmost_line().max(end.line - rows);
+        let mut end = term.grid().cursor.point.line;
+        let top = term.topmost_line();
+        if !include_cursor {
+            let cursor = end;
+            while end > top && wraps(&term.grid()[end - 1i32][..]) {
+                end -= 1i32;
+                if cursor - end > 100 {
+                    return Default::default();
+                }
+            }
+            end -= 1i32;
+        }
+        let mut line = top.max(end - (rows - 1));
+        // A cropped prefix might include the label that identifies a secret.
+        if !include_cursor {
+            while line > top && line <= end && wraps(&term.grid()[line - 1i32][..]) {
+                line += 1i32;
+            }
+        }
+        if line > end {
+            return Default::default();
+        }
+        let first = line;
+        if !include_cursor {
+            // A PEM header can be outside the requested range while the footer
+            // is still being printed. Bound the lookback even for huge histories.
+            line = top.max(first - 128i32);
+        }
+        let mut skip = 0;
         let mut text = String::new();
-        let mut line = start;
-        while line <= end.line {
+        while line <= end {
             let cells = &term.grid()[line][..];
             let mut row = String::new();
             if push(cells, &mut row) {
@@ -190,9 +235,12 @@ impl Session {
             }
             if !wraps(cells) {
                 text.push('\n');
+                if line < first {
+                    skip += 1;
+                }
             }
             line += 1i32;
         }
-        text.trim_end().into()
+        (text.trim_end().into(), skip)
     }
 }

@@ -31,6 +31,7 @@ open dist/WindTermPlus.app
 - 按 `⌘N` 新建会话，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。拖动分隔线调整窗格大小。
 - 按 `⌘⌥L` 在底部输入框本地编辑命令，按回车执行。**History**（历史）可搜索并回填命令，**Options**（选项）可让终端粘贴先进入输入框。[使用说明](docs/terminal.md#在本地编辑命令)
 - 输入时，历史中匹配的命令以灰字显示在光标后，按 Tab 或 → 采纳。按 `⌘I`，或在配置模型后于空命令行输入 `#`，即可用自然语言描述任务。生成的命令只是建议，按 Tab 插入，按回车执行。在「偏好设置 → AI 助手」配置服务和 API Key。[使用说明](docs/terminal.md#ai-助手)
+- 在「偏好设置 → MCP 连接器」中，可让 Codex 或 Claude Code 访问当前窗口。为每个本地或 SSH 终端单独选择只读或逐次确认执行。MCP 默认关闭。[连接和授权](docs/terminal.md#mcp-连接器)
 - 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
 - 界面默认使用英文。按 `⌘,`，选择 **Appearance → Language → 简体中文 → Apply**，当前窗口和 macOS 应用菜单会立即切换。选择「外观 → 语言 → English → 应用设置」可切回英文。
 - 在会话树右键选择 **Property**，打开 **SSH → Authentication** 设置认证方式和身份文件路径。**Session → Preferences → Default Session Settings...** 修改新会话使用的默认值。

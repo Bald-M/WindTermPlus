@@ -6,6 +6,7 @@ mod assistant;
 mod command_bar;
 mod files;
 mod input;
+mod mcp;
 mod preferences;
 mod sender;
 mod session_form;

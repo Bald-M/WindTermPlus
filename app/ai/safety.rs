@@ -92,7 +92,7 @@ pub(crate) fn sensitive(text: &str) -> bool {
             r"private[_-]?key|_key|authorization)[\w-]*['\x22]?\s*[=:]\s*['\x22]?[^\s'\x22]",
             r"|--?(?:pass\w*|token|secret|api-?key|access-?key|credentials?)[\w-]*\s+[^\s-]",
             r"|bearer\s+\S|sshpass|://[^/\s:@]*:[^@\s/]+@|-----BEGIN",
-            r"|\b(?:sk|rk|pk)-[\w-]{12,}|\bgh[pousr]_\w{16,}|\bgithub_pat_|\bglpat-|\bxox[abeprs]-|\bAKIA[0-9A-Z]{12,}",
+            r"|\b(?:sk|rk|pk|ark)-[\w-]{12,}|\bgh[pousr]_\w{16,}|\bgithub_pat_|\bglpat-|\bxox[abeprs]-|\bAKIA[0-9A-Z]{12,}",
             r"|\beyJ[\w-]{10,}\.[\w-]{10,}|密码\s*[=:：]|口令\s*[=:：]",
         ))
         .unwrap()
@@ -114,7 +114,10 @@ pub(crate) fn sensitive(text: &str) -> bool {
 
 /// Replace every line that may contain a credential.
 pub(crate) fn redact(text: &str) -> String {
-    let mut key_block = false;
+    // A terminal excerpt may start in a block whose header is outside the window.
+    let mut key_block = text
+        .find("-----END")
+        .is_some_and(|end| !text[..end].contains("-----BEGIN"));
     text.split('\n')
         .map(|line| {
             let hidden = key_block || sensitive(line);

@@ -493,7 +493,7 @@ fn preference_pages(language: crate::Language) -> std::collections::BTreeSet<Str
     for _ in 0..3 {
         window_frame(&ctx, &mut app, vec![]);
     }
-    for n in 0..20 {
+    for n in 0..21 {
         window_click(&ctx, &mut app, egui::pos2(369., 93. + n as f32 * 24.));
         seen.extend(texts(&window_frame(&ctx, &mut app, vec![])));
     }
@@ -516,6 +516,8 @@ fn every_preferences_page_uses_one_language() {
         "dige-black",
         "Roboto Mono",
         "OpenAI",
+        "Codex",
+        "Claude Code",
         "Google",
         "Bing",
         "Github",
@@ -848,4 +850,31 @@ fn hovering_opens_a_tab_once_and_never_undoes_the_keyboard() {
         frame(&mut app, 0.1, None);
     }
     assert_eq!(app.desk.active_id(), Some(second));
+}
+
+#[test]
+fn mcp_connectors_has_localized_access_and_agent_controls() {
+    for (language, labels) in [
+        (
+            crate::Language::English,
+            [
+                "MCP Connectors",
+                "Session Access",
+                "Enable MCP for this window",
+                "Refresh",
+            ],
+        ),
+        (
+            crate::Language::SimplifiedChinese,
+            ["MCP 连接器", "会话权限", "为此窗口启用 MCP", "刷新"],
+        ),
+    ] {
+        let (ctx, mut app) = desk_without_shell(language);
+        app.run(&ctx, Command::Settings);
+        click_label(&ctx, &mut app, labels[0]);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        for label in labels.into_iter().chain(["Codex", "Claude Code"]) {
+            assert!(label_rect(&out, label).is_some(), "missing {label}");
+        }
+    }
 }

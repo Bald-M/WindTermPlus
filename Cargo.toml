@@ -20,17 +20,20 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
 egui-phosphor = "0.11"
+getrandom = "0.3"
 polling = "3"
 regex = "1"
+rmcp = { version = "3.13", default-features = false, features = ["server", "macros"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "macros", "net", "io-util", "io-std", "sync", "process"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "system", "termios"] }
+rustix = { version = "1", features = ["fs", "process", "system", "termios"] }
 
 # Use the system TLS stack on macOS. Elsewhere avoid a build-time OpenSSL dependency.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
