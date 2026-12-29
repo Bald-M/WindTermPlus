@@ -99,26 +99,18 @@ impl TerminalApp {
             11.,
         )
         .clicked();
-        let (enter, shift, escape, step) = ui.input_mut(|i| {
-            let alt = egui::Modifiers::ALT;
-            let back = i.consume_key(alt | egui::Modifiers::SHIFT, Key::F3);
+        // Find Next/Previous are dispatched by editor_shortcuts before the
+        // text field. Only the local Enter and Escape gestures belong here.
+        let (enter, shift, escape) = ui.input(|i| {
             (
                 i.key_pressed(Key::Enter),
                 i.modifiers.shift,
                 i.key_pressed(Key::Escape),
-                back.then_some(true)
-                    .or_else(|| i.consume_key(alt, Key::F3).then_some(false)),
             )
         });
-        if (changed && self.cfg.interface.incremental_search)
-            || enter
-            || prev
-            || next
-            || all
-            || step.is_some()
-        {
-            let backwards = prev || step == Some(true) || (enter && shift);
-            self.seek(backwards, prev || next || enter || step.is_some(), all);
+        if (changed && self.cfg.interface.incremental_search) || enter || prev || next || all {
+            let backwards = prev || (enter && shift);
+            self.seek(backwards, prev || next || enter, all);
             input.request_focus();
         }
         if close || escape {

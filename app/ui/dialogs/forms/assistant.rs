@@ -198,7 +198,8 @@ impl AssistantForm {
         }))
     }
 
-    pub(super) fn show(&mut self, s: &mut Sheet<'_>, cfg: &mut AiSettings) {
+    pub(super) fn show(&mut self, s: &mut Sheet<'_>, settings: &mut Settings) -> bool {
+        let cfg = &mut settings.ai;
         let l = s.lang;
         let ctx = s.ui.ctx().clone();
         self.follow_address(&ctx, cfg);
@@ -211,8 +212,8 @@ impl AssistantForm {
         self.service(s, cfg, left);
         generation(s, cfg, left);
         prediction(s, cfg, left);
-        shortcuts(s, cfg, left);
         integration(s, cfg);
+        shortcuts(s, settings, left)
     }
 
     fn service(&mut self, s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
@@ -518,21 +519,39 @@ fn prediction(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
     );
 }
 
-fn shortcuts(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
+fn shortcuts(s: &mut Sheet<'_>, cfg: &Settings, left: f32) -> bool {
+    use crate::ui::shortcuts::Prediction;
     let l = s.lang;
     s.group_box(l.pick("Shortcuts", "快捷键"), 844., 966.);
-    for (y, name, value) in [
-        (875., l.pick("Ask AI:", "打开输入框:"), &mut cfg.open_key),
-        (905., l.pick("Next:", "下一条预测:"), &mut cfg.next_key),
+    for (y, name, command) in [
+        (879., l.pick("Ask AI:", "打开输入框:"), Command::Assistant),
         (
-            935.,
+            901.,
+            l.pick("Next:", "下一条预测:"),
+            Command::Prediction(Prediction::Next),
+        ),
+        (
+            923.,
             l.pick("Previous:", "上一条预测:"),
-            &mut cfg.previous_key,
+            Command::Prediction(Prediction::Previous),
         ),
     ] {
-        s.caption(12., y + 11.5, name);
-        s.edit(s.pref(left, y), value, "Cmd+I", false);
+        s.caption(12., y, name);
+        let label = cfg
+            .binding(command)
+            .map(shortcuts::Chord::label)
+            .unwrap_or_else(|| l.pick("Unbound", "未绑定").into());
+        s.caption(left, y, &label);
     }
+    controls::button(
+        s.ui,
+        s.p,
+        s.pref(12., 935.),
+        l.pick("Manage Shortcuts", "管理快捷键"),
+        false,
+        true,
+    )
+    .clicked()
 }
 
 fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {

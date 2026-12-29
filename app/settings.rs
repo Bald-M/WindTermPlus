@@ -81,6 +81,8 @@ pub struct Settings {
     pub paste_to_command_bar: bool,
     pub private_commands: bool,
     pub save_command_history: bool,
+    /// Overrides only. An empty value disables a built-in shortcut.
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     pub ai: crate::ai::AiSettings,
 }
 
@@ -102,6 +104,7 @@ impl Default for Settings {
             paste_to_command_bar: false,
             private_commands: false,
             save_command_history: false,
+            shortcuts: Default::default(),
             ai: crate::ai::AiSettings::default(),
         }
     }
@@ -201,6 +204,7 @@ impl Settings {
                     return Err(UiError::new("Cannot read settings", "无法读取设置").with_detail(e));
                 }
             };
+            let shortcuts_changed = self.shortcuts_changed(previous);
             let previous = serde_json::to_value(previous).map_err(failed)?;
             merge(
                 &mut file,
@@ -208,6 +212,18 @@ impl Settings {
                 serde_json::to_value(&next).map_err(failed)?,
             );
             let bytes = serde_json::to_vec_pretty(&file).map_err(failed)?;
+            if shortcuts_changed {
+                // Another window can bind a different action to the same key
+                // after the editor checks it. Validate under the write lock.
+                let merged: Self = serde_json::from_value(file).map_err(failed)?;
+                merged
+                    .validate_shortcuts(next.language)
+                    .map_err(|reason| unsaved_settings().with_detail(reason))?;
+                next.shortcuts = merged.shortcuts;
+                next.ai.open_key = merged.ai.open_key;
+                next.ai.next_key = merged.ai.next_key;
+                next.ai.previous_key = merged.ai.previous_key;
+            }
             save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))?;
             Ok(next)
         })
@@ -231,6 +247,7 @@ impl Settings {
         self.session_defaults = old.session_defaults;
         self.servers = old.servers;
         self.ai = old.ai;
+        self.shortcuts = old.shortcuts;
         self.private_commands = old.private_commands;
         self.paste_to_command_bar = old.paste_to_command_bar;
         self.save_command_history = old.save_command_history;

@@ -1,9 +1,8 @@
 //! The panel that turns a request into commands for one terminal session.
 use super::*;
 use crate::{
-    AiSettings,
     ai::{
-        Job, Shortcut, blocking,
+        Job, blocking,
         context::{self, Environment, Shared, Step},
         credentials,
         provider::connect,
@@ -159,7 +158,7 @@ fn release(ctx: &Context) {
 impl Assistant {
     /// Take the panel's keys before a text field sees them. Only the last key of
     /// a batch counts, and none of them while an input method is composing.
-    pub fn capture(&mut self, ctx: &Context, cfg: &AiSettings, raw: &mut egui::RawInput) {
+    pub fn capture(&mut self, ctx: &Context, cfg: &Settings, raw: &mut egui::RawInput) {
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -182,10 +181,10 @@ impl Assistant {
                 _ => (),
             }
         }
-        let open = Shortcut::parse(&cfg.open_key);
+        let open = cfg.binding(Command::Assistant);
         let ready = matches!(panel.stage, Stage::Ready(_));
         let mut action = None;
-        raw.events.retain(|event| {
+        shortcuts::filter_editor(&mut raw.events, |event| {
             let (key, modifiers, repeat) = match event {
                 Event::Key {
                     key,
@@ -200,7 +199,7 @@ impl Assistant {
                 }
                 _ => return true,
             };
-            let pressed = if open.is_some_and(|s| s.matches(key, modifiers)) {
+            let pressed = if open == Some(shortcuts::Chord::event(key, modifiers)) {
                 Action::Close
             } else {
                 match key {
@@ -285,22 +284,6 @@ impl TerminalApp {
             remote,
             private,
         }
-    }
-
-    pub(super) fn assistant_key(
-        &mut self,
-        ctx: &Context,
-        key: Key,
-        modifiers: egui::Modifiers,
-    ) -> bool {
-        let cfg = &self.cfg.ai;
-        let open = cfg.enabled
-            && cfg.generation
-            && Shortcut::parse(&cfg.open_key).is_some_and(|s| s.matches(key, modifiers));
-        if open {
-            self.open_assistant(ctx);
-        }
-        open
     }
 
     /// Whether `text` starts a request on an empty command line. An input method
@@ -631,7 +614,10 @@ impl TerminalApp {
             lang,
             "Check the result, then press {} for the next step",
             "请核对结果，按 {} 继续下一步",
-            self.cfg.ai.open_key
+            self.cfg
+                .binding(Command::Assistant)
+                .map(shortcuts::Chord::label)
+                .unwrap_or_else(|| lang.pick("AI Command", "AI 命令").into())
         );
         true
     }

@@ -251,6 +251,37 @@ impl Smoke {
         let esc = key(Key::Escape, plain);
         let mut line = |s: &str| events.extend([Event::Text(s.into()), enter.clone()]);
         match (self.scenario.as_str(), self.step) {
+            ("shortcuts-light" | "shortcuts-compact", 0) => {
+                events.push(key(Key::Slash, cmd));
+                Some(if self.scenario == "shortcuts-light" {
+                    "keys-light"
+                } else {
+                    "keys-compact"
+                })
+            }
+            ("shortcuts", step) => {
+                match step {
+                    0 | 5 => events.push(key(Key::Slash, cmd)),
+                    1 => click(events, 736., 152.),
+                    2 => events.push(key(Key::N, cmd)),
+                    3 => events.push(key(Key::F8, Modifiers::ALT)),
+                    4 => click(events, 818., 620.),
+                    6 => click(events, 591., 93.),
+                    7 => events.push(Event::Text("Alt+F8".into())),
+                    8 => events.push(Event::Text("0".into())),
+                    _ => return None,
+                }
+                match step {
+                    0 => Some("keys-dark"),
+                    1 => Some("keys-record"),
+                    2 => Some("keys-conflict"),
+                    3 => Some("keys-changed"),
+                    5 => Some("keys-applied"),
+                    7 => Some("keys-filter"),
+                    8 => Some("keys-empty"),
+                    _ => None,
+                }
+            }
             ("terminal-menu" | "terminal-menu-light", 0) => {
                 line("echo WindTermPlus");
                 None
@@ -733,6 +764,7 @@ impl Smoke {
                     "p-filer",
                     "p-quick",
                     "p-assistant",
+                    "p-shortcuts",
                 ][n];
                 click(events, 368., 93. + 24. * n as f32);
                 Some(name)
@@ -1312,7 +1344,9 @@ impl eframe::App for Smoke {
                 "defaults" => 9,
                 "white" => 17,
                 "mixed" => 3,
-                "settings" | "settings-light" | "settings-zh" => 20,
+                "settings" | "settings-light" | "settings-zh" => 21,
+                "shortcuts" => 9,
+                "shortcuts-light" | "shortcuts-compact" => 1,
                 "states" | "states-light" => 16,
                 "engines" | "engines-light" => 9,
                 "advanced" => 21,
@@ -1461,6 +1495,12 @@ fn main() -> eframe::Result {
             .into_owned(),
         ..Settings::default()
     };
+    if matches!(scenario.as_str(), "shortcuts" | "shortcuts-compact") {
+        cfg.language = windterm_plus::Language::SimplifiedChinese;
+    }
+    if scenario == "shortcuts-light" {
+        cfg.theme = Theme::Light;
+    }
     if scenario == "terminal-menu-light" {
         cfg.theme = Theme::Light;
         cfg.language = windterm_plus::Language::SimplifiedChinese;
@@ -1583,9 +1623,10 @@ fn main() -> eframe::Result {
     } else if scenario == "error" {
         cfg.start_dir = "invalid-directory".into();
     }
-    let size = if scenario == "compact" {
+    let size = if matches!(scenario.as_str(), "compact" | "shortcuts-compact") {
         [650., 440.]
     } else if scenario.starts_with("pages-")
+        || scenario.starts_with("shortcuts")
         || matches!(
             scenario.as_str(),
             "settings"

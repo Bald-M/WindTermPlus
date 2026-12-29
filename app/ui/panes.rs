@@ -52,6 +52,7 @@ fn layout(
 
 fn pane_header(
     ui: &mut Ui,
+    cfg: &Settings,
     rect: Rect,
     p: Palette,
     target: &Target,
@@ -78,23 +79,29 @@ fn pane_header(
         };
         (
             icon,
-            lang.pick(
-                "Maximize or Restore Pane    ⌘Enter",
-                "切换窗格最大化    ⌘回车",
-            ),
+            lang.pick("Maximize or Restore Pane", "切换窗格最大化"),
             Command::Maximize,
         )
     } else {
         (
             ico::ARROW_RIGHT,
             lang.pick(
-                "Not enough space. Switch to the next pane    ⌘]",
-                "空间不足，切换到下一个窗格    ⌘]",
+                "Not enough space. Switch to the next pane",
+                "空间不足，切换到下一个窗格",
             ),
             Command::NextPane,
         )
     };
-    if tool(ui, p, r.right_center() - vec2(33., 0.), icon, hint, 13.).clicked() {
+    if tool(
+        ui,
+        p,
+        r.right_center() - vec2(33., 0.),
+        icon,
+        &cfg.hint(command, hint),
+        13.,
+    )
+    .clicked()
+    {
         return Some(command);
     }
     if tool(
@@ -102,7 +109,7 @@ fn pane_header(
         p,
         r.right_center() - vec2(12., 0.),
         ico::X,
-        lang.pick("Close Pane    ⌘W", "关闭窗格    ⌘W"),
+        &cfg.hint(Command::ClosePane, lang.pick("Close Pane", "关闭窗格")),
         12.,
     )
     .clicked()
@@ -215,6 +222,7 @@ impl TerminalApp {
             if multi && group == Group::Shell && rect.height() >= 26. + row {
                 if let Some(cmd) = pane_header(
                     ui,
+                    &self.cfg,
                     rect,
                     p,
                     &pane.target,

@@ -1,6 +1,8 @@
 mod bevel;
 mod controls;
 mod forms;
+mod keyboard;
+pub(super) use keyboard::Keyboard;
 mod panel;
 use super::{widgets::*, *};
 use crate::{
@@ -180,88 +182,6 @@ fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
     .inner
 }
 
-fn shortcuts(ui: &mut Ui, p: Palette) {
-    let lang = crate::Language::current(ui.ctx());
-    for (name, keys) in [
-        (
-            lang.pick("Local Shell / New Session", "本地终端 / 远程连接"),
-            "⌘T   /   ⌘N",
-        ),
-        (lang.pick("Open in Folder", "在文件夹中打开"), "⌘O"),
-        (
-            lang.pick("Split Horizontally / Vertically", "左右分屏 / 上下分屏"),
-            "⌘D   /   ⇧⌘D",
-        ),
-        (
-            lang.pick("Next Pane / Maximize", "切换窗格 / 最大化"),
-            lang.pick("⌘]   /   ⌘Enter", "⌘]   /   ⌘回车"),
-        ),
-        (lang.pick("Switch Tabs", "切换标签页"), "⌃Tab   /   ⌘1–9"),
-        (
-            lang.pick("Close Pane / Tab", "关闭窗格 / 标签页"),
-            "⌘W   /   ⇧⌘W",
-        ),
-        (
-            lang.pick("Copy / Paste / Select All", "复制 / 粘贴 / 全选"),
-            "⌘C   /   ⌘V   /   ⌘A",
-        ),
-        (
-            lang.pick("Find / Clear Scrollback", "查找 / 清除回滚历史"),
-            "⌘F   /   ⌘K",
-        ),
-        (
-            lang.pick("Clear Screen", "清屏"),
-            if cfg!(target_os = "macos") {
-                "⌘L"
-            } else {
-                "Ctrl+Shift+Alt+L"
-            },
-        ),
-        (
-            lang.pick("Zoom In / Out / Reset", "放大 / 缩小 / 复原"),
-            "⌘+   /   ⌘−   /   ⌘0",
-        ),
-        (
-            lang.pick("Left Sidebar / Bottom Panel", "左侧窗格 / 底部窗格"),
-            "⌘B   /   ⇧⌘B",
-        ),
-        (
-            lang.pick("Focus Mode / Preferences", "专注模式 / 偏好设置"),
-            "⇧⌘F   /   ⌘,",
-        ),
-        (
-            lang.pick("Edit Command / Back to Terminal", "编辑命令 / 返回终端"),
-            "⌘⌥L   /   Esc",
-        ),
-        (
-            lang.pick("Run / New Line / History", "执行 / 插入换行 / 历史"),
-            lang.pick("Enter   /   ⇧Enter   /   ↑↓", "回车   /   ⇧回车   /   ↑↓"),
-        ),
-        (
-            lang.pick("AI Command / Accept Suggestion", "AI 命令 / 采用预测"),
-            "⌘I   /   Tab  →",
-        ),
-        (lang.pick("Interrupt Command", "中断当前命令"), "⌃C"),
-    ] {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), egui::Sense::hover());
-        text(ui, r.left_center(), Align2::LEFT_CENTER, name, 12., p.text);
-        text(
-            ui,
-            r.right_center(),
-            Align2::RIGHT_CENTER,
-            &command::keys(keys),
-            12.,
-            p.accent,
-        );
-    }
-    ui.separator();
-    caption(
-        ui,
-        p,
-        lang.pick("Right-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "右键点击标签可重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
-    );
-}
-
 fn session_directory(value: &str, lang: crate::Language) -> Result<PathBuf, String> {
     let path = expand_home(value.trim());
     if path.is_absolute() && path.is_dir() {
@@ -348,8 +268,6 @@ impl TerminalApp {
                 Dialog::Preferences { window, .. } => {
                     window.visible(ctx.content_rect().size()).x - 18.
                 }
-                // Spelled-out modifiers need more room than the macOS symbols.
-                Dialog::Help if !cfg!(target_os = "macos") => 570.,
                 _ => 432.,
             };
             ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));
@@ -376,7 +294,6 @@ impl TerminalApp {
                 Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
                 Dialog::Focus(_) => lang.pick("Focus Mode", "专注模式"),
                 Dialog::Highlights { .. } => lang.pick("Highlight Text", "高亮文本"),
-                Dialog::Help => lang.pick("Keyboard Shortcuts", "键盘快捷键"),
                 Dialog::Error(_) => lang.pick("Error", "遇到问题"),
             };
             if let Dialog::Server { form, .. } = &mut dialog {
@@ -561,10 +478,6 @@ impl TerminalApp {
 
     fn dialog_body(&mut self, ctx: &Context, ui: &mut Ui, p: Palette, dialog: &mut Dialog) {
         let lang = self.cfg.language;
-        // Only the editor scrolls. Keep both the title and action buttons reachable.
-        let editor = ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 190.).max(155.))
-            .auto_shrink([false, true]);
         match dialog {
             Dialog::Server {
                 mode,
@@ -647,6 +560,7 @@ impl TerminalApp {
                 error,
                 page,
                 assistant,
+                keyboard,
                 window,
             } => {
                 let failed = (!error.is_empty()).then(|| {
@@ -658,6 +572,8 @@ impl TerminalApp {
                     )
                 });
                 let mut commands = forms::Commands {
+                    keyboard,
+                    settings_path: self.path.as_deref(),
                     saved: self.saved_commands(),
                     clear: false,
                 };
@@ -670,6 +586,9 @@ impl TerminalApp {
                     &mut commands,
                     window.visible(ctx.content_rect().size()),
                 );
+                if *page != Page::Shortcuts {
+                    commands.keyboard.cancel();
+                }
                 let changed = **draft != self.cfg || assistant.has_key();
                 if failed.is_some_and(|(dir, alias, cols, ai)| {
                     !changed
@@ -813,7 +732,14 @@ impl TerminalApp {
                         *error = reason;
                         return;
                     }
-                    if (draft.ai != self.cfg.ai || assistant.has_key())
+                    if draft.shortcuts_changed(&self.cfg)
+                        && let Err(message) = draft.validate_shortcuts(lang)
+                    {
+                        *page = Page::Shortcuts;
+                        *error = message;
+                        return;
+                    }
+                    if (draft.assistant_changed(&self.cfg) || assistant.has_key())
                         && let Err(reason) = draft
                             .ai
                             .validate()
@@ -1011,7 +937,7 @@ impl TerminalApp {
                 }
             }
             Dialog::Focus(profile) => {
-                if profile.editor(ui, p) {
+                if profile.editor(ui, p, &self.cfg) {
                     self.enter_focus(ctx, *profile);
                     ui.close();
                 }
@@ -1067,20 +993,25 @@ impl TerminalApp {
                 }
             }
             Dialog::Highlights { serial, texts } => {
-                editor.show(ui, |ui| {
-                    for (rgb, value) in popup::COLORS.into_iter().zip(texts.iter_mut()) {
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(egui::vec2(18., 22.), egui::Sense::hover());
-                            ui.painter()
-                                .circle_filled(rect.center(), 5.5, theme::hex(rgb));
-                            ui.add(
-                                field(value, lang.pick("Text to highlight", "要高亮的文本"))
-                                    .char_limit(1024),
-                            );
-                        });
-                    }
-                });
+                ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 190.).max(155.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (rgb, value) in popup::COLORS.into_iter().zip(texts.iter_mut()) {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(18., 22.),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .circle_filled(rect.center(), 5.5, theme::hex(rgb));
+                                ui.add(
+                                    field(value, lang.pick("Text to highlight", "要高亮的文本"))
+                                        .char_limit(1024),
+                                );
+                            });
+                        }
+                    });
                 if actions(ui, p, lang.pick("OK", "确定")) {
                     if let Some(session) = self
                         .desk
@@ -1093,11 +1024,6 @@ impl TerminalApp {
                     }
                     ui.close();
                 }
-            }
-            Dialog::Help => {
-                editor
-                    .max_height(ctx.content_rect().height() - 125.)
-                    .show(ui, |ui| shortcuts(ui, p));
             }
             Dialog::Error(e) => {
                 ui.label(e.as_str());

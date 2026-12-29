@@ -23,7 +23,7 @@ pub(super) enum Row<T> {
 /// submenu is disabled.
 pub(super) struct Item<T> {
     label: String,
-    keys: &'static str,
+    keys: String,
     /// The original's shortcut where this app has no equivalent. It only
     /// keeps the column as wide as in the original.
     room: &'static str,
@@ -37,12 +37,12 @@ pub(super) struct Item<T> {
 
 pub(super) fn item<T>(
     label: impl Into<String>,
-    keys: &'static str,
+    keys: impl Into<String>,
     command: impl Into<Option<T>>,
 ) -> Item<T> {
     Item {
         label: label.into(),
-        keys,
+        keys: keys.into(),
         room: "",
         checked: None,
         icon: false,
@@ -147,7 +147,7 @@ fn measure<T>(ui: &Ui, rows: &[Row<T>], kind: MenuKind) -> (f32, f32) {
             let shortcut = match kind {
                 MenuKind::MenuBar => "",
                 MenuKind::Popup if item.keys.is_empty() => item.room,
-                MenuKind::Popup => item.keys,
+                MenuKind::Popup => item.keys.as_str(),
             };
             let mut width = label_width(ui, &item.plain()).ceil();
             if !shortcut.is_empty() {
@@ -432,7 +432,7 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, kind: MenuKind, nested: b
                 ui,
                 r.left_center() + vec2(shortcut, 0.),
                 Align2::LEFT_CENTER,
-                &command::keys(item.keys),
+                &command::keys(&item.keys),
                 12.,
                 ink,
             );

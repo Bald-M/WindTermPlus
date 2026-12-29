@@ -17,6 +17,7 @@ mod popup;
 mod resources;
 mod screen;
 mod sender;
+mod shortcuts;
 mod suggestion;
 mod theme;
 mod widgets;
@@ -38,10 +39,6 @@ use std::{
     time::{Duration, Instant},
 };
 use theme::Palette;
-
-pub(crate) fn reserved_shortcut(key: Key, modifiers: egui::Modifiers) -> bool {
-    command::shortcut(key, modifiers).is_some()
-}
 
 enum SessionEdit {
     New,
@@ -67,6 +64,7 @@ enum Dialog {
         window: dialogs::PanelSize,
         error: String,
         assistant: Box<dialogs::AssistantForm>,
+        keyboard: Box<dialogs::Keyboard>,
     },
     Rename {
         id: u64,
@@ -92,7 +90,6 @@ enum Dialog {
     CloseTabs(Vec<u64>),
     Disconnect(u64),
     Focus(focus::Profile),
-    Help,
     Error(String),
 }
 
@@ -139,6 +136,7 @@ pub struct TerminalApp {
     reveal_tab: bool,
     on_top: bool,
     enter_down: bool,
+    paste_requested: bool,
     quitting: bool,
     #[cfg(target_os = "macos")]
     menu: Option<menu::Native>,
@@ -187,7 +185,7 @@ impl TerminalApp {
             app.assistant.vault = std::sync::Arc::new(crate::ai::credentials::System::default());
         }
         #[cfg(target_os = "macos")]
-        match menu::Native::new(ctx, app.cfg.language) {
+        match menu::Native::new(ctx, &app.cfg) {
             Ok(menu) => app.menu = Some(menu),
             Err(e) => app.notify(crate::language::local_format!(
                 lang,
@@ -251,6 +249,7 @@ impl TerminalApp {
             reveal_tab: true,
             on_top: false,
             enter_down: false,
+            paste_requested: false,
             quitting: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -301,13 +300,14 @@ impl TerminalApp {
         }
         if self.cfg.language != next.language {
             next.language.install(ctx);
-            #[cfg(target_os = "macos")]
-            if let Some(menu) = &mut self.menu
-                && let Err(e) = menu.translate(next.language)
-            {
-                self.notify(e.to_string());
-            }
             ctx.request_repaint();
+        }
+        #[cfg(target_os = "macos")]
+        if (self.cfg.language != next.language || next.shortcuts_changed(&self.cfg))
+            && let Some(menu) = &mut self.menu
+            && let Err(e) = menu.rebuild(&next, false)
+        {
+            self.notify(e.to_string());
         }
         if self.cfg.interface.hidden_files != next.interface.hidden_files {
             self.files.set_hidden(ctx, next.interface.hidden_files);
@@ -523,7 +523,7 @@ impl TerminalApp {
     /// serves most of them itself.
     fn editor_shortcuts(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         use Command::*;
-        raw.events.retain(|event| {
+        shortcuts::filter_editor(&mut raw.events, |event| {
             let Event::Key {
                 key,
                 pressed: true,
@@ -533,20 +533,29 @@ impl TerminalApp {
             else {
                 return true;
             };
-            match command::shortcut(*key, *modifiers) {
+            match self.cfg.shortcut(*key, *modifiers) {
                 // The editor, the search bar or the command bar handles these itself.
                 None
                 | Some(
                     Copy | Paste | SelectAll | Clear | ClearScreen | SelectPromptInput(_)
-                    | Cycle(_) | Select(_) | NextPane | FocusCommandBar,
+                    | Cycle(_) | Select(_) | NextPane | FocusCommandBar | Assistant | Prediction(_)
+                    | StepPrompt(_) | ScrollTop | ScrollBottom | ScrollPage(_),
                 ) => true,
-                Some(Find) if self.find.is_some() => true,
+                Some(Find) if self.find.is_some() => {
+                    if let Some(search) = &mut self.find {
+                        search.focus = true;
+                    }
+                    false
+                }
                 Some(command)
                     if cfg!(target_os = "macos")
                         && !matches!(
                             command,
                             Recent(_) | NewWindow | FindSelection(_) | FindNext(_)
-                        ) =>
+                        )
+                        && !shortcuts::ALL
+                            .iter()
+                            .any(|b| b.command == command && b.modified(&self.cfg)) =>
                 {
                     true
                 }
@@ -567,6 +576,32 @@ impl TerminalApp {
         }
     }
 
+    /// A context-specific shortcut that has nothing to act on must leave the
+    /// original key to the terminal (notably Tab completion and Shift+Delete).
+    fn dispatch_shortcut(
+        &mut self,
+        ctx: &Context,
+        command: Command,
+        key: Key,
+        mods: egui::Modifiers,
+    ) -> bool {
+        match command {
+            Command::Copy
+                if key == Key::Delete
+                    && mods == egui::Modifiers::SHIFT
+                    && self.selected_text().is_none() =>
+            {
+                return false;
+            }
+            Command::Assistant if !self.cfg.ai.enabled || !self.cfg.ai.generation => return false,
+            Command::Prediction(action) => {
+                return self.preedit.is_empty() && self.use_prediction(action);
+            }
+            _ => self.run(ctx, command),
+        }
+        true
+    }
+
     fn terminal_visible(&self) -> bool {
         let layout = self.docks.layout;
         match self.desk.focused {
@@ -576,8 +611,19 @@ impl TerminalApp {
     }
 
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        if let Some(Dialog::Preferences {
+            keyboard,
+            draft,
+            page: dialogs::Page::Shortcuts,
+            ..
+        }) = &mut self.dialog
+        {
+            keyboard.capture(draft, raw, self.cfg.language);
+            return;
+        }
         // egui never sees the keys that go to the terminal.
         let held = self.enter_down;
+        let requested = std::mem::take(&mut self.paste_requested);
         for event in &raw.events {
             if let Event::Key {
                 key: Key::Enter,
@@ -597,28 +643,25 @@ impl TerminalApp {
                 return;
             }
         }
-        if let Some(search) = &mut self.find {
+        if self.find.is_some() {
             if let Some(index) = raw.events.iter().position(|e| {
                 matches!(e, Event::Key { key, pressed: true, modifiers, .. }
-                    if command::shortcut(*key, *modifiers) == Some(Command::FocusCommandBar))
+                    if self.cfg.shortcut(*key, *modifiers) == Some(Command::FocusCommandBar))
             }) {
                 // Only the input after the shortcut belongs to the new editor.
-                raw.events.drain(..=index);
+                let text = shortcuts::companion_text(&raw.events[index])
+                    && matches!(raw.events.get(index + 1), Some(Event::Text(_)));
+                raw.events.drain(..=index + usize::from(text));
                 self.edit_command(ctx, None);
                 self.command_bar
-                    .capture_switch(ctx, self.desk.active_id(), raw);
-            } else if raw.events.iter().any(|e| {
-                matches!(e, Event::Key { key, pressed: true, modifiers, .. }
-                    if command::shortcut(*key, *modifiers) == Some(Command::Find))
-            }) {
-                search.focus = true;
+                    .capture_switch(ctx, self.desk.active_id(), raw, &self.cfg);
             }
             return;
         }
         if Self::editing(ctx) {
             self.command_bar
-                .capture_switch(ctx, self.desk.active_id(), raw);
-            self.assistant.capture(ctx, &self.cfg.ai, raw);
+                .capture_switch(ctx, self.desk.active_id(), raw, &self.cfg);
+            self.assistant.capture(ctx, &self.cfg, raw);
             return;
         }
         if !self.terminal_visible()
@@ -632,9 +675,13 @@ impl TerminalApp {
         let mut primary = None;
         let mut consume = false;
         let mut local_edit = false;
+        let mut skip_text = false;
         // A fast chord can end within the frame that delivers its events.
         let mods = raw.modifiers | ctx.input(|i| i.modifiers);
         raw.events.retain(|event| {
+            if std::mem::take(&mut skip_text) && matches!(event, Event::Text(_)) {
+                return false;
+            }
             if local_edit {
                 return true;
             }
@@ -682,13 +729,13 @@ impl TerminalApp {
                         modifiers,
                         ..
                     } => {
-                        // Without a selection Shift+Delete is a terminal key.
-                        let command = command::shortcut(*key, *modifiers)
-                            .filter(|_| *key != Key::Delete || self.selected_text().is_some());
-                        if let Some(command) = command {
-                            self.run(ctx, command);
+                        if let Some(command) = self.cfg.shortcut(*key, *modifiers)
+                            && self.dispatch_shortcut(ctx, command, *key, *modifiers)
+                        {
+                            skip_text = shortcuts::Chord::event(*key, *modifiers).produces_text();
                             consume = self.dialog.is_some() || self.find.is_some();
-                            local_edit = command == Command::FocusCommandBar;
+                            local_edit =
+                                matches!(command, Command::FocusCommandBar | Command::Assistant);
                         } else if *key == Key::Enter
                             && modifiers.is_none()
                             && let Some(id) = self.desk.active_id()
@@ -700,24 +747,11 @@ impl TerminalApp {
                                 return false;
                             }
                             self.run(ctx, Command::Reconnect(id));
-                        } else if self.assistant_key(ctx, *key, *modifiers) {
-                            local_edit = true;
-                        } else if self.preedit.is_empty() && self.suggestion_key(*key, *modifiers) {
-                            // The suggestion took this key.
-                        } else if let Some(s) = self.active() {
-                            let scroll = match (*key, modifiers.shift) {
-                                (Key::PageUp, true) => Some(Scroll::PageUp),
-                                (Key::PageDown, true) => Some(Scroll::PageDown),
-                                (Key::Home, true) => Some(Scroll::Top),
-                                (Key::End, true) => Some(Scroll::Bottom),
-                                _ => None,
-                            };
-                            if let Some(dir) = scroll {
-                                s.grid.lock().scroll_display(dir);
-                            } else if self.preedit.is_empty() {
-                                let bytes = s.key(*key, *modifiers);
-                                self.type_key(*key, *modifiers, bytes);
-                            }
+                        } else if self.preedit.is_empty()
+                            && let Some(s) = self.active()
+                        {
+                            let bytes = s.key(*key, *modifiers);
+                            self.type_key(*key, *modifiers, bytes);
                         }
                     }
                     Event::Text(text) if self.preedit.is_empty() => {
@@ -734,24 +768,32 @@ impl TerminalApp {
                         local_edit = self.type_text(ctx, text);
                     }
                     Event::Ime(ImeEvent::Disabled) => self.preedit.clear(),
-                    // egui reports Ctrl+C and Ctrl+X as clipboard events outside macOS.
-                    Event::Copy | Event::Cut
+                    Event::Copy | Event::Cut => {
+                        let key = shortcuts::clipboard_key(event, mods);
                         if !cfg!(target_os = "macos")
                             && mods.ctrl
                             && !mods.shift
-                            && !insert_pressed() =>
-                    {
-                        self.control_copy(ctx, *event == Event::Cut)
+                            && key != Key::Insert
+                        {
+                            self.control_copy(ctx, *event == Event::Cut);
+                        } else if mods.is_none() {
+                            self.run(ctx, Command::Copy);
+                        } else if let Some(command @ (Command::PasteSelection | Command::Copy)) =
+                            self.cfg.shortcut(key, mods)
+                        {
+                            self.run(ctx, command);
+                            consume = self.dialog.is_some();
+                        }
                     }
-                    // The shortcut to paste the selection arrives as a cut too.
-                    Event::Cut
-                        if mods.shift && (cfg!(target_os = "macos") || mods.ctrl && mods.alt) =>
-                    {
-                        self.run(ctx, Command::PasteSelection);
-                        consume = self.dialog.is_some();
-                    }
-                    Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {
+                        let key = shortcuts::clipboard_key(event, mods);
+                        if !requested
+                            && !mods.is_none()
+                            && (mods.mac_cmd || mods.ctrl || key == Key::Insert)
+                            && self.cfg.shortcut(key, mods) != Some(Command::Paste)
+                        {
+                            return false;
+                        }
                         if self.cfg.paste_to_command_bar {
                             self.edit_command(ctx, Some(text));
                             local_edit = true;
@@ -767,8 +809,8 @@ impl TerminalApp {
         });
         if local_edit {
             self.command_bar
-                .capture_switch(ctx, self.desk.active_id(), raw);
-            self.assistant.capture(ctx, &self.cfg.ai, raw);
+                .capture_switch(ctx, self.desk.active_id(), raw, &self.cfg);
+            self.assistant.capture(ctx, &self.cfg, raw);
         }
         if !pointer && !consume && !local_edit && !raw.dropped_files.is_empty() {
             self.insert_paths(
@@ -781,7 +823,16 @@ impl TerminalApp {
     }
 
     #[cfg(target_os = "macos")]
+    fn recording_shortcut(&self) -> bool {
+        matches!(&self.dialog, Some(Dialog::Preferences { keyboard, .. }) if keyboard.recording())
+    }
+
+    #[cfg(target_os = "macos")]
     fn keyboard_with_menu(&mut self, ctx: &Context, raw: &mut egui::RawInput, menu: &[Command]) {
+        if self.recording_shortcut() {
+            self.keyboard(ctx, raw);
+            return;
+        }
         // macOS delivers menu actions separately from winit's input. Local
         // editors and dialogs must claim a queued paste before the PTY sees it.
         // Actions that change the target must wait for the original pane.
@@ -984,6 +1035,18 @@ impl eframe::App for TerminalApp {
         }
         self.show_assistant(ctx, p);
         self.dialogs(ctx, p);
+        // Temporarily remove menu equivalents so an existing binding can be
+        // recorded and checked, including Command+Q, without running it.
+        #[cfg(target_os = "macos")]
+        {
+            let recording = self.recording_shortcut();
+            if let Some(menu) = &mut self.menu
+                && menu.recording != recording
+                && let Err(e) = menu.rebuild(&self.cfg, recording)
+            {
+                self.notify(e.to_string());
+            }
+        }
         self.send_next(ctx);
         self.notice(ctx, p);
     }

@@ -56,8 +56,9 @@ impl Sheet<'_> {
 }
 
 /// What the pages need from the application, and what they ask it to do.
-#[derive(Default)]
-pub(in crate::ui::dialogs) struct Commands {
+pub(in crate::ui::dialogs) struct Commands<'a> {
+    pub keyboard: &'a mut Keyboard,
+    pub settings_path: Option<&'a std::path::Path>,
     /// Whether any command is saved on this computer.
     pub saved: bool,
     pub clear: bool,
@@ -435,13 +436,19 @@ pub(in crate::ui::dialogs) fn preferences(
         (Files, l.pick("Filer", "文件管理器")),
         (QuickBar, l.pick("Quick Bar", "快捷栏")),
         (Assistant, l.pick("AI Assistant", "AI 助手")),
+        (Shortcuts, l.pick("Keyboard Shortcuts", "键盘快捷键")),
     ];
     // Outer margins and footer take 42 pt. The navigation tree receives
     // one third of each additional point as the centered panel grows.
     let height = (size.y - 42.).max(160.) - if error.is_empty() { 0. } else { 44. };
     let width = ((size.x - 9.) / 3.).round();
     let tree = vec2(width.min((ui.available_width() * 0.36).round()), height);
+    let mut manage_ai_keys = false;
     columns(ui, p, tree, page, None, &pages, |ui, page| {
+        if page == Shortcuts {
+            commands.keyboard.show(ui, cfg, p, commands.settings_path);
+            return;
+        }
         let s = &mut Sheet::new(
             ui,
             p,
@@ -459,8 +466,13 @@ pub(in crate::ui::dialogs) fn preferences(
             LocalDefaults => local_defaults(s, cfg),
             Appearance => appearance(s, cfg),
             Tabs => tabs(s, &mut cfg.interface),
-            Assistant => form.show(s, &mut cfg.ai),
+            Assistant => manage_ai_keys = form.show(s, cfg),
             _ => pages::show(s, cfg, commands, page),
         }
     });
+    if manage_ai_keys {
+        *page = Shortcuts;
+        commands.keyboard.filter(l.pick("AI Assistant", "AI 助手"));
+        ui.ctx().request_repaint();
+    }
 }

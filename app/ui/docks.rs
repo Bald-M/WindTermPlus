@@ -402,7 +402,10 @@ impl TerminalApp {
             p,
             pos2(bar.right() - 10., y),
             ico::X,
-            lang.pick("Close Bottom Panel    ⇧⌘B", "关闭底部窗格    ⇧⌘B"),
+            &self.cfg.hint(
+                Command::ToggleBottom,
+                lang.pick("Close Bottom Panel", "关闭底部窗格"),
+            ),
             10.,
         )
         .clicked()

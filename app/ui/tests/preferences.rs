@@ -412,6 +412,7 @@ fn preferences_pages_are_navigable_and_appearance_changes_are_transactional() {
         "Show hidden items",
         "Show group title",
         "Service",
+        "New Local Shell",
     ]
     .into_iter()
     .enumerate()
@@ -493,7 +494,7 @@ fn preference_pages(language: crate::Language) -> std::collections::BTreeSet<Str
     for _ in 0..3 {
         window_frame(&ctx, &mut app, vec![]);
     }
-    for n in 0..20 {
+    for n in 0..21 {
         window_click(&ctx, &mut app, egui::pos2(369., 93. + n as f32 * 24.));
         seen.extend(texts(&window_frame(&ctx, &mut app, vec![])));
     }
@@ -523,6 +524,8 @@ fn every_preferences_page_uses_one_language() {
         "Wikipedia",
         "DuckDuckGo",
         "Cmd+",
+        "Ctrl+",
+        "⌘Enter",
         "Alt+",
         "http",
         "gpt-",
