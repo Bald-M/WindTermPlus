@@ -11,6 +11,9 @@ pub(in crate::ui) struct DockScroll {
     unit: f32,
 }
 
+/// The shortest scroll bar thumb.
+const THUMB: f32 = 20.;
+
 impl DockScroll {
     pub fn rows(track: f32, count: usize) -> Self {
         Self::table(track, count, 0.)
@@ -41,7 +44,7 @@ impl DockScroll {
             total * unit
         } else {
             let thumb = bar * page / total;
-            if thumb < 12. {
+            if thumb < THUMB {
                 track * total / page
             } else {
                 track * bar / thumb.floor()
@@ -67,6 +70,7 @@ impl DockScroll {
 pub(in crate::ui) fn dock_scrollbars(ui: &mut Ui, p: Palette) {
     ui.spacing_mut().scroll = egui::style::ScrollStyle {
         bar_width: 8.,
+        handle_min_length: THUMB,
         bar_inner_margin: 0.,
         bar_outer_margin: 0.,
         ..egui::style::ScrollStyle::solid()

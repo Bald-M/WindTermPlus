@@ -306,14 +306,27 @@ impl Files {
         if vertical && horizontal {
             let corner = Rect::from_min_max(bars.max, frame.max - vec2(1., 1.));
             ui.painter().rect_filled(corner, 0., p.panel);
-            let ink = egui::Color32::from_gray(if p.dark { 22 } else { 188 });
-            for edge in [
-                corner.with_max_y(corner.top() + 0.5),
-                corner.with_max_x(corner.left() + 0.5),
-                corner.with_min_y(corner.bottom() - 0.5),
-                corner.with_min_x(corner.right() - 0.5),
-            ] {
-                ui.painter().rect_filled(edge, 0., ink);
+            // The upper and left lines are a point wide in the dark theme and a
+            // pixel in the light one. The frame continues below on a dense screen.
+            let pixel = 1. / ui.ctx().pixels_per_point();
+            let (gray, width) = if p.dark { (22, 1.) } else { (188, pixel) };
+            let start = corner.min + egui::Vec2::splat(pixel - width);
+            let fill = |area: Rect, gray: u8| {
+                let ink = egui::Color32::from_gray(gray);
+                ui.painter().rect_filled(area, 0., ink);
+            };
+            fill(
+                Rect::from_min_max(start, egui::pos2(corner.right(), start.y + width)),
+                gray,
+            );
+            fill(
+                Rect::from_min_max(start, egui::pos2(start.x + width, corner.bottom())),
+                gray,
+            );
+            if pixel < 1. {
+                let frame = if p.dark { 22 } else { 182 };
+                fill(corner.with_min_y(corner.bottom() - pixel), frame);
+                fill(corner.with_min_x(corner.right() - pixel), frame);
             }
         }
         let table_width: f32 = widths.iter().sum();
