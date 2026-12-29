@@ -419,8 +419,13 @@ impl TerminalApp {
                 _ => None,
             };
             if let (Some((label, cmd)), Some(id)) = (action, main) {
-                let r = Rect::from_center_size(rect.center() - vec2(0., 13.), vec2(100., 23.));
-                if ui.place(r, egui::Button::new(label)).clicked() {
+                let width = if cmd == Command::Upload {
+                    (rect.width() - 8.).clamp(0., 136.)
+                } else {
+                    100.
+                };
+                let r = Rect::from_center_size(rect.center() - vec2(0., 13.), vec2(width, 23.));
+                if ui.place(r, egui::Button::new(label).truncate()).clicked() {
                     self.run(ui.ctx(), Command::Focus(id));
                     *pending = Some(cmd);
                 }
@@ -428,7 +433,8 @@ impl TerminalApp {
                     && ui
                         .place(
                             r.translate(vec2(0., 26.)),
-                            egui::Button::new(lang.pick("Download File...", "下载文件…")),
+                            egui::Button::new(lang.pick("Download File...", "下载文件…"))
+                                .truncate(),
                         )
                         .clicked()
                 {

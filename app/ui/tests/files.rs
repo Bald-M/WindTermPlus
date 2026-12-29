@@ -1,5 +1,28 @@
 use super::*;
 
+#[test]
+fn sftp_filer_keeps_english_actions_on_one_line_in_a_narrow_dock() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.run(&ctx, Command::New);
+    let main = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&main).unwrap().target =
+        Target::Remote(Protocol::Sftp, Server::default());
+    app.docks.widths[0] = 0.;
+    let out = window_frame(&ctx, &mut app, vec![]);
+    for label in ["Upload File...", "Download File..."] {
+        let text = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(&t.galley),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(text.rows.len(), 1, "{label}");
+        assert!(!text.elided, "{label}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn sftp_drag_opens_the_transfer_form_and_needs_a_separate_enter() {
