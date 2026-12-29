@@ -207,7 +207,8 @@ fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
         Console::Line(Input {
             text: "git sta".into(),
             at_end: true,
-            confirmed: false
+            confirmed: false,
+            edit_cursor: None,
         })
     );
     // A grey suggestion drawn by the remote shell takes precedence over ours.
@@ -290,4 +291,101 @@ fn zsh_reports_a_line_it_cannot_describe() {
     wait(&mut s, "not stuck", |s| {
         s.text().contains("\ndone") && line("")(s)
     });
+}
+
+#[test]
+fn correction_widget_checks_the_echo_and_preserves_the_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join(".zshrc"),
+        "PROMPT='%% '\nalias customalias=echo\n",
+    )
+    .unwrap();
+    let mut s = open("zsh", home.path(), true);
+    wait(&mut s, "empty", line(""));
+    let (commands, names) = s.command_names();
+    assert!(commands.split_whitespace().any(|name| name == "grep"));
+    assert!(names.split_whitespace().any(|name| name == "customalias"));
+    s.input("echo 中文 | grap -v PID".into());
+    wait(&mut s, "typed", line("echo 中文 | grap -v PID"));
+    s.input(b"\x1b[D".repeat(7));
+    wait(
+        &mut s,
+        "left",
+        |s| matches!(s.console(), Console::Line(i) if i.edit_cursor == Some("echo 中文 | grap".len())),
+    );
+    let Console::Line(old) = s.console() else {
+        unreachable!()
+    };
+    assert!(s.replace_input(&old, "echo 中文 | grep -v PID", "echo 中文 | grep".len()));
+    wait(
+        &mut s,
+        "preserved suffix",
+        |s| matches!(s.console(), Console::Line(i) if i.text == "echo 中文 | grep -v PID" && i.edit_cursor == Some("echo 中文 | grep".len())),
+    );
+    assert!(!s.replace_input(&old, "stale", 5));
+    s.input(b"X".to_vec());
+    s.input(vec![5]);
+    wait(&mut s, "cursor", line("echo 中文 | grepX -v PID"));
+}
+
+#[test]
+fn bash_correction_uses_readline_only_when_it_can_verify_the_buffer() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".profile"),
+        "PS1='test $ '\nPATH=/usr/bin:/bin\n",
+    )
+    .unwrap();
+    let mut launch = launch("bash", home.path(), true);
+    if let Ok(bash) = std::env::var("WINDTERM_TEST_BASH") {
+        launch.program = bash;
+    }
+    let mut s = Session::spawn(
+        launch,
+        size(90, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut s, "bash prompt", line(""));
+    s.input(b"echo $BASH_VERSION\r".to_vec());
+    wait(&mut s, "version", |s| {
+        s.text().contains("release") && line("")(s)
+    });
+    s.input("echo 中文 | grap -v PID".into());
+    wait(&mut s, "typed", line("echo 中文 | grap -v PID"));
+    let Console::Line(old) = s.console() else {
+        unreachable!()
+    };
+    let new = "echo 中文 | grep -v PID";
+    if s.text().contains("\n3.") {
+        assert_eq!(old.edit_cursor, None);
+        assert!(!s.replace_input(&old, new, new.len()));
+    } else {
+        assert!(s.replace_input(&old, new, new.len()));
+        wait(&mut s, "Readline replacement", line(new));
+        s.input(b"X".to_vec());
+        wait(&mut s, "preserved cursor", line("echo 中文 | grep -v PIDX"));
+        s.input(b"\x1b[D".repeat(8));
+        wait(&mut s, "Readline in the middle", |s| {
+            matches!(s.console(), Console::Line(i)
+            if i.edit_cursor == Some("echo 中文 | grep".len()) && i.text == "echo 中文 | grep -v PIDX")
+        });
+        let Console::Line(original) = s.console() else {
+            unreachable!()
+        };
+        assert!(s.replace_input(
+            &original,
+            "echo 中文 | head -v PIDX",
+            "echo 中文 | head".len()
+        ));
+        s.input(b"Y".to_vec());
+        s.input(vec![5]);
+        wait(
+            &mut s,
+            "Readline suffix preserved",
+            line("echo 中文 | headY -v PIDX"),
+        );
+    }
 }

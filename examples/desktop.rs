@@ -462,6 +462,49 @@ impl Smoke {
                 click(events, 371., 416.);
                 Some("white-auth")
             }
+            ("correction" | "correction-light" | "correction-compact", n) => match n {
+                0 => {
+                    events.push(Event::Text("ps aux | grap".into()));
+                    Some("typo")
+                }
+                1 => {
+                    events.push(key(Key::Tab, plain));
+                    Some("accepted")
+                }
+                2 => {
+                    events.push(Event::Text(" -v PID | sort -m -k | head -10".into()));
+                    Some("options")
+                }
+                3 => {
+                    let x = if self.scenario.ends_with("-light") {
+                        605.
+                    } else {
+                        561.
+                    };
+                    click(
+                        events,
+                        x,
+                        if self.scenario == "correction-compact" {
+                            351.
+                        } else {
+                            551.
+                        },
+                    );
+                    Some("review")
+                }
+                4 => {
+                    events.push(esc);
+                    None
+                }
+                5 => {
+                    events.push(key(Key::U, Modifiers::CTRL));
+                    None
+                }
+                _ => {
+                    events.push(Event::Text("git chekout main".into()));
+                    Some("subcommand")
+                }
+            },
             ("ai" | "ai-light", 0) => {
                 events.push(Event::Text("echo 中文 suggestion".into()));
                 None
@@ -521,7 +564,7 @@ impl Smoke {
                     delta: egui::vec2(0., -330.),
                     modifiers: plain,
                 });
-                Some(["ai-preferences-2", "ai-preferences-3"][n - 14])
+                Some(["ai-preferences-2", "ai-preferences-3", "ai-correction"][n - 14])
             }
             ("defaults", 0) => {
                 click(events, 22., 16.);
@@ -1270,7 +1313,11 @@ impl eframe::App for Smoke {
                     .unwrap()
                     .downcast_ref::<String>()
                     .unwrap();
-                let path = self.output.join(format!("{name}.png"));
+                let path = if self.scenario.starts_with("correction") {
+                    self.output.join(format!("{}-{name}.png", self.scenario))
+                } else {
+                    self.output.join(format!("{name}.png"))
+                };
                 let [w, h] = image.size;
                 let pixels: Vec<_> = image
                     .pixels
@@ -1302,7 +1349,8 @@ impl eframe::App for Smoke {
                         2 * session_pages(mode).len()
                     }
                 }
-                "ai" | "ai-light" => 16,
+                "ai" | "ai-light" => 17,
+                "correction" | "correction-light" | "correction-compact" => 7,
                 "chrome" | "chrome-light" => 20,
                 "buttons" | "buttons-light" => 16,
                 "protocols" => 14,
@@ -1363,6 +1411,8 @@ impl eframe::App for Smoke {
             && self.since.elapsed()
                 > Duration::from_millis(if self.scenario.starts_with("pages-") {
                     90
+                } else if self.scenario.starts_with("correction") {
+                    850
                 } else {
                     220
                 })
@@ -1392,7 +1442,14 @@ fn model_service() -> String {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let steps = if String::from_utf8_lossy(&body).contains("nginx") {
+            let body = String::from_utf8_lossy(&body);
+            let steps = if body.contains("sort -m -k") {
+                if body.contains("Simplified Chinese") {
+                    r#"{"command":"ps aux | grep -v PID | sort -nr -k 4 | head -10","explanation":"补上排序字段，按内存占用从高到低显示前十个进程。"}"#
+                } else {
+                    r#"{"command":"ps aux | grep -v PID | sort -nr -k 4 | head -10","explanation":"Sort by memory usage in descending order and show the top ten processes."}"#
+                }
+            } else if body.contains("nginx") {
                 r#"{"steps":[{"command":"rm -rf build/*","explanation":"删除 build 目录中的所有内容。"},{"command":"nginx -s reload","explanation":"重新加载 nginx。"}]}"#
             } else {
                 r#"{"steps":[{"command":"mkdir -p /opt/test1","explanation":"创建目录 /opt/test1，上级目录不存在时一并创建。"}]}"#
@@ -1424,7 +1481,11 @@ fn main() -> eframe::Result {
         .unwrap();
         fs::write(
             temp.path().join(".zshrc"),
-            "PROMPT='test %F{#ff008f}%%%f '\n",
+            if scenario.starts_with("correction") {
+                "PROMPT='test %F{#ff008f}%%%f '\nPATH=/usr/bin:/bin\n"
+            } else {
+                "PROMPT='test %F{#ff008f}%%%f '\n"
+            },
         )
         .unwrap();
         #[cfg(unix)]
@@ -1465,12 +1526,14 @@ fn main() -> eframe::Result {
         cfg.theme = Theme::Light;
         cfg.language = windterm_plus::Language::SimplifiedChinese;
     }
-    if scenario.starts_with("ai") {
+    if scenario.starts_with("ai") || scenario.starts_with("correction") {
+        cfg.ai.semantic_check = scenario.starts_with("correction");
+        cfg.ai.check_options = cfg.ai.semantic_check;
         cfg.shell = Shell::Zsh;
         cfg.ai.service = windterm_plus::Service::Custom;
         cfg.ai.base_url = model_service();
         cfg.ai.model = "scripted".into();
-        if scenario == "ai" {
+        if !scenario.ends_with("-light") {
             cfg.language = windterm_plus::Language::SimplifiedChinese;
         } else {
             cfg.theme = Theme::Light;
@@ -1583,7 +1646,7 @@ fn main() -> eframe::Result {
     } else if scenario == "error" {
         cfg.start_dir = "invalid-directory".into();
     }
-    let size = if scenario == "compact" {
+    let size = if scenario == "compact" || scenario == "correction-compact" {
         [650., 440.]
     } else if scenario.starts_with("pages-")
         || matches!(
@@ -1615,6 +1678,8 @@ fn main() -> eframe::Result {
                 | "commands"
                 | "ai"
                 | "ai-light"
+                | "correction"
+                | "correction-light"
         )
     {
         [1160., 740.]

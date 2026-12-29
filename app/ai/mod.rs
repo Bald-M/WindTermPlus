@@ -1,6 +1,7 @@
 //! Command generation and prediction. Nothing here touches a PTY: results are
 //! plain suggestions that the interface shows for the user to accept.
 pub(crate) mod context;
+pub(crate) mod correction;
 pub(crate) mod credentials;
 pub(crate) mod history;
 mod http;
@@ -36,6 +37,15 @@ pub struct AiSettings {
     pub delay: u16,
     pub generation: bool,
     pub history_prediction: bool,
+    pub spell_check: bool,
+    pub underline_errors: bool,
+    pub correction_tab: bool,
+    pub check_subcommands: bool,
+    pub check_options: bool,
+    pub semantic_check: bool,
+    pub correction_delay: u16,
+    pub correction_sensitivity: u8,
+    pub ignored_commands: String,
     /// Also match the local shell's own history file. It is never sent anywhere.
     pub shell_history: bool,
     pub local_prediction: bool,
@@ -62,6 +72,15 @@ impl Default for AiSettings {
             delay: 500,
             generation: true,
             history_prediction: true,
+            spell_check: true,
+            underline_errors: true,
+            correction_tab: true,
+            check_subcommands: true,
+            check_options: false,
+            semantic_check: false,
+            correction_delay: 300,
+            correction_sensitivity: 1,
+            ignored_commands: String::new(),
             shell_history: true,
             local_prediction: false,
             local_url: Service::Ollama.base_url().into(),
@@ -86,6 +105,8 @@ impl Default for AiSettings {
 impl AiSettings {
     pub(crate) fn normalize(&mut self) {
         self.timeout = self.timeout.clamp(3, 300);
+        self.correction_delay = self.correction_delay.clamp(100, 5000);
+        self.correction_sensitivity = self.correction_sensitivity.min(2);
         self.delay = self.delay.clamp(100, 5000);
     }
 

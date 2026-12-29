@@ -40,6 +40,12 @@ impl Suggestions {
         self.paused = None;
     }
 
+    pub fn allows_correction(&self, serial: u64, text: &str) -> bool {
+        self.predictors
+            .get(&serial)
+            .is_some_and(|p| p.allows_correction(text))
+    }
+
     pub fn ghost(&self, serial: u64) -> Option<screen::Ghost<'_>> {
         let predictor = self.predictors.get(&serial)?;
         Some(screen::Ghost {

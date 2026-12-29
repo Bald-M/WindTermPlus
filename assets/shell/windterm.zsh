@@ -8,13 +8,31 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
         builtin print -rn -- $'\e]'"$1"$'\a' 2>/dev/null >$TTY
     }
 
+    # Private editing widget. Verify both halves again here, after any
+    # pending keystrokes have reached ZLE. No evaluation or accept-line.
+    _windterm_replace() {
+        emulate -L zsh
+        local before after left right
+        IFS=: read -ru0 -t 2 -d . before after left right < $TTY || return
+        [[ $CONTEXT == start && -z $PREBUFFER && -z $POSTDISPLAY ]] || return
+        builtin printf -v before '%b' "$before"
+        builtin printf -v after '%b' "$after"
+        [[ $LBUFFER == "$before" && $RBUFFER == "$after" ]] || return
+        builtin printf -v left '%b' "$left"
+        builtin printf -v right '%b' "$right"
+        [[ $left$right != *[[:cntrl:]]* ]] || return
+        LBUFFER=$left RBUFFER=$right
+    }
+
     _windterm_line() {
         emulate -L zsh
         if [[ $KEYMAP == vicmd || $CONTEXT != start || -n $PREBUFFER || -n $POSTDISPLAY ||
             $BUFFER == *[[:cntrl:]]* ]] || (( ${#BUFFER} > 1000 )); then
             _windterm_osc '7337;busy'
         else
-            _windterm_osc "7337;input;$(( CURSOR == ${#BUFFER} ));$BUFFER"
+            local point="@$CURSOR"
+            (( CURSOR == ${#BUFFER} )) && point=1
+            _windterm_osc "7337;input;$point;$BUFFER"
         fi
     }
 
@@ -30,9 +48,29 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
             preexec_functions+=(_windterm_preexec)
             # Without the line editor, the hooks are silently not added.
             zmodload zsh/zle 2>/dev/null
+            zmodload zsh/parameter 2>/dev/null
+            if [[ $(bindkey '^[[7337~') == *' undefined-key' ]]; then
+                zle -N _windterm_replace
+                bindkey '^[[7337~' _windterm_replace
+            fi
             autoload -Uz add-zle-hook-widget
             add-zle-hook-widget line-init _windterm_line 2>/dev/null
             add-zle-hook-widget line-pre-redraw _windterm_line 2>/dev/null
+        fi
+        # Only names, never function bodies, alias expansions or PATH values.
+        local words
+        if [[ $PATH != "$_windterm_path" ]]; then
+            typeset -g _windterm_path=$PATH
+            words="${(k)commands} ${(k)builtins} ${reswords}"
+            [[ $words == *[[:cntrl:]]* ]] || _windterm_osc "7337;commands;$words"
+        fi
+        words="${(k)aliases} ${(k)functions}"
+        if [[ $words != "$_windterm_names" && $words != *[[:cntrl:]]* ]]; then
+            typeset -g _windterm_names=$words
+            _windterm_osc "7337;locals;$words"
+        fi
+        if [[ $(bindkey '^[[7337~') == *' _windterm_replace' ]]; then
+            _windterm_osc '7337;editor;zsh'
         fi
     }
 

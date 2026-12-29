@@ -235,6 +235,7 @@ impl Metrics {
     }
 }
 
+mod correction;
 mod lines;
 mod pointer;
 mod syntax;
@@ -271,6 +272,7 @@ pub struct Display<'a> {
     pub enabled: bool,
     pub plain: bool,
     pub preedit: &'a str,
+    pub correction: Option<&'a mut super::correction::Correction>,
     pub ghost: Option<Ghost<'a>>,
     pub blink_elapsed: Duration,
     pub hide_pointer: bool,
@@ -680,6 +682,13 @@ pub fn show(
             0.,
             if p.dark { hex(0x454545) } else { hex(0xafafaf) },
         );
+    }
+    if visible
+        && display.enabled
+        && screen.offset == 0
+        && let Some(check) = display.correction
+    {
+        correction::draw(ui, m, &screen, s, check, p);
     }
     for at in view.wraps {
         lines::wrap_symbol(&paint, at);

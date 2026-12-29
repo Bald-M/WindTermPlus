@@ -115,16 +115,26 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 ### AI 助手
 
-命令预测和自然语言生成都只给出建议，不会自行执行命令。历史预测不需要 API Key。在「偏好设置 → AI 助手」可分别关闭各项功能，关闭总开关后终端按键不再经过预测和助手。
+命令预测、拼写检查和自然语言生成都只给出建议，不会自行执行命令。历史预测和本地拼写检查不需要 API Key。在「偏好设置 → AI 助手」可分别关闭各项功能，关闭总开关后终端按键不再经过预测和助手。
 
 #### 灰字预测
 
 在命令行末尾输入时，匹配的历史命令以灰字显示在光标后。灰字只画在界面上，不写入终端、历史或输入缓冲。
 
-- `Tab` 采纳全部，光标在行尾时 `→` 也可采纳，`Esc` 取消本次预测，`⌥↓` / `⌥↑` 切换候选。没有灰字时，这些键照常交给 Shell，`Tab` 仍是原生补全。
+- `Tab` 采纳全部，光标在行尾时 `→` 也可采纳，`Esc` 取消本次预测，`⌥↓` / `⌥↑` 切换候选。没有灰字和「Tab 修复」提示时，`Tab` 仍是 Shell 原生补全。
 - 历史来源依次为当前会话、同一目标在本窗口中执行过的命令、命令输入框的历史和本机 Shell 的历史文件。没有匹配时才请求已启用的本地模型，最后请求已启用的云端模型。两种模型预测默认都关闭。
 - 本地与 SSH、不同主机和账号的历史互不混用。本机 Shell 的历史文件只用于本地会话的匹配，不会用于 SSH，也不会作为文件上传。看起来含密码、令牌的命令不进入预测。开启命令栏的「隐私模式」会暂停记录新命令。
 - 密码输入、SSH 认证、Vim 等全屏程序运行时，或无法确认当前是命令行时，不显示预测。
+
+#### 实时命令纠错
+
+在「偏好设置 → AI 助手 → 实时命令纠错」配置。新建已加载集成脚本的 zsh 或 Bash 会话，在提示符后输入 `ps aux | grap`，停顿片刻。若当前环境没有 `grap`，会看到波浪线和 `grap → grep`。悬停可查看说明。
+
+- **Tab 的优先级**。有灰字时仍采纳灰字。只有光标在疑似拼错的词尾、目标命令已知、没有匹配的命令前缀并显示「Tab 修复」时，普通 `Tab` 才替换该词。例如存在 `graph` 时，`grap` 的 Tab 仍由 Shell 补全。自定义补全脚本可能提供词典以外的候选，可关闭「用 Tab 修复拼写错误」，只用鼠标采纳。
+- **局部修复**。在 `ps aux | grap -v PID` 中点击 `grap → grep` 即可保留其他参数和光标位置，也可以移到 `grap` 末尾，按提示修复。光标留在参数或路径上时不接管 Tab。`Esc` 忽略建议，`Enter` 提交当前输入，修复不会自动执行。
+- **本地检查**。默认检查命令及常见子命令，如 `git chekout`。每次优先提示光标处的一项。忽略词典可用逗号或空格分隔。默认停顿 300 毫秒后检查，低灵敏度会跳过短词，高灵敏度允许较长单词有两处差异，额外候选只可点击。检查常用参数默认关闭，开启后会提示例如 `docker ps --al` 和 `sort -k`。只检查简单语句，跳过命令替换、重定向等复杂结构。
+- **AI 语义纠错**。默认关闭。配置上方服务及模型后单独启用，输入停顿后会发送当前行，即使实时预测关闭。点击「AI 修改建议」核对原命令、修改位置和理由，再点「仅替换」改写整行。模型可以检查选项、分析管道逻辑或建议简化写法，可能误判意图。不会由 Tab 接受整行，也不会自动执行。输入变化、切换会话或取消会丢弃过期结果。
+- **边界**。未确认提示符、全屏应用、隐私模式、以空格开头、疑似含凭据或超过 1024 字节的输入不检查。SSH 上需更新远端集成脚本并重新打开会话。词典按会话保存在内存中，只接收命令、别名和函数的名称，不接收定义。旧脚本和 macOS 系统 Bash 3.2 只提供本地提示。新版脚本通过 ZLE 或支持编辑的 Readline 复核光标两侧内容，匹配后才会替换，不改绑 Tab。
 
 #### 用自然语言生成命令
 
@@ -154,19 +164,20 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使
 | 默认生成命令 | 输入的需求、操作系统、Shell 名称、会话是本地还是 SSH |
 | 勾选「允许使用终端上下文」 | 另含工作目录、当前输入、最近 10 条命令和退出状态。没有 Shell 集成时不含当前输入和最近命令 |
 | 在面板中另外勾选附带终端输出 | 另含屏幕上最近 40 行输出，每次提问单独选择 |
+| 开启 AI 语义纠错 | 当前命令行、操作系统、Shell 名称和会话类型。不附加历史、词典或屏幕输出。需要隐藏身份信息的命令会跳过 |
 | 开启云端实时预测 | 停顿后发送当前命令行，已勾选终端上下文时另含上述上下文 |
 
 发送前会隐去疑似凭据的行，并替换已知的主机名、用户名和主目录。替换依靠文本匹配，过短的名称、其他主机的地址或特殊格式的机密可能漏掉，附带输出前请先查看屏幕。SSH 会话首次生成命令时，会通过已有连接的独立通道执行一条只读命令识别系统和 Shell。
 
 #### Shell 集成
 
-新建本地 zsh 和 bash 标签时会自动加载集成脚本，用来报告提示符、目录、退出状态和当前输入，不会修改用户的配置文件。远程主机不会自动安装。需要时在 AI 助手页复制 zsh 或 bash 脚本，追加到远端的 `~/.zshrc` 或 `~/.bashrc` 末尾。
+新建本地 zsh 和 bash 标签时会自动加载集成脚本，用来报告提示符、目录、退出状态和当前输入，不会修改用户的配置文件。远程主机不会自动安装。需要时在 AI 助手页复制 zsh 或 bash 脚本，放在远端的 `~/.zshrc` 或 `~/.bashrc` 末尾。升级脚本时替换旧版，重新打开 SSH 会话。
 
 没有集成时，应用从屏幕识别常见提示符，只提供历史预测，不向模型发送实时输入。这种识别靠外观判断，提示符相似的其他程序中也可能出现历史灰字。自定义提示符可能无法识别。
 
 已知限制：
 
-- macOS 自带的 bash 3.2 只能识别以 `$`、`%` 或 `#` 加空格结尾的常见提示符。更新的 bash 中，提示符本身折行或调整窗口宽度后，当前行不显示预测，下一条提示符恢复。只用系统自带的 bash 3.2 验证过。
+- macOS 自带的 bash 3.2 只能识别以 `$`、`%` 或 `#` 加空格结尾的常见提示符。更新的 bash 中，提示符本身折行或调整窗口宽度后，当前行不显示预测，下一条提示符恢复。本机已验证 Bash 3.2 的提示和 Bash 5.3 的行内替换。
 - 启动文件若直接覆盖 bash 的 `PROMPT_COMMAND` 或 zsh 的 `precmd_functions`，集成不会生效。前一种情况下 `PROMPT_COMMAND` 会保留为导出变量，可在启动文件中加一行 `export -n PROMPT_COMMAND`。
 - 历史文件只读取主目录下的 `.zsh_history` 和 `.bash_history`，不支持自定义的 `HISTFILE`。
 - 在本地标签中运行 tmux 或再手动执行 `ssh` 时，应用只能看到该程序正在运行，不提供预测，也不会插入或执行命令。请用 `⌘N` 建立 SSH 会话。
@@ -273,12 +284,14 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in terminal-menu terminal-menu-light ai ai-light auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
+for scenario in terminal-menu terminal-menu-light ai ai-light correction correction-light correction-compact auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```
 
 `commands` 检查命令输入、回填前的历史列表、筛选、选项和多行确认。`reference` 在 1160 × 740 的客户区模拟键盘和鼠标操作，检查启动、会话树、命令折叠、查找、发送、菜单、专注模式和会话表单。`dark` 覆盖分屏、粘贴确认、窄窗口连续分屏和放大恢复，`light` 覆盖浅色设置、帮助、分屏和窄窗口命令历史。`error` 和 `denied` 分别使用无效目录和临时无访问权限目录。`demo` 运行只读 Vim，生成首页的分屏实拍图。
+
+`correction`、`correction-light` 和 `correction-compact` 通过本机模拟模型检查深色、浅色和小窗口下的波浪线、Tab 修复、参数提醒及 AI 预览。macOS 可设置 `WINDTERM_TEST_BASH` 为新版 Bash 的绝对路径，再运行 `cargo test --locked --lib bash_correction` 验证 Readline。
 
 `ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 20 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
@@ -357,6 +370,7 @@ Core Graphics 按字号的 3% 划分像素内的位置。12 到 16.6 设备像�
 | [docks.rs](../app/ui/docks.rs)、[panels.rs](../app/ui/docks/panels.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、侧栏面板、文件管理器和发送栏 |
 | [command_bar.rs](../app/ui/command_bar.rs)、[history.rs](../app/ui/command_bar/history.rs) | 本地命令编辑、历史记录和目标隔离 |
 | [ai/](../app/ai/) | 模型服务接口、凭据、上下文脱敏、命令检查和预测状态 |
+| [correction.rs](../app/ai/correction.rs)、[交互](../app/ui/correction.rs)、[绘制](../app/ui/screen/correction.rs) | 命令拼写、参数检查和语义修改预览 |
 | [assistant.rs](../app/ui/assistant.rs)、[suggestion.rs](../app/ui/suggestion.rs) | 自然语言面板和终端灰字预测 |
 | [prompt.rs](../app/session/prompt.rs)、[integration.rs](../app/session/integration.rs)、[shell/](../assets/shell/) | 命令行状态识别和 Shell 集成脚本 |
 | [screen.rs](../app/ui/screen.rs)、[pointer.rs](../app/ui/screen/pointer.rs) | 终端可见网格、字符样式、光标、选区、鼠标协议 |
