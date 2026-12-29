@@ -30,13 +30,13 @@ pub enum KeyAction {
 }
 
 /// Stable row-major index in the session icon picker. The first 100 entries
-/// are color/shape pairs, followed by 18 operating system and shell icons.
+/// are color/shape pairs, followed by the original 18 presets and additional technology icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8")]
 pub struct SessionIcon(u8);
 
 impl SessionIcon {
-    pub const COUNT: u8 = 118;
+    pub const COUNT: u8 = 160;
     pub const DEFAULT: Self = Self(40);
 
     pub const fn index(self) -> usize {
@@ -359,7 +359,7 @@ mod tests {
             assert_eq!(json, index.to_string());
             assert_eq!(serde_json::from_str::<SessionIcon>(&json).unwrap(), icon);
         }
-        assert!(serde_json::from_str::<SessionIcon>("118").is_err());
+        assert!(serde_json::from_str::<SessionIcon>(&SessionIcon::COUNT.to_string()).is_err());
     }
     #[test]
     fn platform_paths_round_trip_without_examining_other_hosts() {

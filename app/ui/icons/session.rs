@@ -1,7 +1,7 @@
 //! The properties sheet, explorer, session tree and tab strip share a session's
 //! marker. At 1x the lists draw it with their own strike. Its saved value is
 //! independent of SSH.
-use super::{Symbol, draw, presets, toolbar::Origin};
+use super::{Symbol, devicon, draw, presets, toolbar::Origin};
 use crate::{
     Language, SessionIcon, Shell,
     ui::{
@@ -46,11 +46,12 @@ static REDUCED: LazyLock<ColorImage> =
 const COLUMNS: usize = 10;
 
 fn sheet(bytes: &[u8]) -> ColorImage {
-    let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
+    let rows = DEVICON_START.div_ceil(COLUMNS);
     super::sheet(bytes, [16 * COLUMNS, 16 * rows]).unwrap()
 }
 
 const PRESET_START: usize = COLORS.len() * SHAPES.len();
+const DEVICON_START: usize = PRESET_START + presets::NAMES.len();
 
 // The popover uses a logical-pixel window mask. The transparent first
 // row leaves a gap above the two-point tip at both native scales.
@@ -64,6 +65,9 @@ fn pointer_rows(anchor: Pos2) -> impl Iterator<Item = Rect> {
 
 fn label(lang: Language, icon: SessionIcon) -> String {
     let n = icon.index();
+    if n >= DEVICON_START {
+        return devicon::NAMES[n - DEVICON_START].to_owned();
+    }
     if n >= PRESET_START {
         return presets::NAMES[n - PRESET_START].to_owned();
     }
@@ -84,7 +88,9 @@ pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
 
 fn marker(ui: &Ui, center: Pos2, icon: SessionIcon) {
     let n = icon.index();
-    if n >= PRESET_START {
+    if n >= DEVICON_START {
+        devicon::paint(ui, center, n - DEVICON_START);
+    } else if n >= PRESET_START {
         presets::paint(ui, center, n - PRESET_START);
     } else {
         draw(
@@ -122,8 +128,8 @@ pub(in crate::ui) fn paint_row(ui: &Ui, center: Pos2, icon: SessionIcon) {
 }
 
 fn strike(ui: &Ui, center: Pos2, icon: SessionIcon, name: &str, sheet: &ColorImage) {
-    // The original 1x sheets predate the Plus logo.
-    if icon.index() == PRESET_START + presets::LOGO {
+    // The original 1x sheets predate the Plus logo and the technology icons.
+    if icon.index() == PRESET_START + presets::LOGO || icon.index() >= DEVICON_START {
         return marker(ui, center, icon);
     }
     let id = egui::Id::new((name, icon.index()));
@@ -158,8 +164,10 @@ pub(in crate::ui) fn picker(
     } else {
         paint(ui, at, SessionIcon::DEFAULT);
     }
-    let size = vec2(318., 371.);
     let bounds = ui.ctx().content_rect();
+    let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
+    let grid_height = rows as f32 * 29.;
+    let size = vec2(318., (grid_height + 23.).min(bounds.height()));
     let left =
         (at.x - size.x / 2.).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
     let top = (at.y + 11.).min(bounds.bottom() - size.y).max(bounds.top());
@@ -190,25 +198,34 @@ pub(in crate::ui) fn picker(
             for row in pointer_rows(arrow) {
                 ui.painter().rect_filled(row, 0., p.field);
             }
-            for index in 0..SessionIcon::COUNT {
-                let marker = SessionIcon::try_from(index).unwrap();
-                let center = rect.min
-                    + vec2(
-                        22. + f32::from(index % 10) * 30.,
-                        30. + f32::from(index / 10) * 29.,
-                    );
-                let region = Rect::from_center_size(center, vec2(30., 29.));
-                let name = label(lang, marker);
-                let item = hit(ui, region, &name).on_hover_text(name);
-                if item.hovered() || item.has_focus() {
-                    ui.painter().rect_filled(region, 0., p.selected);
-                }
-                paint(ui, center, marker);
-                if item.clicked() {
-                    *icon = Some(marker);
-                    ui.close();
-                }
-            }
+            let viewport = body.shrink2(vec2(1., 7.));
+            let mut grid = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(&mut grid, |ui| {
+                    let (area, _) = ui.allocate_exact_size(vec2(306., grid_height), Sense::hover());
+                    for index in 0..SessionIcon::COUNT {
+                        let marker = SessionIcon::try_from(index).unwrap();
+                        let center = area.min
+                            + vec2(
+                                21. + (usize::from(index) % COLUMNS) as f32 * 30.,
+                                14. + (usize::from(index) / COLUMNS) as f32 * 29.,
+                            );
+                        let region = Rect::from_center_size(center, vec2(30., 29.));
+                        let name = label(lang, marker);
+                        let item = hit(ui, region, &name).on_hover_text(name);
+                        if item.hovered() || item.has_focus() {
+                            ui.painter().rect_filled(region, 0., p.selected);
+                        }
+                        if ui.is_rect_visible(region) {
+                            paint(ui, center, marker);
+                        }
+                        if item.clicked() {
+                            *icon = Some(marker);
+                            ui.close();
+                        }
+                    }
+                });
         });
 }
 
@@ -230,7 +247,7 @@ fn palette_pointer_offsets_with_its_anchor_without_a_fringe() {
 fn palette_has_labels_for_every_stored_value() {
     assert_eq!(
         SessionIcon::COUNT as usize,
-        PRESET_START + presets::NAMES.len()
+        DEVICON_START + devicon::NAMES.len()
     );
     for language in [Language::English, Language::SimplifiedChinese] {
         let names: std::collections::HashSet<_> = (0..SessionIcon::COUNT)
@@ -241,9 +258,9 @@ fn palette_has_labels_for_every_stored_value() {
 }
 
 #[test]
-fn one_x_sheets_cover_every_marker_in_palette_order() {
+fn one_x_sheets_cover_the_original_markers_in_palette_order() {
     for sheet in [&*ROWS, &*REDUCED] {
-        for index in 0..SessionIcon::COUNT {
+        for index in 0..DEVICON_START as u8 {
             let icon = tile(sheet, SessionIcon::try_from(index).unwrap());
             assert_eq!(icon.size, [16, 16]);
             assert!(icon.pixels.iter().any(|p| p.a() > 130), "marker {index}");

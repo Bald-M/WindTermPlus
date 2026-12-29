@@ -1605,3 +1605,48 @@ fn undo_does_not_share_log_file_names_between_shell_and_ssh() {
         );
     }
 }
+
+#[test]
+fn compact_session_icon_picker_scrolls_to_the_last_technology_icon() {
+    for dark in [true, false] {
+        let ctx = Context::default();
+        let mut selected = None;
+        let anchor = egui::pos2(325., 90.);
+        let mut frame = |events| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(650., 440.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    icons::session::picker(
+                        ui,
+                        theme::Palette::new(dark),
+                        anchor,
+                        &mut selected,
+                        None,
+                    );
+                });
+            });
+        };
+        frame(vec![]);
+        frame(click_and_type(anchor, vec![]));
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        frame(vec![
+            Event::PointerMoved(egui::pos2(325., 220.)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., -240.),
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        for _ in 0..8 {
+            frame(vec![]);
+        }
+        frame(click_and_type(egui::pos2(458., 418.), vec![]));
+        assert_eq!(selected.unwrap().index(), 159);
+    }
+}

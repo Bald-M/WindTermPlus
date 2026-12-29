@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, pos2, vec2};
 
 mod arrows;
 mod choice;
+mod devicon;
 mod engines;
 pub(super) use arrows::{disclosure, order_arrow, recent_arrow, sort_arrow, spin_arrow, triangle};
 pub(super) use choice::{radio, switch};
