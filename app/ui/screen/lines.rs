@@ -79,7 +79,7 @@ fn band(p: Palette, times: usize) -> Color32 {
 }
 
 /// The arrow at the end of a wrapped row.
-fn wrap_symbol(paint: &egui::Painter, at: Pos2) {
+pub(super) fn wrap_symbol(paint: &egui::Painter, at: Pos2) {
     let stroke = Stroke::new(0.8_f32, hex(0x00a0c0));
     let line = |points: &[(f32, f32)]| {
         let points = points.iter().map(|&(x, y)| at + vec2(x, y)).collect();
@@ -182,6 +182,8 @@ fn fold_button(ui: &mut Ui, id: egui::Id, at: Pos2, ground: Color32, folded: &mu
 pub(super) struct View {
     pub sources: Vec<usize>,
     pub cursor_row: i32,
+    /// Where wrapped rows end. The arrows go over the scroll bar.
+    pub wraps: Vec<Pos2>,
 }
 
 pub(super) fn draw(
@@ -197,6 +199,7 @@ pub(super) fn draw(
     let font = FontId::new(display.font_size, crate::ui::theme::terminal_family());
     let cursor = screen.cursor.point.line.0 + screen.offset as i32;
     let mut cursor_row = cursor;
+    let mut wraps = Vec::new();
     let mut sources = Vec::with_capacity(m.rows);
     let mut mapping = vec![None; lines.len()];
     let timestamp = display.timestamp && rect.width() >= m.cell.x * 40.;
@@ -305,7 +308,12 @@ pub(super) fn draw(
             );
         }
         if info.wraps && display.preferences.show_wrap {
-            wrap_symbol(&paint, pos2(m.area.right(), y));
+            // The original starts the arrow after the text when the area has no room left.
+            let end = tiles.last().map_or(cell.left(), |t| {
+                let wide = t.cell.flags.contains(Flags::WIDE_CHAR);
+                m.rect(t.col, row, wide).right()
+            });
+            wraps.push(pos2(m.area.right().max(end + 7.4), y));
         }
         // A prompt that wraps folds at its last row.
         if bands[index] == 0 || info.wraps {
@@ -394,6 +402,7 @@ pub(super) fn draw(
     View {
         sources,
         cursor_row,
+        wraps,
     }
 }
 

@@ -63,6 +63,8 @@ fn exercise(shell: &str, integrated: bool) {
     // macOS turns this on in /etc/zshrc.
     let zsh = format!("setopt combiningchars\n{zsh}");
     fs::write(home.path().join(".zshrc"), zsh).unwrap();
+    // A system without these files has not loaded the line editor by the first prompt.
+    fs::write(home.path().join(".zshenv"), "unsetopt globalrcs\n").unwrap();
     fs::write(home.path().join(".profile"), bash).unwrap();
     let mut s = open(shell, home.path(), integrated);
     wait(&mut s, "empty prompt", line(""));
