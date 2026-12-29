@@ -28,6 +28,8 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
             # Register after ~/.zshrc so other line editor plugins keep working.
             typeset -g _windterm_hooked=1
             preexec_functions+=(_windterm_preexec)
+            # Without the line editor, the hooks are silently not added.
+            zmodload zsh/zle 2>/dev/null
             autoload -Uz add-zle-hook-widget
             add-zle-hook-widget line-init _windterm_line 2>/dev/null
             add-zle-hook-widget line-pre-redraw _windterm_line 2>/dev/null
