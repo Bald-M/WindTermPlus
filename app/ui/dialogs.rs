@@ -122,11 +122,11 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     }
 }
 
-fn caption(ui: &mut Ui, p: Palette, text: &str) {
+pub(super) fn caption(ui: &mut Ui, p: Palette, text: &str) {
     ui.label(RichText::new(text).size(12.).color(p.muted));
 }
 
-fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
+pub(super) fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
     TextEdit::singleline(value)
         .font(egui::FontId::monospace(12.))
         .char_limit(1024)
@@ -135,11 +135,16 @@ fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
         .margin(Margin::symmetric(5, 3))
 }
 
-fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
+pub(super) fn path_field(
+    ui: &mut Ui,
+    value: &mut String,
+    hint: &str,
+    folder: bool,
+) -> egui::Response {
     let lang = crate::Language::current(ui.ctx());
     ui.horizontal(|ui| {
         let width = ui.available_width() - 33.;
-        ui.add(field(value, hint).desired_width(width - 10.));
+        let edit = ui.add(field(value, hint).desired_width(width - 10.));
         if ui
             .add_sized(
                 [26., 23.],
@@ -158,16 +163,18 @@ fn path_field(ui: &mut Ui, value: &mut String, hint: &str, folder: bool) {
                 *value = path.to_string_lossy().into_owned();
             }
         }
-    });
+        edit
+    })
+    .inner
 }
 
-fn warning(ui: &mut Ui, p: Palette, message: &str) {
+pub(super) fn warning(ui: &mut Ui, p: Palette, message: &str) {
     if !message.is_empty() {
         ui.label(RichText::new(message).size(13.).color(p.danger));
     }
 }
 
-fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
+pub(super) fn actions(ui: &mut Ui, p: Palette, label: &str) -> bool {
     let lang = crate::Language::current(ui.ctx());
     ui.add_space(2.);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -359,6 +366,7 @@ impl TerminalApp {
                 Dialog::Rename { .. } => lang.pick("Rename Tab", "重命名标签页"),
                 Dialog::Paste { .. } => lang.pick("Confirm Paste", "确认粘贴到终端"),
                 Dialog::Execute { .. } => lang.pick("Confirm Command", "确认执行命令"),
+                Dialog::Filer(form) => form.title(lang),
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
@@ -413,6 +421,10 @@ impl TerminalApp {
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
+            if matches!(dialog, Dialog::Filer(_)) && self.dialog.is_none() {
+                self.files.restore_focus = true;
+                ctx.request_discard("restore file list focus");
+            }
             if let Dialog::Execute { id, .. } = &dialog
                 && Some(*id) == self.desk.active_id()
                 && self.dialog.is_none()
@@ -905,6 +917,7 @@ impl TerminalApp {
                     ui.close();
                 }
             }
+            Dialog::Filer(form) => form.show(ui, p, self),
             Dialog::Transfer { id, draft, error } => {
                 let Some(pane) = self.desk.panes.get(id) else {
                     ui.close();

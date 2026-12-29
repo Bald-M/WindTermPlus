@@ -6,6 +6,7 @@ use crate::ui::popup::{self, Row, item};
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Refresh,
+    Remote(actions::Kind),
     Open,
     Edit,
     CopyDirectory,
@@ -16,69 +17,117 @@ pub(super) enum Action {
     InsertPath,
 }
 
-/// Empty space has no entry of its own. Entries say whether they are directories.
-fn file_rows(l: crate::Language, directory: Option<bool>, local: bool) -> Vec<Row<Action>> {
-    use Action::*;
-    let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
-    let entry = |action| directory.map(|_| action);
-    let editable = local && cfg!(target_os = "macos") && directory == Some(false);
-    vec![
-        item(l.pick("Re&fresh", "刷新"), "", Refresh).icon().into(),
-        Row::Rule,
-        item(
-            l.pick("&Open", "打开"),
-            "",
-            (directory == Some(true)).then_some(Open),
-        )
-        .into(),
-        item(
-            l.pick("Open With Default &Editor", "使用默认编辑器打开"),
-            "",
-            editable.then_some(Edit),
-        )
-        .into(),
-        Row::Rule,
-        off("&Remove", "移除", "Del").into(),
-        off("Re&name...", "重命名…", "F2").into(),
-        off("&Move To...", "移动到…", "F6").into(),
-        Row::Rule,
-        off("&Copy To...", "复制到…", "F3").into(),
-        off("Copy &From...", "从…复制", "F4").into(),
-        Row::Rule,
-        item(
-            l.pick("Copy &Directory Path", "复制目录路径"),
-            "",
-            CopyDirectory,
-        )
-        .into(),
-        item(
-            l.pick("Copy &Directory Path To Terminal", "复制目录路径到终端"),
-            "",
-            InsertDirectory,
-        )
-        .room("F7")
-        .into(),
-        Row::Rule,
-        item(l.pick("&Copy Names", "复制名称"), "", entry(CopyName)).into(),
-        item(l.pick("&Copy Paths", "复制路径"), "", entry(CopyPath))
-            .room("Meta+Shift+C")
+impl Files {
+    fn file_rows(
+        &self,
+        l: crate::Language,
+        entry: Option<&Entry>,
+        compact: bool,
+    ) -> Vec<Row<Action>> {
+        use Action::*;
+        use actions::Kind::*;
+        let local = self.socket.is_none();
+        let mut rows = vec![
+            item(l.pick("Re&fresh", "刷新"), "", Refresh).icon().into(),
+            Row::Rule,
+        ];
+        if local || entry.is_some_and(|e| e.directory) {
+            rows.push(
+                item(
+                    l.pick("&Open", "打开"),
+                    "",
+                    entry.filter(|e| e.directory).map(|_| Open),
+                )
+                .into(),
+            );
+        }
+        if local {
+            let editable = cfg!(target_os = "macos") && entry.is_some_and(|e| !e.directory);
+            rows.push(
+                item(
+                    l.pick("Open With Default &Editor", "使用默认编辑器打开"),
+                    "",
+                    editable.then_some(Edit),
+                )
+                .into(),
+            );
+        }
+        if local || entry.is_some_and(|e| e.directory) {
+            rows.push(Row::Rule);
+        }
+        let command = |label, kind: actions::Kind| {
+            let enabled = !local && self.available(kind, entry);
+            item(label, "", enabled.then_some(Remote(kind))).into()
+        };
+        rows.extend([
+            command(l.pick("&Remove", "删除"), Remove),
+            command(l.pick("Re&name...", "重命名…"), Rename),
+            command(l.pick("&Move To...", "移动到…"), Move),
+            Row::Rule,
+        ]);
+        if local {
+            rows.extend([
+                item(l.pick("&Copy To...", "复制到…"), "", None).into(),
+                item(l.pick("Copy &From...", "从…复制"), "", None).into(),
+                Row::Rule,
+            ]);
+        } else {
+            rows.extend([
+                command(l.pick("Do&wnload...", "下载…"), Download),
+                command(
+                    l.pick("&Upload To Current Folder...", "上传到当前目录…"),
+                    Upload,
+                ),
+                Row::Rule,
+                command(l.pick("New &Directory...", "新建目录…"), NewDirectory),
+                command(l.pick("New F&ile...", "新建文件…"), NewFile),
+                command(l.pick("New &Link...", "新建链接…"), NewLink),
+                Row::Rule,
+            ]);
+        }
+        rows.extend([
+            item(
+                l.pick("Copy Directory Pat&h", "复制目录路径"),
+                "",
+                CopyDirectory,
+            )
             .into(),
-        item(
-            l.pick("&Copy Names To Terminal", "复制名称到终端"),
-            "",
-            entry(InsertName),
-        )
-        .into(),
-        item(
-            l.pick("&Copy Paths To Terminal", "复制路径到终端"),
-            "",
-            entry(InsertPath),
-        )
-        .room("Meta+Shift+P")
-        .into(),
-        Row::Rule,
-        off("&Property...", "属性…", "Alt+Return").into(),
-    ]
+            item(
+                l.pick("Copy Directory Path &To Terminal", "复制目录路径到终端"),
+                "",
+                InsertDirectory,
+            )
+            .into(),
+            Row::Rule,
+        ]);
+        if local || entry.is_some() {
+            let selected = |action| entry.map(|_| action);
+            let copies = vec![
+                item(l.pick("Copy N&ames", "复制名称"), "", selected(CopyName)).into(),
+                item(l.pick("&Copy Paths", "复制路径"), "", selected(CopyPath)).into(),
+                item(
+                    l.pick("Copy Names To Terminal", "复制名称到终端"),
+                    "",
+                    selected(InsertName),
+                )
+                .into(),
+                item(
+                    l.pick("Copy Paths To Terminal", "复制路径到终端"),
+                    "",
+                    selected(InsertPath),
+                )
+                .into(),
+            ];
+            if compact && !local {
+                rows.push(popup::submenu(l.pick("&Copy Selected", "复制所选项"), copies).into());
+            } else {
+                rows.extend(copies);
+            }
+            rows.push(Row::Rule);
+        }
+        rows.push(command(l.pick("&Property...", "属性…"), Property));
+        rows
+    }
 }
 
 // Empty views use uniform sections. With entries, allow 19 monospaced
@@ -190,13 +239,18 @@ impl Files {
         }
         let mut insert = None;
         let mut enter = None;
-        let mut chosen = None;
+        let mut chosen = self.shortcut.take();
+        if under.clicked() || under.secondary_clicked() {
+            self.selected = None;
+            under.request_focus();
+            self.focus = Some(under.id);
+        }
         // Leave one point between the list frame and the footer.
         rect.max.y -= 1.;
         let frame = rect;
         let header = top(&mut rect, 21.);
         if rect.height() <= 1. || rect.width() <= 2. {
-            return (None, None, None);
+            return (None, None, chosen);
         }
         rect.min.x += 1.;
         rect.max -= vec2(1., 1.);
@@ -226,7 +280,13 @@ impl Files {
         dock_scrollbars(list, p);
         if let Some(error) = &self.error {
             list.colored_label(p.danger, error.text(lang));
-            return (None, None, None);
+            if self.socket.is_some() {
+                let menu = egui::Popup::context_menu(&under);
+                if let Some(action) = popup::show(menu, p, || self.file_rows(lang, None, false)) {
+                    chosen = Some((action, self.directory.clone()));
+                }
+            }
+            return (None, None, chosen);
         }
         // The file-list scrollbar spans the header. Keep the horizontal
         // track clear of it when both axes need to scroll.
@@ -273,7 +333,8 @@ impl Files {
                     let entry = &self.entries[index];
                     let label = entry.path.file_name().unwrap_or_default().to_string_lossy();
                     let r = list_row(ui, p, &label, self.selected == Some(index));
-                    if r.clicked() {
+                    if r.clicked() || r.secondary_clicked() {
+                        self.focus = Some(r.id);
                         self.selected = Some(index);
                         r.request_focus();
                     }
@@ -287,13 +348,13 @@ impl Files {
                     entry.paint(ui, p, &r, self.selected == Some(index), &label, widths);
                     let menu = egui::Popup::context_menu(&r);
                     if let Some(action) = popup::show(menu, p, || {
-                        file_rows(lang, Some(entry.directory), self.socket.is_none())
+                        self.file_rows(
+                            lang,
+                            Some(entry),
+                            ui.ctx().content_rect().height() < popup::ROW * 17. + 12.,
+                        )
                     }) {
                         chosen = Some((action, entry.path.clone()));
-                    }
-                    if r.secondary_clicked() {
-                        self.selected = Some(index);
-                        r.request_focus();
                     }
                     r.on_hover_text(entry.path.to_string_lossy());
                 }
@@ -380,8 +441,7 @@ impl Files {
         }
         // The heading, the footer and the empty space share one menu.
         let menu = egui::Popup::context_menu(&under);
-        if let Some(action) = popup::show(menu, p, || file_rows(lang, None, self.socket.is_none()))
-        {
+        if let Some(action) = popup::show(menu, p, || self.file_rows(lang, None, false)) {
             chosen = Some((action, self.directory.clone()));
         }
         (enter, insert, chosen)
@@ -466,4 +526,96 @@ fn file_columns_stretch_the_last_section_only_after_the_minimum_width() {
     assert_eq!(column_widths(191., Some(8)), fixed);
     assert_eq!(column_widths(700., Some(8))[4], 171.);
     assert_eq!(column_widths(700., Some(7))[3..], [61., 178.]);
+}
+
+#[test]
+fn remote_background_menu_shows_directory_commands_without_shortcut_text() {
+    use egui::{PointerButton, pos2};
+    for dark in [true, false] {
+        let ctx = Context::default();
+        let mut files = Files {
+            socket: Some("test-mux".into()),
+            directory: "/example".into(),
+            ..Default::default()
+        };
+        let table = Rect::from_min_size(pos2(16., 16.), vec2(180., 150.));
+        let mut frame = |click| {
+            let mut raw = pointer_input(pos2(86., 85.), click);
+            raw.screen_rect = Some(Rect::from_min_size(pos2(0., 0.), vec2(650., 440.)));
+            for event in &mut raw.events {
+                if let Event::PointerButton { button, .. } = event {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let under = ui.interact(table, ui.id(), egui::Sense::click());
+                    files.table(ui, Palette::new(dark), table, under);
+                });
+            })
+        };
+        frame(false);
+        frame(true);
+        let output = frame(false);
+        let labels = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.y > 54. => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "Refresh",
+                "Remove",
+                "Rename...",
+                "Move To...",
+                "Download...",
+                "Upload To Current Folder...",
+                "New Directory...",
+                "New File...",
+                "New Link...",
+                "Copy Directory Path",
+                "Copy Directory Path To Terminal",
+                "Property...",
+            ]
+        );
+    }
+}
+
+#[test]
+fn failed_remote_directory_can_be_refreshed_from_the_background_menu() {
+    let ctx = Context::default();
+    let mut files = Files {
+        socket: Some("test-mux".into()),
+        directory: "/denied".into(),
+        error: Some(UiError::new("Permission denied", "没有权限")),
+        ..Default::default()
+    };
+    let table = Rect::from_min_size(egui::pos2(16., 16.), vec2(180., 150.));
+    let mut frame = |click| {
+        let mut raw = pointer_input(table.center(), click);
+        for event in &mut raw.events {
+            if let Event::PointerButton { button, .. } = event {
+                *button = egui::PointerButton::Secondary;
+            }
+        }
+        ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let under = ui.interact(table, ui.id(), egui::Sense::click());
+                files.table(ui, Palette::new(false), table, under);
+            });
+        })
+    };
+    frame(false);
+    frame(true);
+    let output = frame(false);
+    assert!(
+        output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="Refresh"))
+    );
 }

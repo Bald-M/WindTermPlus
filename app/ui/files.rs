@@ -4,7 +4,10 @@ use egui::{Align2, Rect, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
 
+mod actions;
 mod attributes;
+mod form;
+pub(super) use form::{Form, Job};
 mod footer;
 mod remote;
 mod table;
@@ -158,6 +161,10 @@ pub(super) struct Files {
     hidden: bool,
     entries: Vec<Entry>,
     selected: Option<usize>,
+    focus: Option<egui::Id>,
+    pub(super) restore_focus: bool,
+    shortcut: Option<(table::Action, PathBuf)>,
+    busy: Option<actions::Kind>,
     sort: Sort,
     total_size: u64,
     size_chars: Option<usize>,
@@ -205,7 +212,9 @@ impl Files {
         self.directory = path;
         self.total_size = 0;
         self.size_chars = None;
+        self.restore_focus |= self.focused(ctx);
         self.selected = None;
+        self.shortcut = None;
         self.error = None;
         self.entries.clear();
         if self.loading.is_some() {
@@ -516,6 +525,11 @@ impl TerminalApp {
             return;
         }
         files.poll();
+        files.busy = self
+            .file_job
+            .as_ref()
+            .filter(|job| Some(&job.socket) == files.socket.as_ref())
+            .map(|job| job.kind);
         ui.painter().rect_filled(rect, 0., p.panel);
         let under = ui.interact(rect, ui.id().with("file-menu"), egui::Sense::click());
         let foot = bottom(&mut rect, 30.);
@@ -527,13 +541,38 @@ impl TerminalApp {
             Some(footer::Action::Home) => files.visit(ui.ctx(), home.unwrap().to_owned()),
             _ => {}
         }
+        let background = under.id;
         let (mut enter, mut insert, chosen) = files.table(ui, p, rect, under);
+        // egui still blocks focus on widgets drawn below the previous modal
+        // for one pass. Restore it after the table has registered its rows.
+        if std::mem::take(&mut files.restore_focus) {
+            let id = files
+                .focus
+                .filter(|_| files.selected.is_some())
+                .unwrap_or(background);
+            ui.memory_mut(|m| m.request_focus(id));
+            files.focus = Some(id);
+        }
         if let Some((action, path)) = chosen {
             use table::Action;
             let name = path.file_name().map(PathBuf::from).unwrap_or_default();
             let copy = |path: &Path| ui.ctx().copy_text(path.to_string_lossy().into_owned());
             match action {
                 Action::Refresh => enter = Some(files.directory.clone()),
+                Action::Remote(kind) => {
+                    if self.file_job.is_some() && kind != actions::Kind::Property {
+                        self.notify(
+                            lang.pick("An SFTP operation is in progress.", "正在执行 SFTP 操作"),
+                        );
+                        return;
+                    }
+                    self.dialog = Some(Dialog::Filer(Box::new(Form::new(
+                        ui.ctx(),
+                        files,
+                        kind,
+                        path,
+                    ))));
+                }
                 Action::Open => enter = Some(path),
                 Action::Edit if remote => {}
                 Action::Edit => {

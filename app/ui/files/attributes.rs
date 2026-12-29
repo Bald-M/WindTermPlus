@@ -65,8 +65,7 @@ impl Entry {
     }
 }
 
-#[cfg(unix)]
-fn unix_mode(mode: u32) -> String {
+pub(super) fn unix_mode(mode: u32) -> String {
     let mut label = String::with_capacity(10);
     label.push(match mode & 0o170000 {
         0o010000 => 'p',

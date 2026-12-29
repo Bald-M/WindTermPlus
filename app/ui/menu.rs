@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 pub(super) struct Native {
     _menu: Menu,
     opacity: Option<f32>,
-    events: Receiver<Command>,
+    events: Receiver<(Command, bool)>,
 }
 
 impl Native {
@@ -285,7 +285,20 @@ impl Native {
             if let Ok(i) = event.id.0.parse::<usize>()
                 && let Some(action) = actions.get(i)
             {
-                let _ = tx.send(*action);
+                // AppKit handles Command+N before winit. Keep an explicit
+                // Session → New Session click distinct from the accelerator.
+                let new_session_key = *action == Command::Connect
+                    && objc2::MainThreadMarker::new()
+                        .and_then(|mtm| {
+                            objc2_app_kit::NSApplication::sharedApplication(mtm).currentEvent()
+                        })
+                        .is_some_and(|event| {
+                            event.r#type() == objc2_app_kit::NSEventType::KeyDown
+                                && event
+                                    .charactersIgnoringModifiers()
+                                    .is_some_and(|s| s.to_string().eq_ignore_ascii_case("n"))
+                        });
+                let _ = tx.send((*action, new_session_key));
                 ctx.request_repaint();
             }
         }));
@@ -297,7 +310,7 @@ impl Native {
         })
     }
 
-    pub fn next(&self) -> Option<Command> {
+    pub fn next(&self) -> Option<(Command, bool)> {
         self.events.try_recv().ok()
     }
 }

@@ -10,6 +10,14 @@ pub(super) enum Action {
 
 impl Files {
     fn status(&self, lang: Language) -> String {
+        if let Some(kind) = self.busy {
+            return match kind {
+                actions::Kind::Upload => lang.pick("Uploading...", "正在上传…"),
+                actions::Kind::Download => lang.pick("Downloading...", "正在下载…"),
+                _ => lang.pick("Working...", "正在处理…"),
+            }
+            .to_owned();
+        }
         if self.loading.is_some() {
             return lang.pick("Loading...", "正在读取…").to_owned();
         }
