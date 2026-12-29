@@ -122,6 +122,10 @@ pub(in crate::ui) fn paint_row(ui: &Ui, center: Pos2, icon: SessionIcon) {
 }
 
 fn strike(ui: &Ui, center: Pos2, icon: SessionIcon, name: &str, sheet: &ColorImage) {
+    // The original 1x sheets predate the Plus logo.
+    if icon.index() == PRESET_START + presets::LOGO {
+        return marker(ui, center, icon);
+    }
     let id = egui::Id::new((name, icon.index()));
     let rect = Rect::from_center_size(center, vec2(16., 16.));
     super::bitmap(ui, rect, id, || tile(sheet, icon));
