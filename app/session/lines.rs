@@ -112,6 +112,12 @@ pub(crate) struct Annotation {
     pub prompt: Option<usize>,
     pub folded: bool,
     pub selected: bool,
+    /// Drawn by a full-screen program, not by a shell.
+    pub plain: bool,
+    /// Not a prompt, in a session that has shown one.
+    pub inside: bool,
+    /// Nothing was ever written below this line.
+    pub last: bool,
     signature: u64,
 }
 
@@ -130,6 +136,9 @@ pub(crate) struct Lines {
     numbers: RowNumbers,
     pub sources: Vec<usize>,
     pub cursor: (usize, usize),
+    /// The lowest row of the screen that the cursor has reached.
+    reach: i32,
+    prompted: bool,
 }
 
 impl Lines {
@@ -187,6 +196,12 @@ impl Lines {
             self.numbers.screen + ends(0, cursor.line.0),
             cursor.column.0,
         );
+        if !interactive {
+            self.reach = self
+                .reach
+                .max(cursor.line.0)
+                .min(grid.screen_lines() as i32 - 1);
+        }
         for (index, info) in lines[first..first + count].iter_mut().enumerate() {
             let line = Line(start + index as i32);
             let cells = &grid[line][..];
@@ -205,11 +220,15 @@ impl Lines {
             info.continued = continued;
             info.number = number;
             info.wraps = wraps(cells);
+            info.plain = interactive;
+            info.last = line.0 >= self.reach;
             info.prompt = if interactive || info.continued {
                 None
             } else {
                 prompt(cells)
             };
+            info.inside = self.prompted && !interactive && info.prompt.is_none();
+            self.prompted |= info.prompt.is_some();
             continued = info.wraps;
             number += usize::from(!continued);
         }

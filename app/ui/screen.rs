@@ -17,6 +17,8 @@ struct Tile {
     cell: Cell,
     fg: Color32,
     bg: Color32,
+    /// The underline of an address.
+    line: Option<Color32>,
 }
 
 struct Screen {
@@ -69,7 +71,8 @@ impl Screen {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if c.flags.contains(Flags::DIM) {
-                fg = fg.lerp_to_gamma(bg, 0.35);
+                let [r, g, b, _] = fg.to_array();
+                fg = Color32::from_rgb(r / 2, g / 2, b / 2);
             }
             if selected {
                 bg = hex(0x0065e0);
@@ -81,6 +84,7 @@ impl Screen {
                 cell: c.clone(),
                 fg,
                 bg,
+                line: None,
             });
         }
         Self {
@@ -105,15 +109,20 @@ impl Metrics {
     fn new(ui: &Ui, rect: Rect, font: &FontId, display: &Display<'_>) -> Self {
         let scale = ui.ctx().pixels_per_point();
         let glyph = ui.fonts_mut(|f| f.glyph_width(font, 'M'));
+        let factor = spacing(display.preferences.character_spacing);
+        let text_cell = (glyph * factor * scale).ceil() / scale;
         let margin_cell = (glyph * scale).ceil() / scale;
         // Match the glyph atlas advance for terminal columns. Keep the
         // timestamp and number margins on integral device pixels.
         let advance = if cfg!(target_os = "macos") && matches!(scale, 1. | 2.) {
-            (font.size * 1229. / 2048. * 64.).floor() / 64.
+            super::theme::glyph_advance('M', font.size) * factor
         } else {
-            margin_cell
+            text_cell
         };
-        let cell = vec2(advance, row_height(font.size));
+        let cell = vec2(
+            advance,
+            row_height(font.size, display.preferences.line_spacing),
+        );
         let mut area = rect;
         // Preserve usable input columns when a split becomes too narrow for both margins.
         let numbers = display.numbers && rect.width() >= cell.x * 18.;
@@ -124,9 +133,12 @@ impl Metrics {
         area.max.x -= (rect.width() / 4.).min(SCROLLBAR);
         // The terminal reports a whole-pixel cell size to the PTY. Keep its
         // column count stable while Core Text renders fractional advances.
-        let cols = (area.width() / margin_cell)
+        let mut cols = (area.width() / text_cell)
             .floor()
             .clamp(2., u16::MAX as f32) as usize;
+        if display.preferences.wrap_column > 0 {
+            cols = cols.min(usize::from(display.preferences.wrap_column).max(2));
+        }
         let rows = (area.height() / cell.y).floor().clamp(1., u16::MAX as f32) as usize;
         Self {
             area,
@@ -177,11 +189,17 @@ impl Metrics {
 
 mod lines;
 mod pointer;
+mod syntax;
 
 const SCROLLBAR: f32 = 18.;
 
-pub(super) fn row_height(size: f32) -> f32 {
-    (size * 1.38).round()
+/// Zero selects the automatic spacing. Very tight values stay legible.
+fn spacing(factor: f32) -> f32 {
+    if factor == 0. { 1. } else { factor.max(0.5) }
+}
+
+pub(super) fn row_height(size: f32, line_spacing: f32) -> f32 {
+    (size * 1.38 * spacing(line_spacing)).round()
 }
 
 pub(super) fn terminal_id(id: u64) -> egui::Id {
@@ -203,9 +221,11 @@ pub struct Display<'a> {
     pub font_size: f32,
     pub focused: bool,
     pub enabled: bool,
+    pub plain: bool,
     pub preedit: &'a str,
     pub ghost: Option<Ghost<'a>>,
     pub blink_elapsed: Duration,
+    pub hide_pointer: bool,
 }
 
 type Place = (usize, usize);
@@ -240,6 +260,102 @@ fn arrange(
     (cells, (col, row))
 }
 
+/// The columns of the word that touches `col`, and of the pair of brackets beside it.
+fn around(text: &[char], col: usize) -> (Option<(usize, usize)>, Option<[usize; 2]>) {
+    let word = |i: usize| {
+        text.get(i)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    };
+    let at = [Some(col), col.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .find(|i| word(*i));
+    let word = at.map(|i| {
+        let start = (0..i).rev().take_while(|i| word(*i)).last().unwrap_or(i);
+        let end = (i..text.len()).take_while(|i| word(*i)).last().unwrap_or(i);
+        (start, end + 1)
+    });
+    let partner = |i: usize| {
+        let open = *text.get(i)?;
+        let (close, forward) = match open {
+            '(' => (')', true),
+            '[' => (']', true),
+            '{' => ('}', true),
+            ')' => ('(', false),
+            ']' => ('[', false),
+            '}' => ('{', false),
+            _ => return None,
+        };
+        let mut depth = 0;
+        let mut found = |j: &usize| {
+            if text[*j] == open {
+                depth += 1;
+            } else if text[*j] == close {
+                depth -= 1;
+            }
+            depth == 0
+        };
+        let j = if forward {
+            (i..text.len()).find(&mut found)
+        } else {
+            (0..=i).rev().find(&mut found)
+        }?;
+        Some([i, j])
+    };
+    let pair = col
+        .checked_sub(1)
+        .and_then(partner)
+        .or_else(|| partner(col));
+    (word, pair)
+}
+
+fn marks(paint: &egui::Painter, screen: &Screen, m: Metrics, (col, row): Place, d: &Display<'_>) {
+    let mut line = vec![' '; m.cols];
+    for t in screen
+        .tiles
+        .iter()
+        .filter(|t| t.row == row && t.col < m.cols)
+    {
+        line[t.col] = t.cell.c;
+        // Both columns of a wide character belong to the same word.
+        if t.cell.flags.contains(Flags::WIDE_CHAR) && t.col + 1 < m.cols {
+            line[t.col + 1] = t.cell.c;
+        }
+    }
+    let (word, pair) = around(&line, col);
+    let mark = |start: usize, end: usize, fill: Color32, edge: Color32| {
+        let r = m
+            .rect(start, row, false)
+            .with_max_x(m.rect(end, row, false).left());
+        paint.rect(
+            r.shrink2(vec2(0., 0.5)),
+            2.5,
+            fill,
+            Stroke::new(1_f32, edge),
+            StrokeKind::Inside,
+        );
+    };
+    if d.preferences.caret_word
+        && let Some((start, end)) = word
+    {
+        let ink = d.palette.foreground;
+        mark(
+            start,
+            end,
+            ink.gamma_multiply(0.15),
+            ink.gamma_multiply(0.09),
+        );
+    }
+    if d.preferences.highlight_pair
+        && let Some(pair) = pair
+    {
+        let ink = hex(0x12b2b6);
+        for i in pair {
+            mark(i, i + 1, ink.gamma_multiply(0.4), ink.gamma_multiply(0.86));
+        }
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     id: u64,
@@ -249,7 +365,7 @@ pub fn show(
 ) -> egui::Response {
     let lang = crate::Language::current(ui.ctx());
     let p = display.palette;
-    let font = FontId::monospace(display.font_size);
+    let font = FontId::new(display.font_size, super::theme::terminal_family());
     let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
     let response = ui.interact(rect, terminal_id(id), Sense::click_and_drag());
@@ -261,7 +377,14 @@ pub fn show(
         )
     });
     if display.enabled {
-        pointer::interact(ui, &response, m, s, display.preferences);
+        pointer::interact(
+            ui,
+            &response,
+            m,
+            s,
+            display.preferences,
+            display.hide_pointer,
+        );
     }
     let live = !s.exited();
     let (mut screen, blink, history, observed) = {
@@ -284,18 +407,17 @@ pub fn show(
     };
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 0., screen.canvas);
-    let track_inset = if display.preferences.show_wrap && observed.iter().any(|line| line.wraps) {
-        9.
-    } else {
-        1.
-    };
-    let view = lines::draw(ui, &mut screen, observed, m, rect, &display, live);
+    let view = lines::draw(ui, &mut screen, observed, m, rect, &display);
     s.lines.sources = view.sources;
     let point = screen.cursor.point;
     let row = view.cursor_row;
-    let visible = (0..m.rows as i32).contains(&row) && live;
+    let visible = (0..m.rows as i32).contains(&row);
     let cursor = m.rect(point.column.0, row.max(0) as usize, false);
-    s.caret = if visible { cursor } else { Rect::NOTHING };
+    s.caret = if visible && live {
+        cursor
+    } else {
+        Rect::NOTHING
+    };
     let mut shape = screen.cursor.shape;
     if !visible {
         shape = CursorShape::Hidden;
@@ -303,7 +425,7 @@ pub fn show(
         if !display.focused {
             shape = CursorShape::Hidden;
         } else if blink && display.preedit.is_empty() {
-            let half = (display.preferences.blink_period.clamp(0.1, 5.) * 1000.).round() as u64;
+            let half = (display.preferences.blink_period.max(0.1) * 1000.).round() as u64;
             let phase = display.blink_elapsed.as_millis() as u64 % (half * 2);
             if phase >= half {
                 shape = CursorShape::Hidden;
@@ -322,9 +444,16 @@ pub fn show(
             );
         }
     }
+    if display.focused && visible && screen.offset == 0 {
+        marks(&paint, &screen, m, (point.column.0, row as usize), &display);
+    }
     match shape {
         CursorShape::Block => {
-            paint.rect_filled(cursor, 0., screen.caret);
+            // Its fractional sides are blended. At other scales the rows are fractional
+            // too, and it would bleed into the next one.
+            let block = egui::epaint::RectShape::filled(cursor, 0., screen.caret);
+            let snap = !matches!(ui.ctx().pixels_per_point(), 1. | 2.);
+            paint.add(block.with_round_to_pixels(snap));
         }
         CursorShape::Beam => {
             paint.rect_filled(
@@ -366,15 +495,21 @@ pub fn show(
         } else {
             t.fg
         };
+        if let Some(ink) = t.line {
+            let line =
+                Rect::from_x_y_ranges(cell.x_range(), cell.bottom() - 2. ..=cell.bottom() - 1.);
+            paint.rect_filled(line, 0., ink);
+        }
+        if flags.contains(Flags::WIDE_CHAR)
+            && super::icons::terminal_emoji(&paint, cell, t.cell.c, font.size)
+        {
+            continue;
+        }
         if t.cell.c != ' ' {
             let italic = flags.contains(Flags::ITALIC);
-            let layout = || {
-                let mut text = t.cell.c.to_string();
-                if let Some(z) = t.cell.zerowidth() {
-                    text.extend(z);
-                }
+            let layout = |c: char| {
                 let job = egui::text::LayoutJob::single_section(
-                    text,
+                    c.into(),
                     egui::TextFormat {
                         font_id: font.clone(),
                         italics: italic,
@@ -383,18 +518,23 @@ pub fn show(
                 );
                 paint.layout_job(job)
             };
-            let glyph = if t.cell.zerowidth().is_some() {
-                layout()
-            } else {
+            let mut glyph = |c| {
                 glyphs
-                    .entry((t.cell.c, italic))
-                    .or_insert_with(layout)
+                    .entry((c, italic))
+                    .or_insert_with(|| layout(c))
                     .clone()
             };
-            let origin = pos2(cell.left(), cell.center().y - glyph.size().y * 0.5);
-            if flags.contains(Flags::BOLD) {
-                paint.galley_with_override_text_color(origin + vec2(0.5, 0.), glyph.clone(), fg);
+            // Marks go over the letter, whatever advance their font gives them.
+            for mark in t.cell.zerowidth().unwrap_or_default() {
+                let mark = glyph(*mark);
+                let origin = pos2(
+                    cell.center().x - mark.mesh_bounds.center().x,
+                    cell.center().y - mark.size().y * 0.5,
+                );
+                paint.galley_with_override_text_color(origin, mark, fg);
             }
+            let glyph = glyph(t.cell.c);
+            let origin = pos2(cell.left(), cell.center().y - glyph.size().y * 0.5);
             paint.galley_with_override_text_color(origin, glyph, fg);
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
@@ -404,7 +544,9 @@ pub fn show(
             }
         }
         if flags.contains(Flags::STRIKEOUT) {
-            paint.hline(cell.x_range(), cell.center().y, Stroke::new(1.0_f32, fg));
+            let y = cell.center().y;
+            let line = Rect::from_x_y_ranges(cell.x_range(), y..=y + 1.);
+            paint.rect_filled(line, 0., fg.gamma_multiply(0.6));
         }
     }
     if let Some(ghost) = &display.ghost
@@ -475,14 +617,11 @@ pub fn show(
             rect.top() + (rect.height() - height) * (1. - screen.offset as f32 / history as f32);
         paint.rect_filled(
             Rect::from_min_size(
-                pos2(m.area.right() + track_inset, y),
-                vec2(
-                    (rect.right() - m.area.right() - track_inset - 1.).max(1.),
-                    height,
-                ),
+                pos2(m.area.right() + 1., y),
+                vec2((rect.right() - m.area.right() - 2.).max(1.), height),
             ),
             0.,
-            if p.dark { hex(0x454545) } else { hex(0xc6c6c6) },
+            if p.dark { hex(0x454545) } else { hex(0xafafaf) },
         );
     }
     response
@@ -511,6 +650,18 @@ mod tests {
         assert_eq!(s.tiles[1].cell.zerowidth(), Some(&['\u{301}'][..]));
         assert_eq!(s.tiles[2].bg, s.tiles[0].fg);
         assert_eq!(s.cursor.point.column.0, 4);
+    }
+
+    #[test]
+    fn the_word_and_the_brackets_beside_the_caret_are_found() {
+        let line: Vec<char> = "echo aa (b(c)) end".chars().collect();
+        assert_eq!(around(&line, 7).0, Some((5, 7)));
+        assert_eq!(around(&line, 0).0, Some((0, 4)));
+        assert_eq!(around(&line, 14), (None, Some([13, 8])));
+        assert_eq!(around(&line, 8).1, Some([8, 13]));
+        assert_eq!(around(&line, 11), (Some((11, 12)), Some([10, 12])));
+        assert_eq!(around(&['(', 'a'], 0).1, None);
+        assert_eq!(around(&[], 0), (None, None));
     }
 
     #[test]

@@ -1,12 +1,20 @@
-use super::{docks::Panel, widgets::*, *};
+use popups::session_info;
+
+use super::{docks::Panel, popup, widgets::*, *};
 use egui::{Align2, CentralPanel, Frame, Rect, RichText, Ui, pos2, vec2};
 use egui_phosphor::regular as ico;
 
 mod menubar;
+mod menus;
+mod popups;
 mod search;
-mod session_menu;
 mod status;
 mod tabs;
+
+/// The address field of a split. Each one edits on its own.
+pub(super) fn address_id(active: Option<u64>) -> egui::Id {
+    egui::Id::new(("address-bar", active))
+}
 
 impl TerminalApp {
     pub(super) fn chrome(&mut self, ctx: &Context, p: Palette, pending: &mut Option<Command>) {
@@ -35,84 +43,28 @@ impl TerminalApp {
             });
     }
 
-    pub(super) fn layout_menu(&self, ui: &mut Ui, pending: &mut Option<Command>) {
-        let lang = self.cfg.language;
-        use Command::*;
-        menu_items(
-            ui,
-            pending,
-            &[
-                (
-                    lang.pick("Toggle Left Sidebar    ⌘B", "切换左侧窗格    ⌘B"),
-                    ToggleSidebar,
-                ),
-                (
-                    lang.pick("Toggle Right Sidebar", "切换右侧窗格"),
-                    ToggleRight,
-                ),
-                (
-                    lang.pick("Toggle Bottom Panel    ⇧⌘B", "切换底部窗格    ⇧⌘B"),
-                    ToggleBottom,
-                ),
-            ],
-        );
-        ui.separator();
-        let mut toggle = |ui: &mut Ui, label: &str, mut checked: bool, cmd| {
-            if ui.checkbox(&mut checked, label).changed() {
-                *pending = Some(cmd);
-                ui.close();
-            }
-        };
-        for panel in Panel::ALL {
-            toggle(
-                ui,
-                panel.label(lang),
-                self.docks.layout.visible[panel as usize],
-                TogglePanel(panel),
-            );
-        }
-        toggle(
-            ui,
-            lang.pick("Quick Bar and Command Input", "快捷栏与命令输入框"),
-            self.docks.layout.quick,
-            ToggleQuick,
-        );
-        ui.separator();
-        menu_items(
-            ui,
-            pending,
-            &[
-                (lang.pick("Sender", "发送"), ShowSender),
-                ("Shell", ShowShell),
-                (
-                    lang.pick("Preferences...    ⌘,", "偏好设置…    ⌘,"),
-                    Settings,
-                ),
-            ],
-        );
-    }
-
     fn quickbar(&mut self, ui: &mut Ui, p: Palette, rect: Rect, pending: &mut Option<Command>) {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, "quick");
         rule(ui, p, Rect::from_min_size(rect.min, vec2(rect.width(), 1.)));
-        let pivot = rect.left_center() + vec2(26., 0.);
-        let button = hit(
-            ui,
-            Rect::from_center_size(pivot, vec2(36., 24.)),
-            lang.pick("Quick", "快速"),
-        );
-        if button.hovered() {
-            ui.painter().rect_filled(button.rect, 0., p.hover);
+        let pivot = rect.left_center() + vec2(25., 0.);
+        let quick = rect
+            .with_min_y(rect.top() + 1.)
+            .with_max_x(rect.left() + 51.);
+        let button = hit(ui, quick, lang.pick("Quick", "快速"));
+        if button.hovered() && !p.dark {
+            ui.painter().rect_filled(button.rect, 0., p.canvas);
         }
         let ink = if p.dark {
             p.muted
         } else {
-            theme::hex(0xff0016)
+            theme::hex(0xe62129)
         };
-        icons::draw(ui, pivot - vec2(1., 0.), icons::Symbol::Logo, ink);
-        egui::Popup::menu(&button).show(|ui| self.session_items(ui, pending));
-        let command = Rect::from_min_max(rect.min + vec2(48., 0.), rect.max - vec2(46., 0.));
+        icons::draw(ui, pivot, icons::Symbol::Logo, ink);
+        if let Some(command) = popup::show(egui::Popup::menu(&button), p, || self.add_rows(false)) {
+            *pending = Some(command);
+        }
+        let command = Rect::from_min_max(rect.min + vec2(51., 0.), rect.max - vec2(46., 0.));
         self.command_bar(ui, p, command);
         let config = tool(
             ui,
@@ -122,7 +74,9 @@ impl TerminalApp {
             lang.pick("Configure Quick Bar", "快捷栏配置"),
             12.,
         );
-        egui::Popup::menu(&config).show(|ui| self.layout_menu(ui, pending));
+        if let Some(command) = popup::show(egui::Popup::menu(&config), p, || self.layout_rows()) {
+            *pending = Some(command);
+        }
         if tool(
             ui,
             p,

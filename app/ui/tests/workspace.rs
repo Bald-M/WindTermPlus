@@ -117,7 +117,7 @@ fn shallow_dock_keeps_the_active_terminal_visible_and_restores_nested_splits() {
 fn empty_main_pane_menus_do_not_operate_on_the_dock() {
     for (pos, label) in [
         (egui::pos2(914., 43.), "左右分屏"),
-        (egui::pos2(950., 70.), "查找…"),
+        (egui::pos2(950., 70.), "粘贴"),
     ] {
         let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
         let dock = app.desk.active_id();
@@ -130,7 +130,8 @@ fn empty_main_pane_menus_do_not_operate_on_the_dock() {
         window_click(&ctx, &mut app, action.center());
         assert_eq!(app.desk.active_id(), dock);
         assert_eq!(app.desk.panes.len(), 1);
-        assert!(app.find.is_none());
+        assert_eq!(app.active().unwrap().inputs.get(), 0);
+        assert!(app.dialog.is_none());
     }
 }
 

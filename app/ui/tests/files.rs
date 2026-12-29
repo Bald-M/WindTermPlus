@@ -80,6 +80,26 @@ fn file_manager_transfers_follow_the_main_session_even_when_dock_has_focus() {
 }
 
 #[test]
+fn a_path_draft_does_not_follow_the_focus_into_another_pane() {
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (ctx, mut app) = desk("/bin/cat", &[], first.path().into());
+    open_main_with_cat(&ctx, &mut app, first.path());
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(86., 289.));
+    window_frame(&ctx, &mut app, vec![Event::Text("draft".into())]);
+    let edited = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&edited, "draft").is_some());
+    // Commands such as Next Pane leave the keyboard focus in the field.
+    open_main_with_cat(&ctx, &mut app, second.path());
+    let moved = window_frame(&ctx, &mut app, vec![]);
+    let path = format!("{}{}", second.path().display(), std::path::MAIN_SEPARATOR);
+    assert!(label_rect(&moved, "draft").is_none());
+    assert!(label_rect(&moved, &path).is_some());
+}
+
+#[test]
 fn clearing_the_filer_path_only_edits_the_field_until_enter() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("untouched"), "content").unwrap();
@@ -97,6 +117,8 @@ fn clearing_the_filer_path_only_edits_the_field_until_enter() {
     window_click(&ctx, &mut app, egui::pos2(510., 200.));
     let cancelled = window_frame(&ctx, &mut app, vec![]);
     assert!(label_rect(&cancelled, "draft").is_none());
+    let path = format!("{}{}", dir.path().display(), std::path::MAIN_SEPARATOR);
+    assert!(label_rect(&cancelled, &path).is_some());
     assert!(label_rect(&cancelled, "untouched").is_some());
 }
 
@@ -158,4 +180,34 @@ fn file_manager_sorts_on_the_header_and_inserts_a_quoted_path_in_the_main_pane()
             .text()
             .contains("zeta")
     );
+}
+
+#[test]
+fn the_filer_heading_footer_and_empty_space_share_a_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("alpha"), "first").unwrap();
+    let (ctx, mut app) = desk("/bin/cat", &[], dir.path().into());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let mut frame = window_frame(&ctx, &mut app, vec![]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while label_rect(&frame, "alpha").is_none() && Instant::now() < deadline {
+        std::thread::yield_now();
+        frame = window_frame(&ctx, &mut app, vec![]);
+    }
+    let file = label_rect(&frame, "alpha").expect("file entries").center();
+    let heading = label_rect(&frame, "名称").unwrap().center();
+    let empty = file + egui::vec2(0., 48.);
+    let footer = egui::pos2(file.x, 451.);
+    let mut escape = enter();
+    if let Event::Key { key, .. } = &mut escape {
+        *key = Key::Escape;
+    }
+    for spot in [heading, empty, footer] {
+        assert!(label_rect(&frame, "复制目录路径").is_none());
+        right_click(&ctx, &mut app, spot);
+        let open = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&open, "复制目录路径").is_some(), "{spot:?}");
+        window_frame(&ctx, &mut app, vec![escape.clone()]);
+        frame = window_frame(&ctx, &mut app, vec![]);
+    }
 }

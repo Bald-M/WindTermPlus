@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Rect, Sense, Stroke};
+use egui::{Rect, Sense};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(in crate::ui) enum Page {
@@ -58,19 +58,23 @@ enum ProtocolTab {
 
 pub(in crate::ui) struct ConnectionForm {
     page: Page,
+    fields_active: bool,
     tab: ProtocolTab,
     cursor: crate::Cursor,
     scrollback: usize,
     modem: usize,
     selected_algorithm: [usize; 4],
     groups: Vec<String>,
+    /// Saved hosts that can serve as a jump server.
+    pub hosts: Vec<String>,
     pub local_options: crate::TerminalOptions,
     pub shell: Shell,
     pub directory: String,
     pub title: String,
-    pub expanded: bool,
+    pub window: PanelSize,
     pub focus_group: bool,
     platform: crate::connection::Platform,
+    identity_visited: [bool; 3],
 }
 
 impl ConnectionForm {
@@ -92,8 +96,10 @@ impl ConnectionForm {
         groups.dedup();
         Self {
             groups,
+            hosts: jump_hosts(cfg),
             local_options: cfg.session_defaults.local.clone(),
             page: Page::General,
+            fields_active: true,
             tab: ProtocolTab::Ssh,
             cursor: cfg.cursor,
             scrollback: cfg.scrollback,
@@ -102,10 +108,85 @@ impl ConnectionForm {
             shell: cfg.shell,
             directory: cfg.start_dir.clone(),
             title: String::new(),
-            expanded: false,
+            window: PanelSize::session(),
             focus_group: false,
             platform: crate::connection::Platform::HOST,
+            identity_visited: [false; 3],
         }
+    }
+}
+
+fn jump_hosts(cfg: &Settings) -> Vec<String> {
+    let mut hosts: Vec<_> = cfg
+        .servers
+        .iter()
+        // The jump server gets a bare alias: a session that names a user or
+        // port would be reached with other settings than its own.
+        .filter(|server| server.user.is_empty() && matches!(&*server.port, "" | "22"))
+        .map(|server| server.host.clone())
+        .filter(|host| crate::SessionOptions::validate_jump_host(host).is_ok())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+struct TreeRow {
+    item: egui::Response,
+    page: Page,
+    selected: bool,
+    root: bool,
+    /// Whether a group shows its children.
+    open: Option<bool>,
+}
+
+fn fold_key(ui: &Ui, page: Page) -> egui::Id {
+    ui.make_persistent_id(("fold-section", page as usize))
+}
+
+/// Up and Down wrap around the visible rows. Left folds a group or returns
+/// to it, and Right opens a group or enters it.
+fn tree_keys(ui: &Ui, rows: &[TreeRow], page: &mut Page) {
+    let Some(at) = rows.iter().position(|row| row.selected) else {
+        return;
+    };
+    let row = &rows[at];
+    if !row.item.has_focus() {
+        return;
+    }
+    let arrows = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(row.item.id, arrows));
+    let pressed = |key| ui.input(|i| i.key_pressed(key));
+    let fold = |fold: bool| ui.data_mut(|d| d.insert_temp(fold_key(ui, row.page), fold));
+    let next = if pressed(egui::Key::ArrowDown) {
+        (at + 1) % rows.len()
+    } else if pressed(egui::Key::ArrowUp) {
+        (at + rows.len() - 1) % rows.len()
+    } else if pressed(egui::Key::ArrowLeft) {
+        if row.open == Some(true) {
+            fold(true);
+        }
+        match rows[..at].iter().rposition(|row| row.root) {
+            Some(parent) if !row.root => parent,
+            _ => at,
+        }
+    } else if pressed(egui::Key::ArrowRight) {
+        if row.open == Some(false) {
+            fold(false);
+        }
+        at + usize::from(row.open == Some(true))
+    } else {
+        return;
+    };
+    ui.ctx().request_repaint();
+    if let Some(target) = rows.get(next).filter(|_| next != at) {
+        *page = target.page;
+        target.item.request_focus();
+        target.item.scroll_to_me(None);
     }
 }
 
@@ -114,14 +195,47 @@ fn columns(
     p: Palette,
     tree_size: egui::Vec2,
     page: &mut Page,
+    fields_active: Option<&mut bool>,
     links: &[(Page, &str)],
     contents: impl FnOnce(&mut Ui, Page),
 ) {
     let lang = crate::Language::current(ui.ctx());
-    let preferences = links.iter().any(|(id, _)| *id == Page::Appearance);
     let size = vec2(ui.available_width(), tree_size.y);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let left = area.with_max_x(area.left() + tree_size.x);
+    let right = area.with_min_x(left.right() + 9.);
+    // Mouse clicks on checkboxes and tabs don't take egui's text focus.
+    // Remember the last active column only for the lifetime of this form.
+    let active_column = || {
+        let target = ui
+            .ctx()
+            .interaction_snapshot(|s| s.clicked)
+            .or_else(|| ui.memory(|m| m.focused()));
+        if let Some(response) = target.and_then(|id| ui.ctx().read_response(id))
+            && response.layer_id == ui.layer_id()
+        {
+            let center = response.rect.center();
+            if left.contains(center) || right.contains(center) {
+                return Some(right.contains(center));
+            }
+        }
+        None
+    };
+    let in_fields = if let Some(active) = fields_active {
+        if let Some(right) = active_column() {
+            *active = right;
+        }
+        *active
+    } else {
+        *page == Page::SearchEngines && active_column() == Some(true)
+    };
+    let mut tree_colors = p;
+    tree_colors.selected = match (p.dark, in_fields) {
+        (_, false) => p.focused_selection(),
+        // The inactive selection also shades the tree's thin right edge.
+        (true, true) => egui::Color32::from_rgba_unmultiplied(51, 51, 51, 128),
+        (false, true) => p.selected,
+    };
     let border = if p.dark {
         theme::hex(0x161616)
     } else {
@@ -132,7 +246,19 @@ fn columns(
         .with_max_y(left.bottom() - 0.5);
     ui.painter().rect_filled(edge, 0., border);
     if !p.dark {
-        ui.painter().rect_filled(edge.shrink(0.5), 0., p.raised);
+        let inset = edge.shrink(0.5);
+        // The recessed border has diagonal joins on the light theme.
+        if ui.ctx().pixels_per_point() == 2. {
+            let half = egui::Vec2::splat(0.5);
+            for r in [
+                Rect::from_min_max(inset.min, inset.max - half),
+                Rect::from_min_max(inset.min + half, inset.max),
+            ] {
+                ui.painter().rect_filled(r, 0., p.raised);
+            }
+        } else {
+            ui.painter().rect_filled(inset, 0., p.raised);
+        }
     }
     let inner = if p.dark {
         egui::Rect::from_min_max(edge.min + vec2(0.5, 0.5), edge.max - vec2(1., 1.))
@@ -146,6 +272,7 @@ fn columns(
         .id_salt(("pages", lang))
         .show(tree, |ui| {
             let mut collapsed = false;
+            let mut rows = Vec::new();
             for &(id, label) in links {
                 let group = matches!(
                     id,
@@ -166,21 +293,13 @@ fn columns(
                 if !root && collapsed {
                     continue;
                 }
-                let mut tree_colors = p;
-                if preferences || id != Page::General || !TerminalApp::editing(ui.ctx()) {
-                    tree_colors.selected = if p.dark {
-                        p.inactive_tab
-                    } else {
-                        theme::hex(0xc0c0c0)
-                    };
-                }
                 let selected = id == *page || (id == Page::General && *page == Page::LocalDefaults);
-                let item = list_row(ui, tree_colors, label, selected);
+                let item = tree_row(ui, tree_colors, label, selected);
                 if root {
                     collapsed = false;
                 }
                 if group {
-                    let key = ui.make_persistent_id(("fold-section", id as usize));
+                    let key = fold_key(ui, id);
                     collapsed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
                     if item.clicked()
                         && item
@@ -190,27 +309,33 @@ fn columns(
                         collapsed = !collapsed;
                         ui.data_mut(|d| d.insert_temp(key, collapsed));
                     }
-                    controls::triangle(
+                    crate::ui::icons::disclosure(
                         ui,
                         item.rect.left_center() + vec2(10., 0.),
                         !collapsed,
-                        theme::hex(0x7f7f7f),
+                        selected,
                     );
                 }
-                text(
-                    ui,
-                    item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.),
-                    Align2::LEFT_CENTER,
-                    label,
-                    12.,
-                    if p.dark { p.text } else { theme::hex(0x444444) },
-                );
+                let at = item.rect.left_center() + vec2(if root { 23. } else { 43. }, 0.);
+                if !p.dark && selected && !in_fields {
+                    highlighted_label(ui, item.rect.with_min_x(at.x), label, p.tree_ink());
+                } else {
+                    text(ui, at, Align2::LEFT_CENTER, label, 12., p.tree_ink());
+                }
                 if item.clicked() {
                     *page = id;
+                    item.request_focus();
                 }
+                rows.push(TreeRow {
+                    item,
+                    page: id,
+                    selected,
+                    root,
+                    open: group.then_some(!collapsed),
+                });
             }
+            tree_keys(ui, &rows, page);
         });
-    let right = area.with_min_x(left.right() + 9.);
     let body = &mut sub_ui(ui, right, ("fields", *page as usize));
     body.spacing_mut().item_spacing.y = 6.;
     ScrollArea::vertical()
@@ -228,5 +353,6 @@ mod session;
 mod terminal;
 mod transport;
 pub(in crate::ui) use assistant::AssistantForm;
-pub(super) use preferences::preferences;
+pub(in crate::ui) use preferences::reset_engines;
+pub(super) use preferences::{Commands, editing_engine, preferences};
 pub(super) use session::connection;

@@ -1,14 +1,16 @@
-//! A session's marker has the same appearance in the properties sheet,
-//! explorer, session tree and tab strip. Its saved value is independent of SSH.
-use super::{Symbol, draw, presets};
+//! The properties sheet, explorer, session tree and tab strip share a session's
+//! marker. At 1x the lists draw it with their own strike. Its saved value is
+//! independent of SSH.
+use super::{Symbol, draw, presets, toolbar::Origin};
 use crate::{
     Language, SessionIcon, Shell,
     ui::{
         theme::{Palette, hex},
-        widgets::{hit, shell_icon},
+        widgets::{hit, raise_side_button},
     },
 };
-use eframe::egui::{self, Frame, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, ColorImage, Frame, Pos2, Rect, Sense, Ui, vec2};
+use std::sync::LazyLock;
 
 const COLORS: [(u32, &str, &str); 10] = [
     (0xb22222, "Red", "红色"),
@@ -22,7 +24,7 @@ const COLORS: [(u32, &str, &str); 10] = [
     (0xff7f50, "Coral", "珊瑚色"),
     (0xff1493, "Pink", "粉色"),
 ];
-const SHAPES: [(Symbol, &str, &str); 10] = [
+pub(super) const SHAPES: [(Symbol, &str, &str); 10] = [
     (Symbol::Square, "square", "方形"),
     (Symbol::Circle, "circle", "圆形"),
     (Symbol::Pinwheel, "pinwheel", "风车"),
@@ -35,7 +37,30 @@ const SHAPES: [(Symbol, &str, &str); 10] = [
     (Symbol::Command, "command", "命令"),
 ];
 
+// Both 1x sheets hold 16-pixel tiles in palette order. The lists use ROWS. The
+// palette and the properties sheet use REDUCED for icons already drawn at 2x.
+static ROWS: LazyLock<ColorImage> =
+    LazyLock::new(|| sheet(include_bytes!("../../../assets/icons/tree-16.png")));
+static REDUCED: LazyLock<ColorImage> =
+    LazyLock::new(|| sheet(include_bytes!("../../../assets/icons/picker-16.png")));
+const COLUMNS: usize = 10;
+
+fn sheet(bytes: &[u8]) -> ColorImage {
+    let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
+    super::sheet(bytes, [16 * COLUMNS, 16 * rows]).unwrap()
+}
+
 const PRESET_START: usize = COLORS.len() * SHAPES.len();
+
+// The popover uses a logical-pixel window mask. The transparent first
+// row leaves a gap above the two-point tip at both native scales.
+fn pointer_rows(anchor: Pos2) -> impl Iterator<Item = Rect> {
+    (1..=8).map(move |n| {
+        let half = n as f32;
+        let corner = anchor + vec2(-half, half - 9.);
+        Rect::from_min_size(corner, vec2(2. * half, 1.))
+    })
+}
 
 fn label(lang: Language, icon: SessionIcon) -> String {
     let n = icon.index();
@@ -48,6 +73,20 @@ fn label(lang: Language, icon: SessionIcon) -> String {
 }
 
 pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
+    let scale = ui.ctx().pixels_per_point();
+    let origin = Origin::of(ui, ("session", icon.index()), (24. * scale) as usize);
+    if scale == 1. && origin == Origin::Retina && !is_logo(icon) {
+        strike(ui, center, icon, "session-reduced", &REDUCED);
+    } else {
+        marker(ui, center, icon);
+    }
+}
+
+fn is_logo(icon: SessionIcon) -> bool {
+    icon.index() == PRESET_START + presets::LOGO
+}
+
+fn marker(ui: &Ui, center: Pos2, icon: SessionIcon) {
     let n = icon.index();
     if n >= PRESET_START {
         presets::paint(ui, center, n - PRESET_START);
@@ -59,6 +98,42 @@ pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
             hex(COLORS[n / SHAPES.len()].0),
         );
     }
+}
+
+/// The marker assigned to a local shell without a saved icon.
+pub(in crate::ui) fn for_shell(label: &str) -> SessionIcon {
+    let knot = |color| color * SHAPES.len() + 9;
+    let index = match label {
+        "sh" => PRESET_START + presets::POWERSHELL,
+        "bash" => PRESET_START + presets::GIT_BASH,
+        "tcsh" => knot(0),
+        "csh" => knot(2),
+        "zsh" => knot(4),
+        "dash" => knot(7),
+        "ksh" => knot(8),
+        _ => knot(9),
+    };
+    SessionIcon::try_from(index as u8).unwrap()
+}
+
+/// Paint a marker in the session tree, explorer or tab strip. At 1x these
+/// lists use a sharper strike than the picker and the properties sheet.
+pub(in crate::ui) fn paint_row(ui: &Ui, center: Pos2, icon: SessionIcon) {
+    if ui.ctx().pixels_per_point() != 1. || is_logo(icon) {
+        return paint(ui, center, icon);
+    }
+    strike(ui, center, icon, "session-row", &ROWS);
+}
+
+fn strike(ui: &Ui, center: Pos2, icon: SessionIcon, name: &str, sheet: &ColorImage) {
+    let id = egui::Id::new((name, icon.index()));
+    let rect = Rect::from_center_size(center, vec2(16., 16.));
+    super::bitmap(ui, rect, id, || tile(sheet, icon));
+}
+
+fn tile(sheet: &ColorImage, icon: SessionIcon) -> ColorImage {
+    let n = icon.index();
+    sheet.region_by_pixels([16 * (n % COLUMNS), 16 * (n / COLUMNS)], [16; 2])
 }
 
 pub(in crate::ui) fn picker(
@@ -73,13 +148,13 @@ pub(in crate::ui) fn picker(
     let button = hit(ui, Rect::from_center_size(at, vec2(28., 22.)), hint);
     let popup = egui::Popup::menu(&button);
     if button.hovered() || popup.is_open() {
-        ui.painter().rect_filled(button.rect, 0., p.hover);
+        raise_side_button(ui, p, button.rect);
     }
     button.on_hover_text(hint);
     if let Some(marker) = *icon {
         paint(ui, at, marker);
     } else if let Some(shell) = shell {
-        shell_icon(ui, at, &shell.label());
+        paint(ui, at, for_shell(&shell.label()));
     } else {
         paint(ui, at, SessionIcon::DEFAULT);
     }
@@ -102,25 +177,19 @@ pub(in crate::ui) fn picker(
             let border = body
                 .with_max_x(body.right() - 0.5)
                 .with_max_y(body.bottom() - 0.5);
-            let edge = if p.dark { hex(0x272727) } else { p.line };
+            let edge = if p.dark { hex(0x272727) } else { hex(0xc5c5c5) };
             let bottom = border.bottom() - 1.;
             for side in [
-                border.with_max_x(body.left() + 0.5),
+                border.with_max_x(body.left() + 1. / ui.ctx().pixels_per_point()),
                 border.with_min_x(border.right() - 1.),
                 border.with_min_y(bottom),
             ] {
                 ui.painter().rect_filled(side, 0., edge);
             }
             let arrow = egui::pos2(at.x.clamp(body.left() + 9., body.right() - 9.), body.top());
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    arrow - vec2(9., 0.),
-                    arrow - vec2(0., 9.),
-                    arrow + vec2(9., 0.),
-                ],
-                p.field,
-                Stroke::NONE,
-            ));
+            for row in pointer_rows(arrow) {
+                ui.painter().rect_filled(row, 0., p.field);
+            }
             for index in 0..SessionIcon::COUNT {
                 let marker = SessionIcon::try_from(index).unwrap();
                 let center = rect.min
@@ -144,6 +213,20 @@ pub(in crate::ui) fn picker(
 }
 
 #[test]
+fn palette_pointer_offsets_with_its_anchor_without_a_fringe() {
+    for anchor in [egui::pos2(159., 9.), egui::pos2(234., 9.)] {
+        let mut top = 1.;
+        for r in pointer_rows(anchor) {
+            assert_eq!(r.top(), top);
+            assert_eq!(r.center().x, anchor.x);
+            assert_eq!(r.width(), top * 2.);
+            top = r.bottom();
+        }
+        assert_eq!(top, anchor.y);
+    }
+}
+
+#[test]
 fn palette_has_labels_for_every_stored_value() {
     assert_eq!(
         SessionIcon::COUNT as usize,
@@ -155,4 +238,22 @@ fn palette_has_labels_for_every_stored_value() {
             .collect();
         assert_eq!(names.len(), SessionIcon::COUNT as usize);
     }
+}
+
+#[test]
+fn one_x_sheets_cover_every_marker_in_palette_order() {
+    for sheet in [&*ROWS, &*REDUCED] {
+        for index in 0..SessionIcon::COUNT {
+            let icon = tile(sheet, SessionIcon::try_from(index).unwrap());
+            assert_eq!(icon.size, [16, 16]);
+            assert!(icon.pixels.iter().any(|p| p.a() > 130), "marker {index}");
+            // Every channel stays within its premultiplied alpha.
+            let fits = |p: &egui::Color32| p.r().max(p.g()).max(p.b()) <= p.a();
+            assert!(icon.pixels.iter().all(fits), "marker {index}");
+        }
+    }
+    let gold = SessionIcon::try_from(10).unwrap();
+    assert_eq!(tile(&ROWS, gold)[(8, 8)], hex(COLORS[1].0));
+    assert_eq!(tile(&REDUCED, gold)[(8, 8)], hex(COLORS[1].0));
+    assert_eq!(for_shell("zsh").index(), 49);
 }

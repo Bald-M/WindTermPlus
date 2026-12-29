@@ -44,7 +44,7 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
     } else {
         inherit
     });
-    for (y, name, option, fallback) in [
+    for (y, name, option, fallback, zero) in [
         (
             99.,
             l.pick(
@@ -53,18 +53,21 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
             ),
             &mut o.keepalive,
             60,
+            l.pick("off", "关闭"),
         ),
         (
             151.,
             l.pick("&Maximum connection timeout:", "最大连接超时:"),
             &mut o.timeout,
             20,
+            l.pick("Automatic", "自动"),
         ),
     ] {
         s.caption(0., y, name);
         let mut val = option.unwrap_or(fallback);
         let field = s.row(0., y + 14., s.width());
-        if s.spin(field, &mut val, 0..=65535, l.pick(" seconds", " 秒")) {
+        let unit = l.pick(" seconds", " 秒");
+        if s.spin_or(field, &mut val, 0..=65535, unit, zero) {
             *option = Some(val);
         }
         if s.ui.rect_contains_pointer(field) && s.ui.input(|i| i.pointer.secondary_clicked()) {
@@ -75,7 +78,12 @@ pub(super) fn connection(s: &mut Sheet<'_>, o: &mut SessionOptions) {
     }
 }
 
-pub(super) fn proxy(s: &mut Sheet<'_>, jump_host: &mut Option<String>, global: bool) {
+pub(super) fn proxy(
+    s: &mut Sheet<'_>,
+    jump_host: &mut Option<String>,
+    hosts: &[String],
+    global: bool,
+) {
     let l = s.lang;
     s.caption(
         0.,
@@ -83,16 +91,25 @@ pub(super) fn proxy(s: &mut Sheet<'_>, jump_host: &mut Option<String>, global: b
         if global {
             l.pick("Proxy Type", "代理类型")
         } else {
-            l.pick("Proxy &Type:", "代理类型:")
+            l.pick("Proxy Type:", "代理类型:")
         },
     );
-    if let Some(choice) = s.combo(
+    // Only the choices that OpenSSH handles on its own can be selected.
+    let types = [
+        l.pick("No proxy", "无代理"),
+        l.pick("Global proxy", "全局代理"),
+        l.pick("System proxy", "系统代理"),
+        l.pick("Http proxy", "HTTP 代理"),
+        l.pick("Socks v5 proxy", "SOCKS v5 代理"),
+        l.pick("Proxy command", "代理命令"),
+        l.pick("Jump servers", "跳板机"),
+    ];
+    let jump = types.len() - 1;
+    if let Some(choice) = s.combo_with(
         s.row(0., 31., s.width()).with_max_y(s.at(0., 54.).y),
-        &[
-            l.pick("No proxy", "无代理"),
-            l.pick("SSH jump host", "SSH 跳板机"),
-        ],
-        usize::from(jump_host.is_some()),
+        &types,
+        if jump_host.is_some() { jump } else { 0 },
+        |i| i == 0 || i == jump,
     ) {
         if choice == 0 {
             *jump_host = None;
@@ -100,18 +117,49 @@ pub(super) fn proxy(s: &mut Sheet<'_>, jump_host: &mut Option<String>, global: b
             jump_host.get_or_insert_default();
         }
     }
-    if let Some(alias) = jump_host {
-        s.caption(0., 69., l.pick("&Host:", "主机:(H)"));
-        s.edit(
-            s.row(0., 83., s.width()),
-            alias,
-            l.pick("Hostname or SSH alias", "主机名或 SSH 别名"),
-            false,
-        );
+    let Some(alias) = jump_host else { return };
+    for i in 0..4 {
+        let y = 60. + 29. * i as f32;
+        let name = l.pick("Jump Server &", "跳板机 &");
+        s.caption(0., y + 11.5, &format!("{name}{}:", i + 1));
+        let r = s.row(107., y, s.width() - 107.);
+        let r = r.with_max_y(r.bottom() - 1.);
+        if i == 0 {
+            general::editable_combo(
+                s,
+                r,
+                alias,
+                hosts,
+                "",
+                [
+                    l.pick("Saved hosts", "已保存的主机"),
+                    l.pick(
+                        "No saved hosts. Enter a hostname or SSH alias in the field.",
+                        "暂无已保存的主机，可在输入框中填写主机名或 SSH 别名。",
+                    ),
+                ],
+                false,
+            )
+            .on_hover_text(l.pick("Hostname or SSH alias", "主机名或 SSH 别名"));
+        } else {
+            s.readout(r, "", true);
+            s.explain(
+                r,
+                l.pick(
+                    "Read-only. A session connects through one jump server.",
+                    "只读。每个会话只支持一台跳板机。",
+                ),
+            );
+        }
     }
 }
 
-pub(super) fn agent(s: &mut Sheet<'_>, form: &mut ConnectionForm, o: &mut SessionOptions) {
+pub(super) fn agent(
+    s: &mut Sheet<'_>,
+    form: &mut ConnectionForm,
+    o: &mut SessionOptions,
+    bottom: f32,
+) {
     let l = s.lang;
     s.caption(
         0.,
@@ -133,23 +181,30 @@ pub(super) fn agent(s: &mut Sheet<'_>, form: &mut ConnectionForm, o: &mut Sessio
         false,
         tip,
     );
-    authentication::platforms(s, &mut form.platform, 92., 524.);
-    s.caption(10., 134., l.pick("Identity agent:", "身份代理:"));
+    let extra = if s.p.dark { 0. } else { 3. };
+    authentication::platforms(s, &mut form.platform, 92., bottom);
+    s.caption(10., 134. + extra, l.pick("Identity agent:", "身份代理:"));
+    if form.platform == crate::connection::Platform::Windows {
+        for (i, name) in ["&pageant", "&ssh-agent"].into_iter().enumerate() {
+            let r = s.row(10., 148. + extra + 30. * i as f32, s.width() - 20.);
+            s.locked_radio(r, name, i == 0, tip);
+        }
+        return;
+    }
     for (i, name) in [
-        "$SSH_AUTH_SOCK",
-        l.pick("&Environment variable", "环境变量"),
+        "$SSH_AUTH_SOC&K",
+        l.pick("Environment &variable", "环境变量"),
         l.pick("&Unix domain socket", "Unix 域套接字"),
     ]
     .into_iter()
     .enumerate()
     {
-        s.locked_radio(s.row(10., 148. + 30. * i as f32, 180.), name, i == 0, tip);
+        let r = s.row(10., 148. + extra + 30. * i as f32, 180.);
+        s.locked_radio(r, name, i == 0, tip);
     }
     for (y, hint) in [(178., "$"), (208., "/tmp/ssh-XXXX/agent.YYYY")] {
-        let r = s.row(191., y, s.width() - 201.);
-        s.ui.painter().rect_filled(r, 0., s.p.inactive_tab);
-        clipped(s.ui, r.shrink2(vec2(5., 0.)), hint, 12., s.p.line);
-        s.explain(r, tip);
+        let r = s.row(191., y + extra, s.width() - 201.);
+        s.disabled_hint(r, hint, tip);
     }
 }
 
@@ -192,16 +247,16 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             ],
         ),
         Page::Hashes => (
-            l.pick("MAC hashes order:", "MAC 哈希顺序:"),
+            l.pick("&MAC hashes order:", "MAC 哈希顺序:"),
             &[
-                "hmac-sha2-512-etm@openssh.com",
                 "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512-etm@openssh.com",
                 "hmac-sha1-etm@openssh.com",
                 "hmac-sha1-96-etm@openssh.com",
                 "hmac-md5-etm@openssh.com",
                 "hmac-md5-96-etm@openssh.com",
-                "hmac-sha2-512",
                 "hmac-sha2-256",
+                "hmac-sha2-512",
                 "hmac-sha1",
                 "hmac-sha1-96",
                 "hmac-md5",
@@ -211,7 +266,7 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
             ],
         ),
         _ => (
-            l.pick("Public keys order:", "公钥顺序:"),
+            l.pick("&Public keys order:", "公钥顺序:"),
             &[
                 "ssh-ed25519-cert-v01@openssh.com",
                 "ecdsa-sha2-nistp521-cert-v01@openssh.com",
@@ -239,6 +294,7 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
     );
     let end = (height - 9. - if page == Page::Exchange { 82. } else { 0. }).max(130.);
     let list = Rect::from_min_max(s.at(0., 31.), s.at(s.width(), end));
+    s.field_background(list);
     controls::outline(s.ui, list, s.p.line);
     let body = list.with_max_y(list.bottom() - 20.).shrink(1.);
     let tree = &mut sub_ui(s.ui, body, "order-list");
@@ -249,31 +305,36 @@ pub(super) fn order(s: &mut Sheet<'_>, page: Page, selected: &mut usize, height:
                 ui.allocate_exact_size(vec2(ui.available_width(), 20.), Sense::click());
             if response.clicked() {
                 *selected = i;
+                response.request_focus();
             }
-            if *selected == i || response.hovered() {
-                ui.painter().rect_filled(row, 0., s.p.selected);
+            let chosen = *selected == i;
+            let focused = chosen && response.has_focus();
+            if chosen || response.hovered() {
+                let fill = if focused {
+                    s.p.focused_selection()
+                } else {
+                    s.p.selected
+                };
+                ui.painter().rect_filled(row, 0., fill);
             }
-            clipped(ui, row.shrink2(vec2(5., 0.)), name, 12., s.p.text);
+            let cell = row.shrink2(vec2(5., 0.));
+            let ink = if chosen { s.p.tree_ink() } else { s.p.text };
+            if !s.p.dark && (focused || (!chosen && response.hovered())) {
+                highlighted_label(ui, cell, name, ink);
+            } else {
+                clipped(ui, cell, name, 12., ink);
+            }
             response.on_hover_text(hint);
         }
     });
     let footer = list.with_min_y(list.bottom() - 21.);
     controls::outline(s.ui, footer, s.p.line);
-    for (n, dir) in [-1., 1.].into_iter().enumerate() {
-        let at = footer.left_center() + vec2(10. + n as f32 * 19., 0.);
-        s.ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                at + vec2(-4., -dir * 2.),
-                at + vec2(4., -dir * 2.),
-                at + vec2(0., dir * 2.),
-            ],
-            s.p.muted,
-            Stroke::NONE,
-        ));
+    for (offset, down) in [(10.5, false), (29.5, true)] {
+        icons::order_arrow(s.ui, footer.left_center() + vec2(offset, 0.), down);
     }
     s.explain(footer, hint);
     if page == Page::Exchange {
-        s.caption(0., end + 14., l.pick("&Key re-exchange:", "重新交换密钥:"));
+        s.caption(0., end + 14., l.pick("Key re-exchange:", "重新交换密钥:"));
         for (i, (name, val)) in [
             (
                 l.pick(
@@ -329,7 +390,7 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
     s.fixed_check(
         69.,
         l.pick(
-            "Preserve original folder modification &time",
+            "Preserve original &folder modification time",
             "保留文件夹原始修改时间",
         ),
         false,
@@ -344,7 +405,7 @@ pub(super) fn sftp(s: &mut Sheet<'_>, draft: &mut Server) {
         (
             129.,
             l.pick(
-                "Default f&older creation permissions:",
+                "Default &folder creation permissions:",
                 "默认文件夹创建权限:",
             ),
             "755",
@@ -393,15 +454,7 @@ pub(super) fn x11(s: &mut Sheet<'_>) {
         hint,
     );
     let field = s.row(167., 91., s.width() - 167.);
-    s.ui.painter().rect_filled(field, 0., s.p.inactive_tab);
-    clipped(
-        s.ui,
-        field.shrink2(vec2(5., 0.)),
-        "localhost:0.0",
-        12.,
-        s.p.line,
-    );
-    s.explain(field, hint);
+    s.disabled_hint(field, "localhost:0.0", hint);
     s.caption(
         0.,
         129.,
@@ -421,17 +474,22 @@ pub(super) fn x11(s: &mut Sheet<'_>) {
     );
 }
 
-pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
+pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize, bottom: f32) {
     let l = s.lang;
     s.caption(
         0.,
         17.,
         l.pick(
-            "Specify the protocol when &dragging and dropping files:",
+            "Specify the protocol when dragging and dropping files:",
             "拖放文件时指定协议:",
         ),
     );
-    s.fixed(s.row(0., 31., s.width()), "Z Modem", true);
+    s.fixed_combo(
+        s.row(0., 31., s.width()),
+        &["X Modem", "Y Modem", "Z Modem"],
+        2,
+    );
+    let downloads = crate::connection::home().join("Downloads");
     for (y, name) in [
         (68., l.pick("&Upload directory:", "上传目录:")),
         (120., l.pick("&Download directory:", "下载目录:")),
@@ -439,7 +497,7 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
         s.caption(0., y, name);
         s.display_path(
             s.row(0., y + 14., s.width()),
-            "~/Downloads",
+            &downloads.to_string_lossy(),
             false,
             s.note(),
         );
@@ -453,53 +511,29 @@ pub(super) fn modem(s: &mut Sheet<'_>, tab: &mut usize) {
         false,
         s.note(),
     );
-    s.frame(219., 305.);
-    for (i, name) in ["X Modem", "Y Modem", "Z Modem"].into_iter().enumerate() {
-        let r = s.row(
-            if i == 0 { 0. } else { 1. + i as f32 * 68. },
-            195.,
-            if i == 0 { 68. } else { 67. },
-        );
-        if hit(s.ui, r, name).clicked() {
-            *tab = i;
-        }
-        s.ui.painter().rect_filled(r, 0., s.p.inactive_tab);
-        if i == *tab {
-            s.ui.painter().rect_filled(
-                Rect::from_min_max(r.min + vec2(1., 1.), r.max + vec2(0., 1.)),
-                0.,
-                s.p.raised,
-            );
-        }
-        let at = s.at(
-            i as f32 * 68. + 9.3125,
-            207. + if i == *tab { 1. } else { 0. },
-        );
-        controls::label(
-            s.ui,
-            at,
-            &format!("&{name}"),
-            if i == *tab && s.p.dark {
-                egui::Color32::WHITE
-            } else {
-                s.p.text
-            },
-        );
-    }
-    s.caption(10., 237., l.pick("&Upload command:", "上传命令:"));
+    let extra = if s.p.dark { 0. } else { 3. };
+    let tabs = [
+        ("&X Modem", 0., 9.35),
+        ("&Y Modem", 69., 8.35),
+        ("&Z Modem", 137., 8.35),
+    ];
+    authentication::tab_panel(s, tabs, 205., tab, 195., bottom);
+    s.caption(10., 237. + extra, l.pick("&Upload command:", "上传命令:"));
     s.fixed(
-        s.row(10., 251., s.width() - 20.),
-        ["rx", "ry", "rz"][*tab],
+        s.row(10., 251. + extra, s.width() - 20.),
+        ["rx", "rb", "rz"][*tab],
         false,
     );
-    if *tab == 0 {
-        s.caption(10., 293., l.pick("Packet &size:", "数据包大小:"));
-        s.locked_radio(s.row(103., 281., 130.), "128 (&XModem)", true, s.note());
-        s.locked_radio(
-            s.row(246., 281., s.width() - 246.),
-            "1024 (XModem-1&K)",
-            false,
-            s.note(),
-        );
+    let sizes = match *tab {
+        0 => ["128 (&XModem)", "1024 (&XModem-1K)"],
+        1 => ["128 (&YModem)", "1024 (&YModem-1K)"],
+        _ => return,
+    };
+    s.caption(10., 293. + extra, l.pick("Packet size:", "数据包大小:"));
+    // Both share the row evenly once the longer one fits.
+    let second = ((s.width() - 119.) / 2.).max(147.);
+    let x = s.width() - 10. - second;
+    for (i, (x, width)) in [(103., x - 109.), (x, second)].into_iter().enumerate() {
+        s.locked_radio(s.row(x, 281. + extra, width), sizes[i], i == *tab, s.note());
     }
 }

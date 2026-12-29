@@ -1,4 +1,4 @@
-use super::{widgets::*, *};
+use super::{popup, widgets::*, *};
 use egui::{Align2, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ico;
 
@@ -46,15 +46,17 @@ pub(super) struct DockLayout {
 
 pub(super) struct Docks {
     pub layout: DockLayout,
-    widths: [f32; 2],
+    pub(super) widths: [f32; 2],
     splits: [f32; 2],
     height: f32,
     pub timestamp: bool,
     pub numbers: bool,
     pub address: String,
     pub filters: [String; 4],
+    /// Move the focus to the session filter in the next frame.
+    pub focus_filter: bool,
     shells_open: bool,
-    shells: Vec<Shell>,
+    pub shells: Vec<Shell>,
 }
 
 impl Default for Docks {
@@ -77,6 +79,7 @@ impl Default for Docks {
             numbers: true,
             address: String::new(),
             filters: Default::default(),
+            focus_filter: false,
             shells_open: false,
             shells: Shell::installed().collect(),
         }
@@ -95,6 +98,7 @@ impl Docks {
     }
 
     pub fn show_sessions(&mut self) {
+        self.layout.expanded = false;
         self.layout.visible[Panel::Sessions as usize] = true;
         self.filters[Panel::Sessions as usize].clear();
     }
@@ -186,10 +190,13 @@ impl TerminalApp {
     ) {
         if self.docks.layout.bottom {
             let lower = if self.docks.layout.expanded {
+                rule(ui, p, top(&mut rect, 1.));
                 rect
             } else {
                 let mut ratio = 1. - self.docks.height;
-                let minimum = (screen::row_height(self.cfg.font_size) + 57.).max(99.);
+                let minimum =
+                    (screen::row_height(self.cfg.font_size, self.cfg.interface.line_spacing) + 57.)
+                        .max(99.);
                 let (upper, lower) = split(
                     ui,
                     p,
@@ -208,7 +215,8 @@ impl TerminalApp {
             }
         }
         let width = rect.width();
-        let min = 151_f32.min((width - 240.).max(0.) / 2.);
+        let half = (width - 240.).max(0.) / 2.;
+        let min = 151_f32.min(half);
         let max = (width - 260. - min).max(min);
         for (side, panels) in [
             [Panel::Explorer, Panel::Files],
@@ -234,9 +242,12 @@ impl TerminalApp {
                 (rect.width() - 260.).max(min)
             };
             let range = if side == 0 {
-                min..=remaining
+                let least = if lower { self.files.least } else { 0. };
+                let least = least.min(half).max(min);
+                least..=remaining.max(least)
             } else {
-                (rect.width() - remaining)..=(rect.width() - min)
+                let least = rect.width() - remaining;
+                least..=(rect.width() - min - 1.).max(least)
             };
             let desired = width * self.docks.widths[side];
             let initial = if side == 0 {
@@ -289,6 +300,7 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
         let y = bar.center().y;
+        let divider = (!p.dark).then(|| top(&mut rect, 1.));
         let sender_width = if lang == crate::Language::English {
             93.
         } else {
@@ -314,19 +326,34 @@ impl TerminalApp {
         ] {
             let area = Rect::from_min_size(bar.min + vec2(offset, 0.), vec2(w, bar.height()));
             let response = hit(ui, area, label);
-            ui.painter().rect_filled(
-                area,
-                0.,
-                if sender != self.docks.layout.sending || response.hovered() {
-                    p.inactive_tab
-                } else {
-                    p.tab()
-                },
+            let inactive = sender != self.docks.layout.sending || response.hovered();
+            let fill = match (inactive, p.dark) {
+                (true, false) => theme::hex(0xdcdcdc),
+                (true, true) => p.inactive_tab,
+                _ => p.tab(),
+            };
+            ui.painter().rect_filled(area, 0., fill);
+            if let Some(divider) = divider {
+                if inactive {
+                    rule(ui, p, area.with_min_x(area.right() - 1.));
+                }
+                if sender != self.docks.layout.sending {
+                    rule(
+                        ui,
+                        p,
+                        divider.with_min_x(area.left()).with_max_x(area.right()),
+                    );
+                }
+            }
+            let label_y = if p.dark { 0. } else { 0.5 };
+            marker(
+                ui,
+                area.left_center() + vec2(14.5, if p.dark { -0.5 } else { 0.5 }),
+                color,
             );
-            marker(ui, area.left_center() + vec2(14.5, -0.5), color);
             text(
                 ui,
-                area.left_center() + vec2(27., 0.),
+                area.left_center() + vec2(27., label_y),
                 Align2::LEFT_CENTER,
                 label,
                 12.,
@@ -337,11 +364,11 @@ impl TerminalApp {
             }
         }
         let glyph = if self.docks.layout.expanded {
-            ico::CARET_DOWN
+            icons::Symbol::Restore
         } else {
-            ico::CARET_UP
+            icons::Symbol::Expand
         };
-        if tool(
+        if symbol_tool(
             ui,
             p,
             pos2(bar.right() - 48., y),
@@ -364,7 +391,12 @@ impl TerminalApp {
             lang.pick("Config", "配置"),
             12.,
         );
-        egui::Popup::menu(&config).show(|ui| self.layout_menu(ui, pending));
+        let own = [Command::ToggleTool(true), Command::ToggleTool(false)];
+        if let Some(command) = popup::show(popup::below(&config, (0.5, 1.5)), p, || {
+            self.dock_rows(&own)
+        }) {
+            *pending = Some(command);
+        }
         if tool(
             ui,
             p,
@@ -395,10 +427,11 @@ impl TerminalApp {
         let lang = self.cfg.language;
         let ui = &mut sub_ui(ui, rect, panel as usize);
         let bar = top(&mut rect, if p.dark { 24. } else { 26. });
-        let title_width = match panel {
-            Panel::Explorer | Panel::Files => 106.,
-            Panel::Sessions => 71.,
-            Panel::History => 94.,
+        let title = panel.label(lang);
+        let title_width = if title.is_ascii() {
+            48. + (title.len() as f32 * theme::UI_ADVANCE).ceil()
+        } else {
+            48. + (title.chars().count() as f32 * 11.5).round()
         };
         ui.painter().rect_filled(
             Rect::from_min_size(bar.min, vec2(title_width, bar.height())),
@@ -410,7 +443,7 @@ impl TerminalApp {
             ui,
             bar.left_center() + vec2(27., 0.),
             Align2::LEFT_CENTER,
-            panel.label(lang),
+            title,
             12.,
             p.text,
         );
@@ -422,20 +455,12 @@ impl TerminalApp {
             lang.pick("Config", "配置"),
             12.,
         );
-        egui::Popup::menu(&config).show(|ui| {
-            if panel == Panel::Sessions {
-                menu_items(
-                    ui,
-                    pending,
-                    &[
-                        (lang.pick("New Session...", "新建会话…"), Command::Connect),
-                        (lang.pick("New Local Shell", "新建本地终端"), Command::New),
-                    ],
-                );
-                ui.separator();
-            }
-            self.layout_menu(ui, pending)
-        });
+        let own = [Command::TogglePanel(panel)];
+        if let Some(command) = popup::show(popup::below(&config, (0.5, 1.5)), p, || {
+            self.dock_rows(&own)
+        }) {
+            *pending = Some(command);
+        }
         if tool(
             ui,
             p,
@@ -465,53 +490,39 @@ impl TerminalApp {
             let more = tool(
                 ui,
                 p,
-                filter.right_center() + vec2(14., 0.),
+                filter.right_center() + vec2(15., 1.),
                 ico::DOTS_THREE_VERTICAL,
                 lang.pick("More", "更多"),
                 14.,
             );
-            egui::Popup::menu(&more).show(|ui| {
-                if let Some(tab) = self.desk.current(Group::Main) {
-                    let id = tab.active;
-                    let mut action = None;
-                    menu_items(
-                        ui,
-                        &mut action,
-                        &[
-                            (lang.pick("Find...", "查找…"), Command::Find),
-                            (
-                                lang.pick("Clear Scrollback", "清除回滚历史"),
-                                Command::Clear,
-                            ),
-                        ],
-                    );
-                    if let Some(command) = action {
-                        self.run(ui.ctx(), Command::Focus(id));
-                        *pending = Some(command);
-                    }
-                } else {
-                    menu_items(
-                        ui,
-                        pending,
-                        &[(lang.pick("New Session...", "新建会话…"), Command::Connect)],
-                    );
-                }
-            });
+            // There is no preview of a command's output yet.
+            let rows = || {
+                let label = lang.pick("Enable &Symbol Preview", "启用符号预览");
+                vec![popup::item::<Command>(label, "", None).check(false).into()]
+            };
+            popup::show(popup::below(&more, (-1., -0.5)), p, rows);
         }
-        filter_edit(
+        let edit = filter_edit(
             ui,
             p,
             filter,
             &mut self.docks.filters[panel as usize],
             lang.pick("Filter", "筛选"),
         );
-        let filter = self.docks.filters[panel as usize].trim().to_lowercase();
-        let body = &mut sub_ui(ui, rect, "list");
-        body.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        if panel == Panel::Sessions && std::mem::take(&mut self.docks.focus_filter) {
+            edit.request_focus();
+        }
         let main = self
             .desk
             .current(Group::Main)
             .map(|t| &self.desk.panes[&t.active]);
+        if panel == Panel::Explorer && main.is_some() {
+            // The explorer list begins just below its shorter filter.
+            rect.min.y = (filter.bottom() + 1.).min(rect.bottom());
+        }
+        let filter = self.docks.filters[panel as usize].trim().to_lowercase();
+        let body = &mut sub_ui(ui, rect, "list");
+        body.spacing_mut().item_spacing = egui::Vec2::ZERO;
         if panel == Panel::Sessions || (panel == Panel::History && main.is_some()) {
             body.painter().rect_filled(rect, 0., p.canvas);
         }
@@ -535,22 +546,49 @@ impl TerminalApp {
             );
             return;
         }
-        body.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_width: 8.,
-            ..egui::style::ScrollStyle::solid()
-        };
-        if p.dark {
-            body.visuals_mut().widgets.inactive.bg_fill = theme::hex(0x454545);
-            body.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+        dock_scrollbars(body, p);
+        if panel == Panel::Sessions {
+            let size_id = body.make_persistent_id("session-rows");
+            let (count, wide) = body
+                .data(|d| d.get_temp::<(usize, f32)>(size_id))
+                .unwrap_or_default();
+            ScrollArea::both()
+                .scroll_source(widgets::NO_DRAG)
+                .auto_shrink([false, false])
+                .min_scrolled_height(0.)
+                .min_scrolled_width(0.)
+                .show_viewport(body, |ui, view| {
+                    // Filtering and collapsing groups change the row count.
+                    // Measure the actual list, including partial rows.
+                    let y = DockScroll::rows(view.height(), count).offset(view.top());
+                    let left =
+                        rect.left() - DockScroll::pixels(view.width(), wide).offset(view.left());
+                    let area = rect
+                        .with_min_y(rect.top() - y)
+                        .with_min_x(left)
+                        .with_max_x(left + view.width().max(wide));
+                    let rows = &mut sub_ui(ui, area, "sessions");
+                    let needed = self.sessions(rows, p, &filter, pending);
+                    let n = (rows.min_size().y / ROW_HEIGHT).round() as usize;
+                    if (n, needed) != (count, wide) {
+                        ui.data_mut(|d| d.insert_temp(size_id, (n, needed)));
+                        ui.ctx().request_repaint();
+                    }
+                    ui.set_height(DockScroll::rows(view.height(), n).extent);
+                    if needed > view.width() {
+                        ui.set_width(DockScroll::pixels(view.width(), needed).extent);
+                    }
+                });
+            return;
         }
         ScrollArea::vertical()
+            .scroll_source(widgets::NO_DRAG)
             .stick_to_bottom(panel == Panel::History)
             .auto_shrink([false, false])
             .show(body, |ui| match panel {
                 Panel::Explorer => self.explorer(ui, p, &filter, pending),
-                Panel::Sessions => self.sessions(ui, p, &filter, pending),
                 Panel::History => self.history(ui, p, &filter),
-                Panel::Files => unreachable!(),
+                Panel::Sessions | Panel::Files => unreachable!(),
             });
     }
 }
@@ -562,18 +600,19 @@ pub(super) fn filter_edit(
     value: &mut String,
     hint: &str,
 ) -> egui::Response {
-    let hint = egui::RichText::new(hint).color(if p.dark { theme::hex(0x444444) } else { p.text });
-    let response = ui.place(
-        rect,
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .frame(false)
-            .desired_width(rect.width())
-            .margin(egui::Margin::symmetric(4, 3))
-            .char_limit(1024),
-    );
+    let hint = egui::RichText::new(hint).color(p.line);
+    let id = ui.next_auto_id();
+    ui.skip_ahead_auto_ids(1);
+    let length = value.chars().count();
+    let edit = egui::TextEdit::singleline(value)
+        .font(egui::FontId::monospace(12.))
+        .hint_text(hint)
+        .char_limit(1024);
+    let top = rect.top() + if p.dark { 3. } else { 6. };
+    let area = line_edit::row(ui, rect.shrink(4.).x_range(), top);
+    let response = line_edit::show(ui, area, p.panel, id, length, edit);
     let color = if response.has_focus() {
-        p.accent
+        p.focus()
     } else {
         p.line
     };

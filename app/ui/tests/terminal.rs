@@ -82,7 +82,23 @@ fn status_tracks_logical_lines_across_wraps_scrollback_and_resize() {
                 _ => None,
             })
             .fold(0_f32, f32::max);
-        assert!(label_rect(&out, "↴").unwrap().left() >= end);
+        let arrow = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Path(path)
+                    if path.stroke.color
+                        == egui::epaint::ColorMode::Solid(egui::Color32::from_rgb(0, 160, 192)) =>
+                {
+                    Some(path.visual_bounding_rect().left())
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            arrow.is_finite() && arrow >= end,
+            "arrow {arrow}, text {end}"
+        );
     }
 }
 
@@ -121,6 +137,15 @@ fn whole_word_search_counts_matches_without_matching_inside_words() {
     assert_eq!(app.find.as_ref().unwrap().count, Some(1));
 }
 
+/// Whether a folded block shows its button with three dots.
+fn folded(output: &egui::FullOutput) -> bool {
+    let dots = output.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "."
+            && t.galley.job.sections[0].format.color == egui::Color32::from_gray(128))
+    });
+    dots.count() == 3
+}
+
 #[test]
 fn collapsed_command_output_keeps_the_grid_and_pointer_selection_intact() {
     let dir = tempfile::tempdir().unwrap();
@@ -148,7 +173,7 @@ fn collapsed_command_output_keeps_the_grid_and_pointer_selection_intact() {
     let original = app.active().unwrap().text();
     window_click(&ctx, &mut app, egui::pos2(124., 527.));
     let out = window_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&out, "…").is_some(), "collapsed block indicator");
+    assert!(folded(&out), "collapsed block indicator");
     let start = egui::pos2(138., 563.);
     let end = egui::pos2(167., 563.);
     for (pos, pressed) in [(start, true), (end, true), (end, false)] {
@@ -167,7 +192,7 @@ fn collapsed_command_output_keeps_the_grid_and_pointer_selection_intact() {
     assert_eq!(app.active().unwrap().text(), original);
     window_click(&ctx, &mut app, egui::pos2(124., 527.));
     let out = window_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&out, "…").is_none());
+    assert!(!folded(&out));
 }
 
 #[test]
@@ -186,12 +211,12 @@ fn search_reveals_a_matching_line_inside_a_folded_block() {
     }
     window_click(&ctx, &mut app, egui::pos2(124., 527.));
     let out = window_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&out, "…").is_some());
+    assert!(folded(&out));
     app.run(&ctx, Command::Find);
     window_frame(&ctx, &mut app, vec![]);
     window_frame(&ctx, &mut app, vec![Event::Text("file.txt".into())]);
     let out = window_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&out, "…").is_none());
+    assert!(!folded(&out));
     assert_eq!(app.active().unwrap().copy().as_deref(), Some("file.txt"));
 }
 

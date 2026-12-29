@@ -158,7 +158,9 @@ impl TerminalApp {
         let scope = Scope::from(target);
         let settled =
             predictor.observe(line.as_ref().map(|i| i.text.as_str()), now, |p, prefix| {
-                if !cfg.history_prediction {
+                if !cfg.history_prediction
+                    || prefix.chars().count() < usize::from(self.cfg.interface.completion_after)
+                {
                     return Vec::new();
                 }
                 let cached = commands

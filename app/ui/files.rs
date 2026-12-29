@@ -4,11 +4,21 @@ use egui::{Align2, Rect, ScrollArea, Ui, vec2};
 use egui_phosphor::regular as ico;
 use std::{fs, path::Path, sync::mpsc};
 
+mod attributes;
+mod footer;
+mod table;
+
 struct Entry {
     path: PathBuf,
     directory: bool,
+    symlink: bool,
+    /// The name in lower case, for sorting.
+    folded: String,
+    extension: String,
+    mode: Option<u32>,
     modified: Option<std::time::SystemTime>,
     size: Option<u64>,
+    size_label: String,
 }
 
 fn list(path: &Path, hidden: bool) -> Result<Vec<Entry>, UiError> {
@@ -21,14 +31,26 @@ fn list(path: &Path, hidden: bool) -> Result<Vec<Entry>, UiError> {
         if !hidden && item.file_name().as_encoded_bytes().starts_with(b".") {
             continue;
         }
+        // DirEntry::metadata describes the link itself, including broken links.
         let metadata = item.metadata().ok();
         let modified = metadata.as_ref().and_then(|m| m.modified().ok());
         let size = metadata.as_ref().filter(|m| m.is_file()).map(|m| m.len());
+        let path = item.path();
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         entries.push(Entry {
-            directory: metadata.is_some_and(|m| m.is_dir()),
-            path: item.path(),
+            directory: metadata.as_ref().is_some_and(|m| m.is_dir()),
+            symlink: metadata.as_ref().is_some_and(|m| m.is_symlink()),
+            mode: metadata.as_ref().map(attributes::mode),
+            folded: item.file_name().to_string_lossy().to_lowercase(),
+            extension,
+            path,
             modified,
             size,
+            size_label: size.map(bytes).unwrap_or_default(),
         });
     }
     Sort::default().apply(&mut entries);
@@ -40,63 +62,116 @@ enum Column {
     #[default]
     Name,
     Modified,
+    Kind,
     Size,
+    Permissions,
 }
 
 #[derive(Default)]
 struct Sort {
     column: Column,
     descending: bool,
+    language: crate::Language,
 }
 
 impl Sort {
     fn apply(&self, entries: &mut [Entry]) {
         entries.sort_by(|a, b| {
             let order = match self.column {
-                Column::Name => a.path.cmp(&b.path),
+                Column::Name => a.folded.cmp(&b.folded),
                 Column::Modified => a.modified.cmp(&b.modified),
+                Column::Kind => a.kind(self.language).cmp(b.kind(self.language)),
                 Column::Size => a.size.cmp(&b.size),
+                Column::Permissions => a.mode.cmp(&b.mode),
             }
-            .then(a.path.cmp(&b.path));
-            b.directory.cmp(&a.directory).then(if self.descending {
+            .then_with(|| a.path.cmp(&b.path));
+            let order = b.directory.cmp(&a.directory).then(order);
+            if self.descending {
                 order.reverse()
             } else {
                 order
-            })
+            }
         });
     }
 }
 
-fn bytes(size: u64) -> String {
-    if size < 1024 {
-        return format!("{size} Bytes");
+/// Whole units have no fraction, kilobytes have one digit and larger units two.
+pub(super) fn bytes(size: u64) -> String {
+    let (unit, name, digits) = match size {
+        0..1_000 => (1, "Bytes", 0),
+        1_000..1_000_000 => (1_000, "KB", 1),
+        1_000_000..1_000_000_000 => (1_000_000, "MB", 2),
+        1_000_000_000..1_000_000_000_000 => (1_000_000_000, "GB", 2),
+        _ => (1_000_000_000_000, "TB", 2),
+    };
+    if size.is_multiple_of(unit) {
+        return format!("{} {name}", size / unit);
     }
-    let mut n = size as f64 / 1024.;
-    for unit in ["KB", "MB", "GB", "TB"] {
-        if n < 1024. || unit == "TB" {
-            return format!("{n:.1} {unit}");
-        }
-        n /= 1024.;
-    }
-    unreachable!()
+    let label = format!("{:.digits$} {name}", size as f64 / unit as f64);
+    // Rounding up to the next unit keeps the smaller one.
+    label.replacen("1000.", "1,000.", 1)
+}
+
+fn more_rows(l: crate::Language, local: bool, hidden: bool) -> Vec<popup::Row<Command>> {
+    use popup::{Row, item};
+    let off = |en, zh, keys| item(l.pick(en, zh), keys, None);
+    vec![
+        off("Go &Backward", "后退", "Alt+Left").icon().into(),
+        off("Go &Forward", "前进", "Alt+Right").into(),
+        Row::Rule,
+        off("&Copy To...", "复制到…", "F3").into(),
+        off("Copy &From...", "从…复制", "F4").into(),
+        Row::Rule,
+        off("&Remove", "移除", "Del").into(),
+        off("Re&name...", "重命名…", "F2").into(),
+        off("&Move To...", "移动到…", "F6").into(),
+        Row::Rule,
+        off("New &Directory...", "新建目录…", "Meta+Shift+N").into(),
+        off("New &File...", "新建文件…", "Meta+N").into(),
+        off("New &Link...", "新建链接…", "Meta+L").into(),
+        Row::Rule,
+        off("&Set Default Editor...", "设置默认编辑器…", "").into(),
+        item(
+            l.pick("Show &Hidden Items", "显示隐藏项"),
+            "",
+            local.then_some(Command::ToggleHiddenFiles),
+        )
+        .check(hidden)
+        .into(),
+    ]
 }
 
 #[derive(Default)]
 pub(super) struct Files {
     pane: Option<u64>,
     directory: PathBuf,
+    /// Visited directories, most recent first.
+    recent: Vec<PathBuf>,
     path: String,
     hidden: bool,
     entries: Vec<Entry>,
     selected: Option<usize>,
     sort: Sort,
     total_size: u64,
+    size_chars: Option<usize>,
+    /// The width that the footer needs to keep its text whole.
+    pub(super) least: f32,
     error: Option<UiError>,
     loading: Option<mpsc::Receiver<Result<Vec<Entry>, UiError>>>,
     queued: Option<Context>,
 }
 
 impl Files {
+    fn resort(&mut self, language: crate::Language) {
+        let path = self
+            .selected
+            .and_then(|i| self.entries.get(i))
+            .map(|entry| entry.path.clone());
+        self.sort.language = language;
+        self.sort.apply(&mut self.entries);
+        self.selected = path.and_then(|path| self.entries.iter().position(|e| e.path == path));
+    }
+
     pub(super) fn set_hidden(&mut self, ctx: &Context, hidden: bool) {
         if hidden != self.hidden {
             self.hidden = hidden;
@@ -106,11 +181,23 @@ impl Files {
         }
     }
 
+    /// The path field ends in a separator, as in the original.
+    fn typed_path(&self) -> String {
+        let mut path = self.directory.to_string_lossy().into_owned();
+        if !path.ends_with(std::path::is_separator) {
+            path.push(std::path::MAIN_SEPARATOR);
+        }
+        path
+    }
+
     // Keep at most one scan in flight. Rapid navigation replaces the queued destination.
     fn visit(&mut self, ctx: &Context, path: PathBuf) {
+        self.recent.retain(|dir| *dir != path);
+        self.recent.insert(0, path.clone());
+        self.recent.truncate(20);
         self.directory = path;
         self.total_size = 0;
-        self.path = self.directory.to_string_lossy().into_owned();
+        self.size_chars = None;
         self.selected = None;
         self.error = None;
         self.entries.clear();
@@ -149,6 +236,7 @@ impl Files {
                         self.sort.apply(&mut entries);
                     }
                     self.total_size = entries.iter().filter_map(|e| e.size).sum();
+                    self.size_chars = entries.iter().map(|e| e.size_label.len()).max();
                     self.entries = entries;
                 }
                 Ok(Err(e)) => self.error = Some(e),
@@ -180,6 +268,8 @@ impl TerminalApp {
             files.pane = main;
             if let Some(path) = local {
                 files.visit(ui.ctx(), path.clone());
+                // A draft belongs to the pane it was typed in.
+                files.path = files.typed_path();
             } else {
                 *files = Files {
                     pane: main,
@@ -189,36 +279,29 @@ impl TerminalApp {
                 };
             }
         }
-        let bar = top(&mut rect, if p.dark { 31. } else { 37. });
+        let mut bar = top(&mut rect, if p.dark { 31. } else { 37. });
+        // In the narrowest panel an overflow arrow stands in for the last tool.
+        let narrow = bar.width() < 154.;
+        if narrow {
+            bar.max.x += 12.;
+        }
         let at = |dx| bar.right_center() - vec2(dx, 0.);
         let mut visit = None;
         let edit = bar.shrink2(vec2(4., 4.)).with_max_x(bar.right() - 94.);
         if local.is_some() {
             let id = ui.make_persistent_id("directory");
             let focused = ui.memory(|m| m.has_focus(id));
-            let input = edit.with_max_x(edit.right() - 24.);
-            let mut short = String::new();
             if !focused {
-                let limit = (input.width() / 7.1875).floor() as usize;
-                let suffix = files
-                    .path
-                    .chars()
-                    .count()
-                    .saturating_sub(limit.saturating_sub(1));
-                short.extend(files.path.chars().skip(suffix));
-                if !short.ends_with(std::path::is_separator) {
-                    short.push(std::path::MAIN_SEPARATOR);
-                }
+                files.path = files.typed_path();
             }
-            let response = ui.place(
-                input,
-                egui::TextEdit::singleline(if focused { &mut files.path } else { &mut short })
-                    .id(id)
-                    .frame(false)
-                    .desired_width(input.width() - 4.)
-                    .margin(egui::Margin::symmetric(2, 2))
-                    .char_limit(4096),
-            );
+            let length = files.path.chars().count();
+            let field = egui::TextEdit::singleline(&mut files.path)
+                .font(egui::FontId::monospace(12.))
+                .char_limit(4096);
+            let top = if p.dark { 4. } else { 7. };
+            let columns = edit.left() + 4.0..=edit.right() - 28.;
+            let area = line_edit::row(ui, columns, edit.top() + top);
+            let response = line_edit::show(ui, area, p.panel, id, length, field);
             ui.painter().rect_filled(
                 Rect::from_min_size(edit.left_bottom() - vec2(0., 1.), vec2(edit.width(), 1.)),
                 0.,
@@ -235,13 +318,9 @@ impl TerminalApp {
             if clear.clicked() {
                 files.path.clear();
                 response.request_focus();
-            } else if response.lost_focus() {
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    let path = crate::connection::expand_home(files.path.trim());
-                    visit = Some(files.directory.join(path));
-                } else {
-                    files.path = files.directory.to_string_lossy().into_owned();
-                }
+            } else if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                let path = crate::connection::expand_home(files.path.trim());
+                visit = Some(files.directory.join(path));
             }
             response.on_hover_text(files.directory.to_string_lossy());
         } else {
@@ -256,7 +335,7 @@ impl TerminalApp {
                 Align2::LEFT_CENTER,
                 lang.pick("Filter", "筛选"),
                 12.,
-                if p.dark { p.line } else { p.text },
+                p.line,
             );
         }
         if tool(
@@ -279,24 +358,22 @@ impl TerminalApp {
             lang.pick("Select Directory", "选择目录"),
             11.,
         );
-        egui::Popup::menu(&dirs).show(|ui| {
-            if let Some(start) = local
-                && ui
-                    .button(lang.pick("Session Directory", "会话起始目录"))
-                    .clicked()
-            {
-                visit = Some(start.clone());
-                ui.close();
-            }
-            menu_items(
-                ui,
-                pending,
-                &[(
-                    lang.pick("Open in Folder...", "在文件夹中打开…"),
-                    Command::Folder,
-                )],
-            );
-        });
+        let rows = || {
+            files
+                .recent
+                .iter()
+                .map(|dir| {
+                    let label = dir.to_string_lossy().replace('&', "＆");
+                    popup::item(label, "", dir.clone()).into()
+                })
+                .collect()
+        };
+        let popup = egui::Popup::menu(&dirs)
+            .anchor(egui::pos2(bar.right() - 92., bar.center().y + 11.5))
+            .gap(0.);
+        if let Some(dir) = popup::show(popup, p, rows) {
+            visit = Some(dir);
+        }
         if tool(
             ui,
             p,
@@ -310,32 +387,24 @@ impl TerminalApp {
         {
             visit = Some(files.directory.clone());
         }
-        let more = tool(
-            ui,
-            p,
-            at(16.),
-            ico::DOTS_THREE_VERTICAL,
-            lang.pick("More", "更多"),
-            16.,
-        );
-        egui::Popup::menu(&more).show(|ui| {
-            let mut hidden = self.cfg.interface.hidden_files;
-            if local.is_some()
-                && ui
-                    .checkbox(&mut hidden, lang.pick("Show Hidden Files", "显示隐藏项"))
-                    .changed()
-            {
-                *pending = Some(Command::ToggleHiddenFiles);
-            }
-            menu_items(
+        let label = lang.pick("More", "更多");
+        let more = if narrow {
+            footer::overflow(ui, p, at(20.), label)
+        } else {
+            tool(
                 ui,
-                pending,
-                &[(
-                    lang.pick("Open in Folder...", "在文件夹中打开…"),
-                    Command::Folder,
-                )],
-            );
-        });
+                p,
+                at(15.) + vec2(0., 1.5),
+                ico::DOTS_THREE_VERTICAL,
+                label,
+                16.,
+            )
+        };
+        let hidden = self.cfg.interface.hidden_files;
+        let popup = popup::below(&more, (-1., -0.5));
+        if let Some(command) = popup::show(popup, p, || more_rows(lang, local.is_some(), hidden)) {
+            *pending = Some(command);
+        }
         if let Some(dir) = visit {
             files.visit(ui.ctx(), dir);
         }
@@ -379,67 +448,47 @@ impl TerminalApp {
             return;
         }
         files.poll();
-        ui.painter().rect_filled(rect, 0., p.canvas);
+        ui.painter().rect_filled(rect, 0., p.panel);
+        let under = ui.interact(rect, ui.id().with("file-menu"), egui::Sense::click());
         let foot = bottom(&mut rect, 30.);
-        let status = if files.loading.is_some() {
-            lang.pick("Loading...", "正在读取…").to_owned()
-        } else if files.total_size > 0 {
-            crate::language::local_format!(
-                lang,
-                "{} items  {}",
-                "{} 项 {}",
-                files.entries.len(),
-                bytes(files.total_size)
-            )
-        } else {
-            crate::language::local_format!(lang, "{} items", "{} 项", files.entries.len())
-        };
-        clipped(
-            ui,
-            foot.with_max_x(foot.right() - 80.),
-            &status,
-            12.,
-            p.text,
-        );
-        let open = tool(
-            ui,
-            p,
-            foot.right_center() - vec2(68., 1.),
-            ico::FOLDER_OPEN,
-            lang.pick("Open Local Shell Here", "在此目录打开本地终端"),
-            16.,
-        )
-        .clicked();
-        if tool(
-            ui,
-            p,
-            foot.right_center() - vec2(42., 1.),
-            ico::MAP_PIN,
-            lang.pick("Copy Directory Path", "复制目录路径"),
-            15.,
-        )
-        .clicked()
-        {
-            ui.ctx()
-                .copy_text(files.directory.to_string_lossy().into_owned());
+        let action = files.footer(ui, p, foot);
+        match action {
+            Some(footer::Action::Copy) => ui
+                .ctx()
+                .copy_text(files.directory.to_string_lossy().into_owned()),
+            Some(footer::Action::Home) => files.visit(ui.ctx(), local.unwrap().clone()),
+            _ => {}
         }
-        if tool(
-            ui,
-            p,
-            foot.right_center() - vec2(16., 1.),
-            ico::MAP_PIN_LINE,
-            lang.pick("Go to Session Directory", "返回会话起始目录"),
-            15.,
-        )
-        .clicked()
-        {
-            files.visit(ui.ctx(), local.unwrap().clone());
+        let (mut enter, mut insert, chosen) = files.table(ui, p, rect, under);
+        if let Some((action, path)) = chosen {
+            use table::Action;
+            let name = path.file_name().map(PathBuf::from).unwrap_or_default();
+            let copy = |path: &Path| ui.ctx().copy_text(path.to_string_lossy().into_owned());
+            match action {
+                Action::Refresh => enter = Some(files.directory.clone()),
+                Action::Open => enter = Some(path),
+                Action::Edit => {
+                    let mut open = std::process::Command::new("/usr/bin/open");
+                    match open.arg("-t").arg(path).spawn() {
+                        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+                        Err(_) => {
+                            let text = lang.pick("Could not open the file.", "无法打开文件。");
+                            self.dialog = Some(Dialog::Error(text.into()));
+                        }
+                    }
+                }
+                Action::CopyDirectory => copy(&files.directory),
+                Action::InsertDirectory => insert = Some(files.directory.clone()),
+                Action::CopyName => copy(&name),
+                Action::CopyPath => copy(&path),
+                Action::InsertName => insert = Some(name),
+                Action::InsertPath => insert = Some(path),
+            }
         }
-        let (enter, insert) = files.table(ui, p, rect);
         if let Some(path) = enter {
             files.visit(ui.ctx(), path);
         }
-        if open {
+        if action == Some(footer::Action::Open) {
             let path = files.directory.clone();
             self.open(
                 ui.ctx(),
@@ -457,156 +506,139 @@ impl TerminalApp {
     }
 }
 
-impl Files {
-    fn table(
-        &mut self,
-        ui: &mut Ui,
-        p: Palette,
-        mut rect: Rect,
-    ) -> (Option<PathBuf>, Option<PathBuf>) {
-        let lang = crate::Language::current(ui.ctx());
-        let mut insert = None;
-        let mut enter = None;
-        let header = top(&mut rect, 20.);
-        if rect.height() <= 0. {
-            return (None, None);
-        }
-        let name_width = if self.entries.is_empty() { 100. } else { 166. };
-        let table_width = rect.width().max(name_width + 246.);
-        let list = &mut sub_ui(ui, rect, "entries");
-        list.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        list.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_width: 8.,
-            ..egui::style::ScrollStyle::solid()
-        };
-        if let Some(error) = &self.error {
-            list.colored_label(p.danger, error.text(lang));
-            return (None, None);
-        }
-        let output = ScrollArea::both()
-            .id_salt(&self.directory)
-            .auto_shrink([false, false])
-            .show_rows(list, 24., self.entries.len(), |ui, rows| {
-                ui.set_width(table_width);
-                for index in rows {
-                    let entry = &self.entries[index];
-                    let label = entry.path.file_name().unwrap_or_default().to_string_lossy();
-                    let r = list_row(ui, p, &label, self.selected == Some(index));
-                    if r.clicked() {
-                        self.selected = Some(index);
-                    }
-                    if double_click(&r, &entry.path) {
-                        if entry.directory {
-                            enter = Some(entry.path.clone())
-                        } else {
-                            insert = Some(entry.path.clone())
-                        }
-                    }
-                    let center = r.rect.left_center() + vec2(14., 0.);
-                    if entry.directory {
-                        folder_icon(ui, center)
-                    } else {
-                        text(ui, center, Align2::CENTER_CENTER, ico::FILE, 15., p.muted);
-                    }
-                    let left = r.rect.left();
-                    let split = left + name_width;
-                    clipped(
-                        ui,
-                        r.rect.with_min_x(left + 26.).with_max_x(split - 4.),
-                        &label,
-                        12.,
-                        p.text,
-                    );
-                    if let Some(time) = entry.modified {
-                        let date =
-                            chrono::DateTime::<chrono::Local>::from(time).format("%Y/%m/%d %H:%M");
-                        clipped(
-                            ui,
-                            r.rect.with_min_x(split + 4.).with_max_x(split + 138.),
-                            &date.to_string(),
-                            12.,
-                            p.text,
-                        );
-                    }
-                    if let Some(size) = entry.size {
-                        clipped(
-                            ui,
-                            r.rect.with_min_x(split + 146.),
-                            &bytes(size),
-                            12.,
-                            p.text,
-                        );
-                    }
-                    r.on_hover_text(label).context_menu(|ui| {
-                        if ui.button(lang.pick("Copy Path", "复制路径")).clicked() {
-                            ui.ctx()
-                                .copy_text(entry.path.to_string_lossy().into_owned());
-                            ui.close()
-                        }
-                        if ui.button(lang.pick("Insert Path", "插入路径")).clicked() {
-                            insert = Some(entry.path.clone());
-                            ui.close();
-                        }
-                    });
-                }
+#[cfg(test)]
+fn pointer_input(pos: egui::Pos2, click: bool) -> egui::RawInput {
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::PointerMoved(pos));
+    if click {
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
             });
-        let mut x = header.left() - output.state.offset.x;
-        for (column, label, width) in [
-            (Column::Name, lang.pick("Name", "名称"), name_width),
-            (Column::Modified, lang.pick("Modified", "修改时间"), 142.),
-            (
-                Column::Size,
-                lang.pick("Size", "大小"),
-                table_width - name_width - 142.,
-            ),
-        ] {
-            let area =
-                Rect::from_min_size(egui::pos2(x, header.top()), vec2(width, header.height()));
-            let button = hit(ui, area, label);
-            if button.clicked() {
-                self.sort.descending = self.sort.column == column && !self.sort.descending;
-                self.sort.column = column;
-                self.sort.apply(&mut self.entries);
-                self.selected = None;
-                ui.ctx().request_repaint();
-            }
-            ui.painter().rect_filled(
-                area,
-                0.,
-                if button.hovered() {
-                    p.hover
-                } else {
-                    p.inactive_tab.gamma_multiply(0.42)
-                },
-            );
-            rule(ui, p, area.with_min_x(area.right() - 1.));
-            text(
-                ui,
-                area.left_center() + vec2(3., 0.),
-                Align2::LEFT_CENTER,
-                label,
-                12.,
-                p.text,
-            );
-            if self.sort.column == column {
-                text(
-                    ui,
-                    area.right_center() - vec2(6., 0.),
-                    Align2::RIGHT_CENTER,
-                    if self.sort.descending { "▼" } else { "▲" },
-                    9.,
-                    p.muted,
-                );
-            }
-            x += width;
         }
-        (enter, insert)
     }
+    raw
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn file_rows_report_the_entry_mode_without_following_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.txt");
+        fs::write(&path, "local sample").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("missing", dir.path().join("alias")).unwrap();
+        let files = list(dir.path(), false).unwrap();
+        let en = crate::Language::English;
+        let zh = crate::Language::SimplifiedChinese;
+        assert_eq!(files[0].kind(en), "Symbolic link");
+        assert!(files[0].permissions(en).starts_with('l'));
+        assert_eq!(files[1].permissions(en), "-rw-r-----");
+        assert_eq!(files[1].kind(en), "plain text document");
+        assert_eq!(files[1].kind(zh), "纯文本文档");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn socket_with_execute_bits_is_not_a_program() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent");
+        let _socket = UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let rows = list(dir.path(), false).unwrap();
+        let entry = &rows[0];
+        assert_eq!(entry.permissions(crate::Language::English), "srwxr-xr-x");
+        assert!(!entry.executable());
+        assert_eq!(entry.kind(crate::Language::English), "Socket");
+        assert_eq!(entry.kind(crate::Language::SimplifiedChinese), "套接字");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executability_comes_from_the_mode_not_the_extension() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, mode) in [("script.sh", 0o644), ("tool", 0o750)] {
+            let path = dir.path().join(name);
+            fs::write(&path, "").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let rows = list(dir.path(), false).unwrap();
+        assert!(!rows[0].executable());
+        assert!(rows[1].executable());
+        assert_eq!(rows[1].kind(crate::Language::English), "Execute File");
+    }
+
+    #[test]
+    fn filer_descending_sorts_put_directories_last() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("a.sh"), "").unwrap();
+        fs::write(dir.path().join("z.txt"), "").unwrap();
+        let mut rows = list(dir.path(), false).unwrap();
+        let mut sort = Sort {
+            column: Column::Kind,
+            ..Default::default()
+        };
+        sort.apply(&mut rows);
+        assert!(rows[0].directory);
+        assert!(rows[1].path.ends_with("z.txt"));
+        rows[1].mode = Some(0o600);
+        rows[2].mode = Some(0o755);
+        sort.column = Column::Permissions;
+        sort.descending = true;
+        sort.apply(&mut rows);
+        assert!(rows[0].path.ends_with("a.sh"));
+        assert!(rows[2].directory);
+        sort.descending = false;
+        sort.apply(&mut rows);
+        assert!(rows[1].path.ends_with("z.txt"));
+    }
+
+    #[test]
+    fn names_sort_without_regard_to_case_or_digits() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Zz2", "zz", "b", "A1", "a b", "_x", "9z", "10z", "中文"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        let rows = list(dir.path(), false).unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["10z", "9z", "_x", "a b", "A1", "b", "zz", "Zz2", "中文"]
+        );
+    }
+
+    #[test]
+    fn switching_language_keeps_the_selected_file_while_sorting_by_type() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.sh", "z.txt"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut files = Files {
+            entries: list(dir.path(), false).unwrap(),
+            selected: Some(0),
+            ..Default::default()
+        };
+        files.sort.column = Column::Kind;
+        files.resort(crate::Language::English);
+        assert_eq!(files.selected, Some(1));
+        files.resort(crate::Language::SimplifiedChinese);
+        assert_eq!(files.selected, Some(0));
+        assert!(files.entries[0].path.ends_with("a.sh"));
+    }
 
     #[test]
     fn entries_sort_folders_before_files_and_respect_hidden_setting() {

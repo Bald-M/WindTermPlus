@@ -14,8 +14,20 @@ fn protocols(
     let bar = r.expand2(vec2(9., 0.));
     let width = bar.width() / 5.;
     if !p.dark {
-        ui.painter()
-            .rect_filled(bar, if editing { 10. } else { 0. }, p.line);
+        let field = if editing {
+            bar.with_min_y(bar.top() + 12.)
+        } else {
+            bar
+        };
+        ui.painter().rect_filled(field, 0., p.line);
+        if editing {
+            ui.painter()
+                .rect_filled(bar.shrink2(vec2(12., 0.)), 0., p.line);
+        }
+    }
+    // The title-bar shadow also falls on the one-point gaps between tabs.
+    if !editing {
+        title_shadow(ui, bar, if p.dark { p.raised.r() } else { p.line.r() });
     }
     for (n, label) in ["Shell", "SSH", "Telnet", "Tcp", "Serial"]
         .into_iter()
@@ -34,8 +46,12 @@ fn protocols(
         ][n];
         let selected = form.tab == tab;
         let enabled = n == 1 || !matches!(mode, SessionEdit::Saved(_));
+        // The last light tab grows sideways instead of downwards.
+        let widened = !p.dark && selected && n == 4;
         let rect = if !p.dark {
-            if selected {
+            if widened {
+                rect.with_max_x(bar.right()).with_max_y(rect.bottom() - 1.)
+            } else if selected {
                 rect
             } else {
                 rect.with_max_y(rect.bottom() - 1.)
@@ -45,36 +61,47 @@ fn protocols(
         } else {
             rect.translate(vec2(1., 0.))
         };
-        let radius = egui::CornerRadius {
-            nw: if editing && n == 0 { 10 } else { 0 },
-            ne: if editing && n == 4 { 10 } else { 0 },
-            ..Default::default()
+        let hot = enabled && ui.rect_contains_pointer(rect);
+        let fill = if selected || (hot && !p.dark) {
+            p.tab()
+        } else if hot {
+            p.line
+        } else if p.dark {
+            p.inactive_tab
+        } else {
+            theme::hex(0xdcdcdc)
         };
-        ui.painter().rect_filled(
-            rect,
-            radius,
-            if selected {
-                p.tab()
-            } else if p.dark {
-                p.inactive_tab
+        if editing && (n == 0 || n == 4) {
+            let header = if n == 4 {
+                rect.with_max_x(bar.right())
             } else {
-                theme::hex(0xdcdcdc)
-            },
-        );
-        if !editing {
-            let base: u8 = match (p.dark, selected) {
-                (true, true) => 28,
-                (true, false) => 51,
-                (false, true) => 245,
-                (false, false) => 220,
+                rect
             };
-            for (dy, amount) in [(0., 38), (0.5, 13)] {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(rect.min + vec2(0., dy), vec2(rect.width(), 0.5)),
-                    0.,
-                    egui::Color32::from_gray(base.saturating_sub(amount)),
-                );
-            }
+            panel::header(
+                ui,
+                header,
+                fill,
+                n == 0,
+                n == 4,
+                panel::Style::session(mode),
+            );
+        } else {
+            ui.painter().rect_filled(rect, 0., fill);
+        }
+        if widened {
+            let below = rect.translate(vec2(0., rect.height()));
+            ui.painter()
+                .rect_filled(below.with_max_y(bar.bottom()), 0., p.raised);
+        } else if editing && !p.dark && n == 4 {
+            // Below the rounded corner the shelf shows beside the last tab.
+            let edge = rect
+                .with_min_x(bar.right() - 1.)
+                .with_max_x(bar.right())
+                .with_min_y(bar.top() + 12.);
+            ui.painter().rect_filled(edge, 0., p.line);
+        }
+        if !editing {
+            title_shadow(ui, rect, fill.r());
         }
         let color = if selected && p.dark {
             egui::Color32::WHITE
@@ -82,8 +109,16 @@ fn protocols(
             p.text
         };
         let mnemonic = ["S&hell", "&SSH", "&Telnet", "T&cp", "S&erial"][n];
-        let start = bar.left() + (n as f32 + 0.5) * width + if p.dark { 0.5 } else { -0.5 }
-            - label.len() as f32 * 7.1875 / 2.;
+        let start = bar.left()
+            + (n as f32 + 0.5) * width
+            + if p.dark {
+                0.5
+            } else if widened {
+                0.
+            } else {
+                -0.5
+            }
+            - label.len() as f32 * theme::UI_ADVANCE / 2.;
         controls::label(
             ui,
             egui::pos2(start, bar.center().y - if p.dark { 0. } else { 0.5 }),
@@ -107,6 +142,7 @@ fn protocols(
             if response.clicked() && form.tab != tab {
                 form.tab = tab;
                 form.page = Page::General;
+                form.fields_active = true;
                 *focus = true;
             }
         }
@@ -179,85 +215,104 @@ pub(in crate::ui::dialogs) fn connection(
     pages.push((Modem, "X/Y/Z Modem"));
     let available = (ui.ctx().content_rect().height() - if editing { 98. } else { 126. }).max(180.);
     let tab_extra = if p.dark { 0. } else { 3. };
-    let height = (if form.expanded {
+    let height = (if form.window.expanded {
         available
     } else {
-        available.min(533.)
+        // The header, tabs, margins and footer occupy 103 pt in the
+        // regular window. A titleless sheet keeps the same field area.
+        available.min(form.window.requested.y - 103.)
     }) - tab_extra
         - if error.is_empty() { 0. } else { 44. };
+    // Framed areas end on the lower edge of the tree.
+    let bottom = height - 9.;
     let mut page = form.page;
-    let tree = vec2(210_f32.min(ui.available_width() * 0.35), height);
-    columns(ui, p, tree, &mut page, &pages, |ui, page| {
-        if page == Authentication {
-            return authentication::authentication(ui, p, draft, form);
-        }
-        let body = &mut controls::Sheet::new(
-            ui,
-            p,
+    // The tree takes a third of the window inside its left margin.
+    let tree = vec2(((ui.available_width() + 9.) / 3.).round(), height);
+    let mut fields_active = form.fields_active;
+    columns(
+        ui,
+        p,
+        tree,
+        &mut page,
+        Some(&mut fields_active),
+        &pages,
+        |ui, page| {
+            if page == Authentication {
+                return authentication::authentication(ui, p, draft, form, bottom);
+            }
+            let body = &mut controls::Sheet::new(
+                ui,
+                p,
+                match page {
+                    Ciphers | Exchange | Hashes | Identity => bottom.max(212.),
+                    Agent => bottom.max(250.),
+                    Modem | Connection if page == Modem || form.local() => bottom.max(330.),
+                    General => 404.,
+                    Window => 362.,
+                    Logging => 309.,
+                    Keyboard => 261.,
+                    _ => 246.,
+                },
+            );
+            // These tabs have no transport. Show their common property sheets
+            // against a throwaway default, so navigation cannot edit the SSH draft.
+            let mut sample;
+            let draft = if !form.remote() && !form.local() {
+                if page == Serial || (page == General && !defaults) {
+                    return general::preview(body, form.tab, page, focus);
+                }
+                if page != Modem {
+                    body.ui.visuals_mut().disabled_alpha = 1.;
+                    body.ui.disable();
+                }
+                sample = Server::default();
+                &mut sample
+            } else {
+                draft
+            };
+            let local = form.local();
+            let opts = if local {
+                &mut form.local_options
+            } else {
+                &mut draft.options.terminal
+            };
             match page {
-                Ciphers | Exchange | Hashes | Identity => (height - 9.).max(212.),
-                Agent | Modem => 524.,
-                Connection if form.local() => 524.,
-                General => 404.,
-                Window => 362.,
-                Logging => 309.,
-                Keyboard => 261.,
-                _ => 246.,
-            },
-        );
-        // These tabs have no transport. Show their common property sheets
-        // against a throwaway default, so navigation cannot edit the SSH draft.
-        let mut sample;
-        let draft = if !form.remote() && !form.local() {
-            if matches!(page, General | Serial) {
-                return general::preview(body, form.tab, page);
+                General if defaults => general::defaults(body, form, draft, focus),
+                General => general::session(body, form, draft, focus),
+                Terminal => terminal::terminal(body),
+                Bell => terminal::bell(body, opts),
+                Mode => terminal::mode(body, opts),
+                Keyboard => terminal::keyboard(body, opts),
+                Security => terminal::security(body),
+                Logging => terminal::logging(body),
+                Window => terminal::window(body, opts, form.scrollback, form.cursor),
+                Selection => terminal::selection(body, opts),
+                Connection if local => general::process(body, form, defaults, bottom.max(330.)),
+                Connection => transport::connection(body, &mut draft.options),
+                Proxy => {
+                    let mut hosts = form.hosts.clone();
+                    hosts.retain(|host| *host != draft.host);
+                    transport::proxy(body, &mut draft.options.jump_host, &hosts, false);
+                }
+                Agent => transport::agent(body, form, &mut draft.options, bottom.max(250.)),
+                Ciphers | Exchange | Hashes | Identity => {
+                    let slot = match page {
+                        Ciphers => 0,
+                        Exchange => 1,
+                        Hashes => 2,
+                        _ => 3,
+                    };
+                    transport::order(body, page, &mut form.selected_algorithm[slot], height)
+                }
+                Sftp => transport::sftp(body, draft),
+                X11 => transport::x11(body),
+                Modem => transport::modem(body, &mut form.modem, bottom.max(330.)),
+                Transport => (),
+                _ => unreachable!(),
             }
-            if page != Modem {
-                body.ui.visuals_mut().disabled_alpha = 1.;
-                body.ui.disable();
-            }
-            sample = Server::default();
-            &mut sample
-        } else {
-            draft
-        };
-        let local = form.local();
-        let opts = if local {
-            &mut form.local_options
-        } else {
-            &mut draft.options.terminal
-        };
-        match page {
-            General if defaults => general::defaults(body, form, draft, focus),
-            General => general::session(body, form, draft, focus),
-            Terminal => terminal::terminal(body),
-            Bell => terminal::bell(body, opts),
-            Mode => terminal::mode(body, opts),
-            Keyboard => terminal::keyboard(body, opts),
-            Security => terminal::security(body),
-            Logging => terminal::logging(body),
-            Window => terminal::window(body, opts, form.scrollback, form.cursor),
-            Selection => terminal::selection(body, opts),
-            Connection if local => general::process(body, form, defaults),
-            Connection => transport::connection(body, &mut draft.options),
-            Proxy => transport::proxy(body, &mut draft.options.jump_host, false),
-            Agent => transport::agent(body, form, &mut draft.options),
-            Ciphers | Exchange | Hashes | Identity => {
-                let slot = match page {
-                    Ciphers => 0,
-                    Exchange => 1,
-                    Hashes => 2,
-                    _ => 3,
-                };
-                transport::order(body, page, &mut form.selected_algorithm[slot], height)
-            }
-            Sftp => transport::sftp(body, draft),
-            X11 => transport::x11(body),
-            Modem => transport::modem(body, &mut form.modem),
-            Transport => (),
-            _ => unreachable!(),
-        }
-    });
+        },
+    );
     form.page = page;
+    form.fields_active = fields_active;
     ui.add_space(9.);
 }

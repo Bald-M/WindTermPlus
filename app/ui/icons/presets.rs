@@ -1,10 +1,13 @@
-//! Compact vector marks for the last two rows of the session icon picker.
+//! Small, transparent preset glyphs. Use the native strike on a matching
+//! pixel grid and the scalable outlines for other zoom factors.
 use crate::ui::{
     theme::hex,
-    widgets::{shell_icon, text},
+    widgets::{shell_outline, text},
 };
 use ab_glyph_rasterizer::{Rasterizer, point};
-use eframe::egui::{Align2, Color32, ColorImage, Id, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, Id, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2,
+};
 use std::f32::consts::TAU;
 
 pub(super) const NAMES: [&str; 18] = [
@@ -27,6 +30,56 @@ pub(super) const NAMES: [&str; 18] = [
     "Terminal",
     "Window",
 ];
+
+const COLUMNS: usize = 6;
+const ROWS: usize = NAMES.len() / COLUMNS;
+
+fn atlas(side: usize) -> Option<ColorImage> {
+    let bytes: &[u8] = match side {
+        16 => include_bytes!("../../../assets/icons/presets-16.png"),
+        32 => include_bytes!("../../../assets/icons/presets-32.png"),
+        _ => return None,
+    };
+    super::sheet(bytes, [side * COLUMNS, side * ROWS])
+}
+
+pub(super) const POWERSHELL: usize = 12;
+pub(super) const GIT_BASH: usize = 15;
+pub(super) const LOGO: usize = 10;
+
+fn fitted(ui: &Ui, at: Pos2, index: usize) -> bool {
+    let side = match ui.ctx().pixels_per_point() {
+        1. => 16,
+        2. => 32,
+        _ => return false,
+    };
+    let key = Id::new(("preset-atlas", side));
+    let tex = ui
+        .data(|d| d.get_temp::<Option<egui::TextureHandle>>(key))
+        .unwrap_or_else(|| {
+            let texture = atlas(side).map(|sheet| {
+                ui.ctx()
+                    .load_texture("session presets", sheet, egui::TextureOptions::NEAREST)
+            });
+            ui.data_mut(|d| d.insert_temp(key, texture.clone()));
+            texture
+        });
+    let Some(tex) = tex else {
+        return false;
+    };
+    let size = vec2(1. / COLUMNS as f32, 1. / ROWS as f32);
+    let uv = pos2(
+        (index % COLUMNS) as f32 * size.x,
+        (index / COLUMNS) as f32 * size.y,
+    );
+    ui.painter().image(
+        tex.id(),
+        Rect::from_center_size(at, vec2(16., 16.)),
+        Rect::from_min_size(uv, size),
+        Color32::WHITE,
+    );
+    true
+}
 
 /// Rasterize one possibly concave outline around the center of a 24-point canvas.
 fn outline(vertices: &[(f32, f32)], side: usize) -> ColorImage {
@@ -57,6 +110,10 @@ fn ribbon(nodes: &[(f32, f32, f32)]) -> Vec<(f32, f32)> {
 }
 
 pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
+    // The sheets hold the original mark, so the own logo is always an outline.
+    if index != LOGO && fitted(ui, at, index) {
+        return;
+    }
     let p = ui.painter();
     let white = 0xfefefe;
     let black = 0x262f34;
@@ -499,7 +556,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 ],
             );
         }
-        10 => super::draw(ui, at, super::Symbol::Logo, hex(0xe62129)),
+        LOGO => super::draw(ui, at, super::Symbol::Logo, hex(0xe62129)),
         11 => {
             block(-7.5, -5., 15., 10., 0xb6b6b7);
             block(-6.6, -4.2, 13.1, 8.6, 0x474443);
@@ -515,7 +572,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
             }
             line(-0.3, -2., 1.1, 2., 0.8, white);
         }
-        12 => shell_icon(ui, at, "sh"),
+        POWERSHELL => shell_outline(ui, at, false),
         13 => {
             block(-7.5, -6., 15., 12., 0x232e3d);
             text(
@@ -582,7 +639,7 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
                 ],
             );
         }
-        15 => shell_icon(ui, at, "bash"),
+        GIT_BASH => shell_outline(ui, at, true),
         16 => {
             p.rect_filled(
                 Rect::from_center_size(at, vec2(13., 12.)),
@@ -617,5 +674,50 @@ pub(super) fn paint(ui: &Ui, at: Pos2, index: usize) {
             line(-7.5, 7.5, 7.5, 7.5, 1., 0x1bb91f);
         }
         _ => unreachable!("validated session icon"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile(sheet: &ColorImage, side: usize, i: usize) -> ColorImage {
+        sheet.region_by_pixels([(i % COLUMNS) * side, (i / COLUMNS) * side], [side, side])
+    }
+
+    #[test]
+    fn shell_edges_survive_the_selected_row_and_the_dark_panel() {
+        let sheet = atlas(32).unwrap();
+        let sh = tile(&sheet, 32, POWERSHELL);
+        let bash = tile(&sheet, 32, GIT_BASH);
+        assert_eq!(
+            Color32::from_gray(40).blend(sh[(8, 6)]),
+            Color32::from_rgb(29, 77, 115)
+        );
+        assert_eq!(
+            Color32::from_gray(28).blend(bash[(14, 6)]),
+            Color32::from_rgb(249, 125, 125)
+        );
+    }
+
+    #[test]
+    fn preset_strikes_have_transparent_corners_and_crisp_details() {
+        for side in [16, 32] {
+            let sheet = atlas(side).unwrap();
+            for (i, name) in NAMES.iter().enumerate() {
+                let glyph = tile(&sheet, side, i);
+                assert_eq!(glyph.size, [side, side]);
+                assert!(glyph.pixels.iter().any(|p| p.a() > 128), "{name}");
+                assert!(glyph.pixels.iter().any(|p| p.a() > 0 && p.a() < 255));
+                assert!(glyph[(0, 0)].a() < 255);
+            }
+        }
+        let window = tile(&atlas(16).unwrap(), 16, 0);
+        let edge = window[(6, 10)];
+        assert_eq!(
+            Color32::from_gray(51).blend(edge),
+            Color32::from_rgb(36, 91, 135)
+        );
+        assert_eq!(Color32::WHITE.blend(edge), Color32::from_rgb(114, 169, 213));
     }
 }

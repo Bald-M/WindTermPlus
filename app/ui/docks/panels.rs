@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::Console;
 
 impl TerminalApp {
     pub(super) fn explorer(
@@ -8,7 +9,7 @@ impl TerminalApp {
         filter: &str,
         pending: &mut Option<Command>,
     ) {
-        let lang = self.cfg.language;
+        ui.add_space(1.);
         for tab in self.desk.tabs.iter().filter(|t| t.group == Group::Main) {
             for id in tab.root.ids() {
                 let pane = &self.desk.panes[&id];
@@ -16,41 +17,38 @@ impl TerminalApp {
                 if !name.to_lowercase().contains(filter) {
                     continue;
                 }
-                let response = list_row(ui, p, &name, false);
+                let response = row_of(ui, p, &name, false, 22.);
                 let row = response.rect;
                 target_icon(ui, row.left_center() + vec2(20., 0.), &pane.target);
-                clipped(ui, row.with_min_x(row.left() + 34.), &name, 12., p.text);
+                clipped(
+                    ui,
+                    row.with_min_x(row.left() + 34.),
+                    &name,
+                    12.,
+                    p.alert(pane).unwrap_or(p.tree_ink()),
+                );
                 if response.clicked() {
                     *pending = Some(Command::Focus(id));
                 }
-                response.context_menu(|ui| {
-                    menu_items(
-                        ui,
-                        pending,
-                        &[
-                            (
-                                lang.pick("Duplicate Session", "复制会话"),
-                                Command::Duplicate(id),
-                            ),
-                            (
-                                lang.pick("Close Pane", "关闭窗格"),
-                                Command::Close(id, false),
-                            ),
-                        ],
-                    )
-                });
+                let menu = egui::Popup::context_menu(&response);
+                if let Some(command) = popup::show(menu, p, || self.view_menu(id, true, false)) {
+                    *pending = Some(command);
+                }
             }
         }
     }
 
+    /// Returns the width that the longest row needs.
     pub(super) fn sessions(
         &mut self,
         ui: &mut Ui,
         p: Palette,
         filter: &str,
         pending: &mut Option<Command>,
-    ) {
+    ) -> f32 {
         let lang = self.cfg.language;
+        let mut width = 0_f32;
+        let row_width = |ui: &Ui, left, label: &str| left + label_width(ui, label) + 10.;
         let active = self
             .desk
             .current(Group::Main)
@@ -79,42 +77,39 @@ impl TerminalApp {
                     closed = !closed;
                     ui.data_mut(|d| d.insert_temp(key, closed));
                 }
+                let menu = egui::Popup::context_menu(&folder);
+                if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
+                    *pending = Some(command);
+                }
                 let center = folder.rect.left_center();
                 let open = !closed || !filter.is_empty();
-                icons::triangle(
-                    ui,
-                    center + vec2(10., 0.),
-                    open,
-                    if p.dark {
-                        theme::hex(0x7f7f7f)
-                    } else {
-                        p.muted
-                    },
-                );
+                icons::disclosure(ui, center + vec2(10., 0.), open, false);
                 folder_icon(ui, center + vec2(28., 0.));
                 clipped(
                     ui,
                     folder.rect.with_min_x(center.x + 39.),
                     group,
                     12.,
-                    p.text,
+                    p.tree_ink(),
                 );
+                width = width.max(row_width(ui, 39., group));
                 if !open {
                     continue;
                 }
             }
             let indent = if grouped { 20. } else { 0. };
             for (index, server) in servers {
+                width = width.max(row_width(ui, 41. + indent, server.label()));
                 let target = Target::Remote(server.protocol, server.clone());
                 let response = list_row(ui, p, server.label(), active == Some(&target));
                 let row = response.rect;
-                target_icon(ui, row.left_center() + vec2(27. + indent, 0.), &target);
+                target_icon(ui, row.left_center() + vec2(28. + indent, 0.), &target);
                 clipped(
                     ui,
-                    row.with_min_x(row.left() + 41. + indent),
+                    row.with_min_x(row.left() + 39. + indent),
                     server.label(),
                     12.,
-                    p.text,
+                    p.tree_ink(),
                 );
                 if response.clicked() {
                     *pending = Some(Command::Saved(index, server.protocol));
@@ -131,34 +126,30 @@ impl TerminalApp {
         let group_match = matches(group_name);
         let shells = &self.docks.shells;
         if !group_match && !shells.iter().any(|s| matches(&s.label())) {
-            return;
+            return width;
         }
         let folder = list_row(ui, p, group_name, false);
         if folder.clicked() {
             self.docks.shells_open ^= true;
         }
+        let menu = egui::Popup::context_menu(&folder);
+        if let Some(command) = popup::show(menu, p, || self.shell_rows(None)) {
+            *pending = Some(command);
+        }
         let open = self.docks.shells_open || !filter.is_empty();
         let center = folder.rect.left_center();
-        icons::triangle(
-            ui,
-            center + vec2(10., 0.),
-            open,
-            if p.dark {
-                theme::hex(0x7f7f7f)
-            } else {
-                p.muted
-            },
-        );
+        icons::disclosure(ui, center + vec2(10., 0.), open, false);
         folder_icon(ui, center + vec2(28., 0.));
         clipped(
             ui,
             folder.rect.with_min_x(center.x + 39.),
             group_name,
             12.,
-            p.text,
+            p.tree_ink(),
         );
+        width = width.max(row_width(ui, 39., group_name));
         if !open {
-            return;
+            return width;
         }
         for &shell in shells {
             let name = shell.label();
@@ -169,20 +160,42 @@ impl TerminalApp {
             let item = list_row(ui, p, &name, selected);
             let row = item.rect;
             shell_icon(ui, row.left_center() + vec2(48., 0.), &name);
-            clipped(ui, row.with_min_x(row.left() + 59.), &name, 12., p.text);
+            clipped(
+                ui,
+                row.with_min_x(row.left() + 59.),
+                &name,
+                12.,
+                p.tree_ink(),
+            );
+            width = width.max(row_width(ui, 59., &name));
             if double_click(&item, &name) {
                 *pending = Some(Command::NewShell(shell));
             }
+            let menu = egui::Popup::context_menu(&item);
+            if let Some(command) = popup::show(menu, p, || self.shell_rows(Some(shell))) {
+                *pending = Some(command);
+            }
             item.on_hover_text(lang.pick("Double-click to open a local shell", "双击打开本地会话"));
         }
+        width
     }
 
-    pub(super) fn history(&self, ui: &mut Ui, p: Palette, filter: &str) {
-        let Some(session) = self
-            .desk
-            .current(Group::Main)
-            .and_then(|tab| self.desk.panes[&tab.active].session.as_ref().ok())
-        else {
+    pub(super) fn history(&mut self, ui: &mut Ui, p: Palette, filter: &str) {
+        #[derive(Clone, Copy)]
+        enum Action {
+            Goto,
+            Copy,
+            Insert,
+            Execute,
+        }
+        let lang = self.cfg.language;
+        let mut chosen = None;
+        let Some((id, session)) = self.desk.current(Group::Main).and_then(|tab| {
+            Some((
+                tab.active,
+                self.desk.panes[&tab.active].session.as_ref().ok()?,
+            ))
+        }) else {
             return;
         };
         for (line, command) in session.commands() {
@@ -191,16 +204,90 @@ impl TerminalApp {
             }
             let item = list_row(ui, p, &command, command == "...");
             let row = item.rect;
-            ui.painter().circle_filled(
-                row.left_center() + vec2(14., 0.),
-                2.5,
-                theme::hex(0x6495ed),
+            icons::history_dot(ui, row.left_center() + vec2(14., 0.));
+            clipped(
+                ui,
+                row.with_min_x(row.left() + 25.),
+                &command,
+                12.,
+                p.tree_ink(),
             );
-            clipped(ui, row.with_min_x(row.left() + 26.), &command, 12., p.text);
             if item.clicked() {
                 session.scroll_to(line);
             }
+            // The last row stands for the line being edited.
+            // A long command is cut off.
+            let real = command != "..." && command.len() < 1024;
+            let rows = || {
+                let one = |action| real.then_some(action);
+                vec![
+                    popup::item(lang.pick("&Goto Symbol", "转到符号"), "", Action::Goto)
+                        .room("Meta+G")
+                        .into(),
+                    popup::item(lang.pick("&Preview Symbol", "预览符号"), "Meta+P", None).into(),
+                    popup::Row::Rule,
+                    popup::item(lang.pick("&Copy", "复制"), "", one(Action::Copy))
+                        .icon()
+                        .into(),
+                    popup::item(
+                        lang.pick("Copy To &Terminal", "复制到终端"),
+                        "",
+                        one(Action::Insert),
+                    )
+                    .into(),
+                    popup::Row::Rule,
+                    popup::item(lang.pick("&Copy Output", "复制输出"), "Meta+Shift+C", None).into(),
+                    popup::Row::Rule,
+                    popup::item(lang.pick("&Execute", "执行"), "", one(Action::Execute)).into(),
+                    popup::item(
+                        lang.pick("&Repeatedly Execute", "重复执行"),
+                        "Shift+Return",
+                        None,
+                    )
+                    .into(),
+                ]
+            };
+            let popup = egui::Popup::context_menu(&item);
+            if let Some(action) = popup::show(popup, p, rows) {
+                chosen = Some((action, line, command.clone()));
+            }
             item.on_hover_text(command);
+        }
+        let Some((action, line, command)) = chosen else {
+            return;
+        };
+        match action {
+            Action::Goto => session.scroll_to(line),
+            Action::Copy => ui.ctx().copy_text(command),
+            Action::Insert => {
+                self.run(ui.ctx(), Command::Focus(id));
+                self.paste(command);
+            }
+            Action::Execute => {
+                self.run(ui.ctx(), Command::Focus(id));
+                let Ok(session) = &self.desk.panes[&id].session else {
+                    return;
+                };
+                match session.console() {
+                    _ if self.sender.running() => self.notify(
+                        lang.pick("Wait until the Sender has finished", "请等待批量发送结束"),
+                    ),
+                    Console::Line(line) if line.text.is_empty() && line.confirmed => {
+                        if !session.send_command(&command) {
+                            self.notify(lang.pick("Session disconnected.", "会话已断开"));
+                        }
+                    }
+                    // Nothing tells whether a shell waits for a command.
+                    Console::Line(line) if line.text.is_empty() => {
+                        self.edit_command(ui.ctx(), Some(&command));
+                    }
+                    Console::Unknown => self.edit_command(ui.ctx(), Some(&command)),
+                    _ => self.notify(lang.pick(
+                        "The terminal is not at an empty prompt",
+                        "终端当前不在空的命令提示符处",
+                    )),
+                }
+            }
         }
     }
 }

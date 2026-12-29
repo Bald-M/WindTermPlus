@@ -325,7 +325,7 @@ impl TerminalApp {
             .show(editor, |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 ui.horizontal_top(|ui| {
-                    let font = egui::FontId::monospace(13.);
+                    let font = egui::FontId::new(13., super::theme::terminal_family());
                     let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
                     let lines = 1 + self.sender.text.matches('\n').count();
                     let (r, _) = ui.allocate_exact_size(

@@ -2,13 +2,14 @@ mod history;
 mod popups;
 
 use super::{widgets::*, *};
+use crate::language::UiError;
 use egui::{
     FontId, Id, KeyboardShortcut, Modifiers, Rect, ScrollArea, TextEdit, Ui,
     text::{CCursor, CCursorRange},
     vec2,
 };
-use history::History;
 pub(super) use history::Scope;
+use history::{History, Limits};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -19,6 +20,9 @@ pub(super) struct Bar {
     query: String,
     pub switch: Option<Command>,
 }
+
+/// The history to use from now on, if it changes at all.
+pub(super) struct PreparedHistory(Option<Option<History>>);
 
 #[derive(Default)]
 struct Draft {
@@ -90,6 +94,14 @@ impl Bar {
                     }
                 )
             });
+        }
+    }
+
+    /// Switch between the history of this window and the saved one.
+    fn store(&mut self, saved: Option<History>) {
+        self.saved = saved;
+        for draft in self.drafts.values_mut() {
+            draft.recall = None;
         }
     }
 
@@ -288,10 +300,59 @@ impl Draft {
 }
 
 impl TerminalApp {
+    fn open_history(&self) -> Result<History, UiError> {
+        History::open(self.path.as_deref())
+    }
+
+    /// Open the saved history before settings that depend on it are written. The
+    /// result is passed to `switch_history` once they are.
+    pub(super) fn prepare_history(&self, next: &Settings) -> Result<PreparedHistory, UiError> {
+        if next.save_command_history == self.cfg.save_command_history {
+            return Ok(PreparedHistory(None));
+        }
+        let saved = next
+            .save_command_history
+            .then(|| self.open_history())
+            .transpose()?;
+        Ok(PreparedHistory(Some(saved)))
+    }
+
+    pub(super) fn switch_history(&mut self, prepared: PreparedHistory, next: &Settings) {
+        if let Some(saved) = prepared.0 {
+            self.command_bar.store(saved);
+        }
+        self.trim_history((&next.interface).into());
+    }
+
+    fn trim_history(&mut self, limits: Limits) {
+        if let Err(e) = self.command_bar.history().trim(limits) {
+            self.notify(e.text(self.cfg.language));
+        }
+    }
+
+    /// Whether any command is saved on this computer.
+    pub(super) fn saved_commands(&self) -> bool {
+        match &self.command_bar.saved {
+            Some(history) => !history.is_empty(),
+            // Commands stay in the file when saving is turned off.
+            None => self.path.as_deref().is_some_and(History::exists),
+        }
+    }
+
+    pub(super) fn clear_saved_commands(&mut self) -> Result<(), UiError> {
+        match &mut self.command_bar.saved {
+            Some(history) => history.clear(),
+            None => self.open_history()?.clear(),
+        }
+    }
+
     pub(super) fn load_command_history(&mut self) {
         if self.cfg.save_command_history {
-            match History::open(self.path.as_deref()) {
-                Ok(history) => self.command_bar.saved = Some(history),
+            match self.open_history() {
+                Ok(history) => {
+                    self.command_bar.saved = Some(history);
+                    self.trim_history((&self.cfg.interface).into());
+                }
                 Err(e) => {
                     self.cfg.save_command_history = false;
                     let lang = self.cfg.language;
@@ -381,10 +442,11 @@ impl TerminalApp {
             ));
         }
         if !self.cfg.private_commands
-            && let Err(e) = self
-                .command_bar
-                .history()
-                .record(Scope::from(&pane.target), text.into())
+            && let Err(e) = self.command_bar.history().record(
+                Scope::from(&pane.target),
+                text.into(),
+                (&self.cfg.interface).into(),
+            )
         {
             self.notify(e.text(self.cfg.language));
         }

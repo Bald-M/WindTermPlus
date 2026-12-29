@@ -15,5 +15,8 @@ pub use ai::{AiSettings, Service};
 pub use connection::{
     KeyAction, Protocol, Server, SessionIcon, SessionOptions, Shell, TerminalOptions,
 };
-pub use settings::{Cursor, Interface, SessionDefaults, Settings, TabAction, TabNumbers, Theme};
+pub use settings::{
+    Cursor, Elide, Interface, MarkerStyle, NextTab, RightClick, SearchEngine, SessionDefaults,
+    Settings, TabAction, TabNumbers, Theme, Unknown,
+};
 pub use ui::TerminalApp;

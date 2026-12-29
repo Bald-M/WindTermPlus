@@ -7,8 +7,52 @@ use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
 };
 
+/// The bundled Roboto Mono face has two slightly wider ASCII glyphs.
+/// Quantize each advance to the 26.6 layout grid before positioning a run.
+pub(super) const fn glyph_advance(ch: char, size: f32) -> f32 {
+    let units = if matches!(ch, '-' | 'f') {
+        1230.
+    } else {
+        1229.
+    };
+    advance(units, size)
+}
+
+pub(super) const fn advance(units: f32, size: f32) -> f32 {
+    (size * units * 64. / 2048.) as u32 as f32 / 64.
+}
+
+/// The original face spans 2701 of 2048 units from ascent to descent.
+#[cfg(target_os = "macos")]
+pub(super) fn line_height(size: f32) -> f32 {
+    (size * 2701. / 2048.).ceil()
+}
+
+pub(super) const UI_ADVANCE: f32 = glyph_advance('M', 12.);
+
+pub(super) fn ui_width(label: &str) -> f32 {
+    label.chars().map(|ch| glyph_advance(ch, 12.)).sum()
+}
+
+pub(super) const ONE_KEY_INK: Color32 = hex(0xff8c00);
+
 pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// Qt's eight-bit coverage multiplication. Its two shifts round a few
+/// products differently from the GPU blend unit's division by 255.
+pub(super) fn attenuate(value: u8, coverage: u8) -> u8 {
+    let product = u32::from(value) * u32::from(coverage);
+    ((product + (product >> 8) + 128) >> 8) as u8
+}
+
+/// Extra brightness contributed by an 8-bit GPU blend over a gray surface.
+#[cfg(target_os = "macos")]
+pub(super) fn blend_excess(bg: Color32, alpha: u8) -> u8 {
+    let uncovered = 255 - alpha;
+    let gpu = bg.gamma_multiply_u8(uncovered).r();
+    gpu.saturating_sub(attenuate(bg.r(), uncovered))
 }
 
 #[derive(Clone, Copy)]
@@ -91,8 +135,46 @@ impl Palette {
         }
     }
 
+    /// The border of a focused field.
+    pub fn focus(self) -> Color32 {
+        if self.dark {
+            self.accent
+        } else {
+            hex(0x1e90ff)
+        }
+    }
+
+    pub fn tool_ink(self) -> Color32 {
+        if self.dark {
+            self.muted
+        } else {
+            Color32::BLACK
+        }
+    }
+
     pub fn tab(self) -> Color32 {
         if self.dark { self.panel } else { hex(0xf5f5f5) }
+    }
+
+    pub fn tree_ink(self) -> Color32 {
+        if self.dark { self.text } else { hex(0x444444) }
+    }
+
+    /// The name of a session that has ended or has news, if either.
+    pub fn alert(self, pane: &crate::workspace::Pane) -> Option<Color32> {
+        if !pane.live() {
+            Some(hex(0xff0000))
+        } else {
+            pane.unread.then(|| hex(0x1e90ff))
+        }
+    }
+
+    pub fn focused_selection(self) -> Color32 {
+        if self.dark {
+            self.inactive_tab
+        } else {
+            self.line
+        }
     }
 
     pub fn ansi(self, index: usize) -> Color32 {
@@ -152,6 +234,11 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
         Theme::Light | Theme::BlackAndWhite => egui::ThemePreference::Light,
         Theme::System => egui::ThemePreference::System,
     });
+}
+
+/// Roboto Mono as WindTerm's terminal draws it.
+pub(super) fn terminal_family() -> FontFamily {
+    FontFamily::Name("terminal".into())
 }
 
 pub fn setup(ctx: &egui::Context, theme: Theme) {
@@ -228,13 +315,21 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         "Roboto Mono".into(),
         FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf")).into(),
     );
+    fonts.font_data.insert(
+        "Fira Code".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/FiraCode-Symbols.ttf")).into(),
+    );
     for family in [Monospace, Proportional] {
-        fonts
-            .families
-            .entry(family)
-            .or_default()
-            .insert(0, "Roboto Mono".into());
+        let names = fonts.families.entry(family).or_default();
+        names.splice(0..0, ["Roboto Mono".into(), "Fira Code".into()]);
     }
+    fonts.font_data.insert(
+        "Roboto Mono Terminal".into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Terminal.ttf")).into(),
+    );
+    let mut terminal = fonts.families[&Monospace].clone();
+    terminal[0] = "Roboto Mono Terminal".into();
+    fonts.families.insert(terminal_family(), terminal);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -335,7 +430,43 @@ mod tests {
 
 #[cfg(all(test, target_os = "macos"))]
 #[test]
-fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
+fn small_differences_in_advance_can_move_the_next_glyph_across_a_pixel() {
+    use egui::{Align2, RawInput, Shape, pos2};
+    for scale in [1., 2.] {
+        let ctx = egui::Context::default();
+        setup(&ctx, Theme::Dark);
+        let mut raw = RawInput::default();
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let output = ctx.run(raw, |ctx| {
+            for label in ["f-f-xA", "xxxxxA"] {
+                ctx.debug_painter().text(
+                    pos2(33., 46.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(12.),
+                    hex(0xbbbbbb),
+                );
+            }
+        });
+        let starts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.vertices.len() == 24 => Some(m.vertices[20].pos.x),
+                _ => None,
+            })
+            .collect();
+        // The cell begins two points before the glyph's origin.
+        assert_eq!(starts, [33. + 36. - 2., 33. + 36. - 2. - 1. / scale]);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn native_text_uses_half_pixel_phases_and_shapes_marks() {
     use egui::{Align2, RawInput, Shape, pos2};
     let ctx = egui::Context::default();
     setup(&ctx, Theme::Dark);
@@ -346,9 +477,15 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
         .native_pixels_per_point = Some(2.);
     let output = ctx.run(raw, |ctx| {
         let paint = ctx.debug_painter();
-        for (n, label) in ["Session", "https://exam…", "中文", "Cafe\u{0301}"]
-            .into_iter()
-            .enumerate()
+        for (n, label) in [
+            "Session",
+            "https://exam…",
+            "-rw-r-----",
+            "中文",
+            "Cafe\u{0301}",
+        ]
+        .into_iter()
+        .enumerate()
         {
             paint.text(
                 pos2(33., 46. + n as f32 * 24.),
@@ -367,8 +504,44 @@ fn native_text_uses_half_pixel_phases_but_keeps_complex_text_in_egui() {
     let x = |n: usize| (session.vertices[n * 4].pos.x - session.vertices[0].pos.x) * 2.;
     assert_eq!([x(1), x(2), x(3), x(4)], [14., 28., 43., 57.]);
     assert_ne!(session.vertices[2 * 4].uv, session.vertices[3 * 4].uv);
-    assert!(matches!(shapes.next(), Some(Shape::Mesh(m)) if m.vertices.len() == 13 * 4));
-    for label in ["中文", "Cafe\u{0301}"] {
-        assert!(matches!(shapes.next(),Some(Shape::Text(t)) if t.galley.text()==label));
-    }
+    let mut meshes = |count: usize| {
+        let Some(Shape::Vec(parts)) = shapes.next() else {
+            panic!("expected prepared glyphs and a ligature")
+        };
+        let [Shape::Mesh(plain), Shape::Mesh(joined)] = parts.as_slice() else {
+            panic!("expected two meshes")
+        };
+        assert_eq!(
+            [plain.vertices.len(), joined.vertices.len()],
+            [count * 4, 4]
+        );
+        plain.clone()
+    };
+    // The slashes of the 13-character URL are one glyph on the other page.
+    // The first character of the host still starts eight advances in.
+    let url = meshes(11);
+    assert_eq!(
+        url.vertices[6 * 4].pos.x - url.vertices[0].pos.x,
+        8. * UI_ADVANCE
+    );
+    // Five trailing dashes make a triple and a pair, which substitutes first.
+    let Some(Shape::Vec(mode)) = shapes.next() else {
+        panic!("expected native mode glyphs")
+    };
+    assert!(matches!(&mode[1], Shape::Mesh(m) if m.vertices.len() == 2 * 4));
+    let Some(Shape::Mesh(chinese)) = shapes.next() else {
+        panic!("expected native Chinese glyphs")
+    };
+    assert_eq!(chinese.vertices.len(), 2 * 4);
+    // The mark joins the letter before it: three prepared glyphs and "é".
+    let Some(Shape::Vec(accent)) = shapes.next() else {
+        panic!("expected a composed letter")
+    };
+    let counts = [3, 1].map(|n| n * 4);
+    assert!(
+        accent
+            .iter()
+            .zip(counts)
+            .all(|(shape, count)| matches!(shape, Shape::Mesh(m) if m.vertices.len() == count))
+    );
 }

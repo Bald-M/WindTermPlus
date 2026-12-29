@@ -9,9 +9,11 @@ mod docks;
 mod files;
 mod focus;
 mod icons;
+mod line_edit;
 #[cfg(target_os = "macos")]
 mod menu;
 mod panes;
+mod popup;
 mod resources;
 mod screen;
 mod sender;
@@ -29,7 +31,7 @@ use crate::{
     workspace::{Group, Pane, Workspace, local},
 };
 use alacritty_terminal::{grid::Scroll, term::TermMode};
-use command::Command;
+use command::{Command, Others};
 use eframe::egui::{self, Context, Event, ImeEvent, Key, ViewportCommand};
 use std::{
     path::PathBuf,
@@ -56,8 +58,9 @@ enum Dialog {
         focus: bool,
     },
     Preferences {
-        draft: Settings,
+        draft: Box<Settings>,
         page: dialogs::Page,
+        window: dialogs::PanelSize,
         error: String,
         assistant: Box<dialogs::AssistantForm>,
     },
@@ -82,6 +85,7 @@ enum Dialog {
     },
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
+    CloseTabs(Vec<u64>),
     Disconnect(u64),
     Focus(focus::Profile),
     Help,
@@ -121,10 +125,16 @@ pub struct TerminalApp {
     notice: Option<(String, Instant)>,
     preedit: String,
     blink_start: Instant,
+    /// The pointer stays hidden from the last key until it moves.
+    typing: bool,
     last_focus: Option<u64>,
+    /// The sessions closed last, newest first. They are not saved.
+    recent: Vec<Target>,
     click_input: Vec<(egui::Pos2, Event)>,
     title: String,
     reveal_tab: bool,
+    on_top: bool,
+    enter_down: bool,
     quitting: bool,
     #[cfg(target_os = "macos")]
     menu: Option<menu::Native>,
@@ -190,13 +200,21 @@ impl TerminalApp {
         #[cfg(target_os = "macos")]
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = cfg.font_size);
         let mut desk = Workspace::default();
+        desk.next_tab = cfg.interface.next_tab;
         desk.integration = path
             .as_ref()
             .map(|path| path.with_file_name("shell-integration"));
         let mut files = files::Files::default();
         files.set_hidden(ctx, cfg.interface.hidden_files);
         desk.open_in(local(&cfg, cfg.shell), &cfg, ctx, None, Group::Shell);
-        if cfg.interface.startup_shell {
+        // Only local shells are restored, for the same reason as below.
+        if cfg.interface.restore_shells {
+            for &shell in &cfg.interface.last_shells {
+                if shell == Shell::Login || Shell::installed().any(|s| s == shell) {
+                    desk.open(local(&cfg, shell), &cfg, ctx, None);
+                }
+            }
+        } else if cfg.interface.startup_shell {
             // Only local shell variants are accepted. Restoring a preference must
             // never implicitly initiate an SSH/SFTP connection.
             for (slot, shell) in cfg.interface.startup_sessions.iter().enumerate() {
@@ -221,10 +239,14 @@ impl TerminalApp {
             notice: None,
             preedit: String::new(),
             blink_start: Instant::now(),
+            typing: false,
             last_focus: None,
+            recent: Vec::new(),
             click_input: Vec::new(),
             title: String::new(),
             reveal_tab: true,
+            on_top: false,
+            enter_down: false,
             quitting: false,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -242,10 +264,31 @@ impl TerminalApp {
         self.notice = Some((message.into(), Instant::now()));
     }
 
+    /// The theme on screen. An open Preferences window previews its choice.
+    fn theme(&self) -> crate::Theme {
+        match &self.dialog {
+            Some(Dialog::Preferences { draft, .. }) => draft.theme,
+            _ => self.cfg.theme,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn opacity(&self) -> f32 {
+        match &self.dialog {
+            Some(Dialog::Preferences { draft, .. }) => draft.interface.opacity,
+            _ => self.cfg.interface.opacity,
+        }
+    }
+
     fn save(&mut self, ctx: &Context, next: Settings) -> Result<(), String> {
         let lang = next.language;
+        let history = self.prepare_history(&next).map_err(|e| e.text(lang))?;
+        let mut next = next;
         if let Some(path) = &self.path {
-            next.save(path)?;
+            // Another window may have changed the sessions since.
+            next = next
+                .save_changes(path, &self.cfg)
+                .map_err(|e| e.text(lang))?;
         } else {
             self.notify(lang.pick(
                 "Changes apply to this window only.",
@@ -265,9 +308,9 @@ impl TerminalApp {
         if self.cfg.interface.hidden_files != next.interface.hidden_files {
             self.files.set_hidden(ctx, next.interface.hidden_files);
         }
-        if self.cfg.theme != next.theme {
-            theme::apply(ctx, next.theme);
-        }
+        self.switch_history(history, &next);
+        self.desk.next_tab = next.interface.next_tab;
+        theme::apply(ctx, next.theme);
         if (self.cfg.scrollback, self.cfg.cursor, self.cfg.blink)
             != (next.scrollback, next.cursor, next.blink)
         {
@@ -287,12 +330,24 @@ impl TerminalApp {
     }
 
     fn open(&mut self, ctx: &Context, target: Target, axis: Option<Axis>) {
+        let url = target.url();
+        self.recent.retain(|other| other.url() != url);
         self.desk.open(target, &self.cfg, ctx, axis);
         self.reveal_active();
         self.find = None;
     }
 
     fn close(&mut self, ctx: &Context, id: u64, whole: bool) {
+        let closed = match self.desk.tab_of(id) {
+            Some(tab) if whole => tab.root.ids(),
+            _ => vec![id],
+        };
+        for pane in closed.iter().filter_map(|id| self.desk.panes.get(id)) {
+            let target = pane.target.clone();
+            self.recent.retain(|other| other.url() != target.url());
+            self.recent.insert(0, target);
+        }
+        self.recent.truncate(10);
         self.desk.close(id, whole);
         self.command_bar.retain_panes(ctx, &self.desk);
         if self.desk.active_id().is_none() {
@@ -330,6 +385,7 @@ impl TerminalApp {
         {
             session.input(bytes);
             self.blink_start = Instant::now();
+            self.typing = true;
         }
     }
 
@@ -337,7 +393,7 @@ impl TerminalApp {
         if let Some(id) = self.desk.active_id()
             && self.desk.panes[&id].live()
         {
-            if command::review_paste(&text) {
+            if self.reviews_paste(&text) {
                 self.dialog = Some(Dialog::Paste {
                     id,
                     text,
@@ -347,6 +403,20 @@ impl TerminalApp {
                 session.paste(&text);
             }
         }
+    }
+
+    /// Large or multi-line text is shown first, unless Preferences turn that off for
+    /// the screen in use. A very large paste is always shown.
+    fn reviews_paste(&self, text: &str) -> bool {
+        let alternate = self
+            .active()
+            .is_some_and(|s| s.mode().contains(TermMode::ALT_SCREEN));
+        let wanted = if alternate {
+            self.cfg.interface.confirm_paste_alternate
+        } else {
+            self.cfg.interface.confirm_paste
+        };
+        command::review_paste(text) && (wanted || text.len() > command::LARGE_PASTE)
     }
 
     fn insert_paths(&mut self, paths: Vec<PathBuf>) {
@@ -445,7 +515,8 @@ impl TerminalApp {
         self.type_key(key, egui::Modifiers::CTRL, vec![byte]);
     }
 
-    // The native macOS menu serves these shortcuts even while an editor has focus.
+    /// Shortcuts that work while an editor has the focus. The native macOS menu
+    /// serves most of them itself.
     fn editor_shortcuts(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         use Command::*;
         raw.events.retain(|event| {
@@ -466,6 +537,15 @@ impl TerminalApp {
                     | FocusCommandBar,
                 ) => true,
                 Some(Find) if self.find.is_some() => true,
+                Some(command)
+                    if cfg!(target_os = "macos")
+                        && !matches!(
+                            command,
+                            Recent(_) | NewWindow | FindSelection(_) | FindNext(_)
+                        ) =>
+                {
+                    true
+                }
                 Some(command) => {
                     if self.dialog.is_none() {
                         self.run(ctx, command);
@@ -492,10 +572,22 @@ impl TerminalApp {
     }
 
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        // egui never sees the keys that go to the terminal.
+        let held = self.enter_down;
+        for event in &raw.events {
+            if let Event::Key {
+                key: Key::Enter,
+                pressed,
+                ..
+            } = event
+            {
+                self.enter_down = *pressed;
+            }
+        }
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        if !cfg!(target_os = "macos") && (self.find.is_some() || Self::editing(ctx)) {
+        if self.find.is_some() || Self::editing(ctx) {
             self.editor_shortcuts(ctx, raw);
             if self.dialog.is_some() {
                 return;
@@ -586,10 +678,24 @@ impl TerminalApp {
                         modifiers,
                         ..
                     } => {
-                        if let Some(command) = command::shortcut(*key, *modifiers) {
+                        // Without a selection Shift+Delete is a terminal key.
+                        let command = command::shortcut(*key, *modifiers)
+                            .filter(|_| *key != Key::Delete || self.selected_text().is_some());
+                        if let Some(command) = command {
                             self.run(ctx, command);
                             consume = self.dialog.is_some() || self.find.is_some();
                             local_edit = command == Command::FocusCommandBar;
+                        } else if *key == Key::Enter
+                            && modifiers.is_none()
+                            && let Some(id) = self.desk.active_id()
+                            && !self.desk.panes[&id].live()
+                        {
+                            // Holding the key that ended the session must
+                            // not start it again.
+                            if held {
+                                return false;
+                            }
+                            self.run(ctx, Command::Reconnect(id));
                         } else if self.assistant_key(ctx, *key, *modifiers) {
                             local_edit = true;
                         } else if self.preedit.is_empty() && self.suggestion_key(*key, *modifiers) {
@@ -632,6 +738,13 @@ impl TerminalApp {
                             && !insert_pressed() =>
                     {
                         self.control_copy(ctx, *event == Event::Cut)
+                    }
+                    // The shortcut to paste the selection arrives as a cut too.
+                    Event::Cut
+                        if mods.shift && (cfg!(target_os = "macos") || mods.ctrl && mods.alt) =>
+                    {
+                        self.run(ctx, Command::PasteSelection);
+                        consume = self.dialog.is_some();
                     }
                     Event::Copy | Event::Cut => self.run(ctx, Command::Copy),
                     Event::Paste(text) => {
@@ -776,15 +889,25 @@ impl eframe::App for TerminalApp {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.run(ctx, Command::Quit);
         }
+        if ctx.input(|i| i.pointer.is_moving() || i.pointer.any_down()) {
+            self.typing = false;
+        }
+        theme::apply(ctx, self.theme());
+        #[cfg(target_os = "macos")]
+        let opacity = self.opacity();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &mut self.menu {
-            menu.sync_opacity(self.cfg.interface.opacity);
+            menu.sync_opacity(opacity);
         }
         let p = Palette::new(ctx.style().visuals.dark_mode);
-        let terminal = p.terminal(self.cfg.theme);
-        for pane in self.desk.panes.values_mut() {
+        let terminal = p.terminal(self.theme());
+        let active = self.desk.active_id();
+        for (&id, pane) in &mut self.desk.panes {
             if let Ok(s) = &mut pane.session {
                 s.poll(|n| terminal.rgb(n));
+                // The first prompt of a new session is not news.
+                let news = s.take_output() && s.started.elapsed().as_secs() >= 2;
+                pane.unread = active != Some(id) && (pane.unread || news);
             }
         }
         self.update_focus(ctx);

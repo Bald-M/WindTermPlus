@@ -19,6 +19,8 @@ pub struct Server {
     pub group: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(flatten)]
+    pub other: crate::settings::Unknown,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +48,25 @@ impl Server {
         }
     }
 
+    /// The address without credentials.
+    pub fn url(&self, protocol: Protocol) -> String {
+        let mut url = format!("{}://", protocol.label().to_ascii_lowercase());
+        if !self.user.is_empty() {
+            url.push_str(&self.user);
+            url.push('@');
+        }
+        if self.host.contains(':') {
+            url.push_str(&format!("[{}]", self.host));
+        } else {
+            url.push_str(&self.host);
+        }
+        if !self.port.is_empty() {
+            url.push(':');
+            url.push_str(&self.port);
+        }
+        url
+    }
+
     pub fn trimmed(&self) -> Self {
         Self {
             protocol: self.protocol,
@@ -57,6 +78,7 @@ impl Server {
             options: self.options.clone(),
             group: self.group.trim().into(),
             description: self.description.trim().into(),
+            other: self.other.clone(),
         }
     }
 
@@ -154,7 +176,9 @@ pub fn home() -> PathBuf {
 
 pub fn expand_home(value: &str) -> PathBuf {
     match value {
-        "~" | "" => home(),
+        "~" | "" | "${HomeDir}" => home(),
+        // The spelling WindTerm shows for the same directory.
+        s if s.starts_with("${HomeDir}/") => home().join(&s[11..]),
         s if s.starts_with("~/") || (cfg!(windows) && s.starts_with("~\\")) => home().join(&s[2..]),
         _ => PathBuf::from(value),
     }
@@ -271,7 +295,7 @@ impl Shell {
             .map_or("shell".into(), |name| name.to_string_lossy().into_owned())
     }
 
-    fn args(self) -> Vec<String> {
+    pub(crate) fn args(self) -> Vec<String> {
         if cfg!(windows)
             && matches!(
                 self,
@@ -339,6 +363,22 @@ impl Target {
         }
     }
 
+    /// The address, and the program of a local session.
+    pub fn location(&self) -> String {
+        match self {
+            Self::Local(shell, ..) => format!("{} - {}", self.url(), shell.path()),
+            Self::Remote(..) => self.url(),
+        }
+    }
+
+    /// The address shown in the address bar, without credentials.
+    pub fn url(&self) -> String {
+        match self {
+            Self::Local(shell, ..) => format!("shell://shell sessions/{}", shell.label()),
+            Self::Remote(protocol, server) => server.url(*protocol),
+        }
+    }
+
     pub fn name(&self) -> String {
         match self {
             Self::Local(shell, ..) => shell.label(),
@@ -393,6 +433,28 @@ mod tests {
             port: "2222".into(),
             ..Server::default()
         }
+    }
+
+    #[test]
+    fn the_home_directory_has_several_spellings() {
+        for value in ["", "~", "${HomeDir}"] {
+            assert_eq!(expand_home(value), home());
+        }
+        for value in ["~/work", "${HomeDir}/work"] {
+            assert_eq!(expand_home(value), home().join("work"));
+        }
+        assert_eq!(expand_home("${HomeDirs}"), PathBuf::from("${HomeDirs}"));
+    }
+
+    #[test]
+    fn urls_bracket_ipv6_and_leave_empty_parts_out() {
+        let mut server = host();
+        assert_eq!(server.url(Protocol::Ssh), "ssh://test@server.lab:2222");
+        server.host = "fd00::1".into();
+        assert_eq!(server.url(Protocol::Sftp), "sftp://test@[fd00::1]:2222");
+        server.user.clear();
+        server.port.clear();
+        assert_eq!(server.url(Protocol::Ssh), "ssh://[fd00::1]");
     }
 
     #[test]

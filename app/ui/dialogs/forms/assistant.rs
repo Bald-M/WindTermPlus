@@ -234,7 +234,7 @@ impl AssistantForm {
                 cfg.model.clear();
             }
         }
-        s.caption(12., 111.5, l.pick("&Base URL:", "Base URL:"));
+        s.caption(12., 111.5, l.pick("&Base URL:", "接口地址:"));
         s.edit(
             s.pref(left, 100.),
             &mut cfg.base_url,
@@ -336,19 +336,14 @@ impl AssistantForm {
             Some(true) => l.pick("Saved. Type to replace it", "已保存，输入新值可替换"),
             _ => l.pick("Not needed for local services", "本地服务可留空"),
         };
-        let response = s.ui.put(
-            field.shrink2(vec2(5., 0.)),
-            super::super::field(&mut self.key, "")
-                .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
-                .id(key_id())
-                .password(!self.reveal)
-                .margin(Margin::ZERO)
-                .frame(false)
-                .vertical_align(Align::Center)
-                .min_size(vec2(0., field.height())),
-        );
+        let length = self.key.chars().count();
+        let edit = super::super::field(&mut self.key, "")
+            .hint_text(RichText::new(hint).color(if s.p.dark { s.p.line } else { s.p.muted }))
+            .password(!self.reveal);
+        let area = field.shrink2(vec2(5., 0.));
+        let response = line_edit::show(s.ui, area, s.p.canvas, key_id(), length, edit);
         let line = if response.has_focus() {
-            s.p.accent
+            s.p.focus()
         } else {
             s.p.line
         };
@@ -527,7 +522,7 @@ fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {
         974.,
         l.pick(
             "Load shell integration in new local tabs",
-            "新建本地终端时加载 Shell Integration",
+            "新建本地终端时加载 Shell 集成",
         ),
         &mut cfg.shell_integration,
     );

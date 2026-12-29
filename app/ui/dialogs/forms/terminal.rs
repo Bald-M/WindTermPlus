@@ -33,7 +33,11 @@ pub(super) fn bell(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
     }
     if s.radio(
         s.row(0., 61., s.width()),
-        l.pick("&Flash the terminal window", "闪烁终端窗口"),
+        if crate::session::BEEPS {
+            l.pick("&Beep using the PC speaker", "使用扬声器发出提示音")
+        } else {
+            l.pick("&Flash the terminal window", "闪烁终端窗口")
+        },
         !o.mute,
         true,
     ) {
@@ -50,7 +54,7 @@ pub(super) fn bell(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         0.,
         159.,
         l.pick(
-            "Ignore bells received more than once within:",
+            "&Ignore bells received more than once within:",
             "忽略以下时间内的重复响铃:",
         ),
     );
@@ -104,6 +108,11 @@ pub(super) fn mode(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
 
 pub(super) fn keyboard(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
     let l = s.lang;
+    let tips = [
+        l.pick("Automatic", "自动"),
+        "Ctrl+H (Ascii 0x08)",
+        "Ctrl+? (Ascii 0x7F)",
+    ];
     let names = [
         l.pick("&Automatic", "自动"),
         l.pick("&Backspace", "退格"),
@@ -125,20 +134,25 @@ pub(super) fn keyboard(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
                 KeyAction::Delete,
             ][i];
         }
+        for (i, tip) in tips.into_iter().enumerate() {
+            let width = (s.width() + 6.) / 3.;
+            s.explain(s.row(i as f32 * width, y + 14., width - 6.), tip);
+        }
     }
     s.caption(
         0.,
         121.,
         l.pick("Modified other keys sends:", "其他修饰键发送:"),
     );
+    let half = ((s.width() + 6.) / 2.).round();
     s.locked_radio(
-        s.row(0., 135., 205.),
+        s.row(0., 135., half),
         l.pick("&XTerm format", "XTerm 格式"),
         true,
         s.note(),
     );
     s.locked_radio(
-        s.row(205., 135., s.width() - 205.),
+        s.row(half, 135., s.width() - half),
         l.pick("&Fixterm format", "Fixterm 格式"),
         false,
         s.note(),
@@ -148,21 +162,17 @@ pub(super) fn keyboard(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         173.,
         l.pick("&Alt modifier key sends:", "Alt 修饰键发送:"),
     );
-    s.fixed(
-        s.row(0., 187., s.width()),
+    let modes = [
         l.pick("8-bit characters", "8 位字符"),
-        true,
-    );
+        l.pick("Characters preceded by ESC", "以 ESC 开头的字符"),
+    ];
+    s.fixed_combo(s.row(0., 187., s.width()), &modes, 0);
     s.caption(
         0.,
         224.,
         l.pick("&Meta modifier key sends:", "Meta 修饰键发送:"),
     );
-    s.fixed(
-        s.row(0., 238., s.width()),
-        l.pick("Characters preceded by ESC", "以 ESC 开头的字符"),
-        true,
-    );
+    s.fixed_combo(s.row(0., 238., s.width()), &modes, 1);
 }
 
 pub(super) fn security(s: &mut Sheet<'_>) {
@@ -186,7 +196,7 @@ pub(super) fn security(s: &mut Sheet<'_>) {
         s.caption(0., y, title);
         for (i, name) in [
             l.pick("&Ask", "询问"),
-            l.pick("&Allow", "允许"),
+            l.pick("A&llow", "允许"),
             l.pick("&Forbid", "禁止"),
         ]
         .into_iter()
@@ -300,16 +310,25 @@ pub(super) fn window(
         crate::Cursor::Block,
         crate::Cursor::Bar,
         crate::Cursor::Underline,
+        crate::Cursor::Rectangle,
     ];
     let current = variants
         .iter()
         .position(|v| *v == o.cursor.unwrap_or(cursor))
         .unwrap_or(0);
-    if let Some(i) = s.combo(
-        s.row(150., 99., s.width() - 150.),
-        &["block", "bar", "underline"],
-        current,
-    ) {
+    let styles = [
+        "block",
+        "line",
+        "underLine",
+        "rectangle",
+        "blinking block",
+        "blinking line",
+        "blinking rectangle",
+        "blinking underLine",
+    ];
+    if let Some(i) = s.combo_with(s.row(150., 99., s.width() - 150.), &styles, current, |i| {
+        i < variants.len()
+    }) {
         o.cursor = Some(variants[i]);
     }
     s.caption(0., 136., l.pick("Timestamp of lines:", "行时间戳:"));
@@ -327,7 +346,7 @@ pub(super) fn window(
     s.caption(
         0.,
         218.,
-        l.pick("Roll the &mouse wheel to scroll:", "滚动鼠标滚轮时滚动:"),
+        l.pick("Roll the mouse wheel to scroll:", "滚动鼠标滚轮时滚动:"),
     );
     s.fixed(s.row(0., 232., s.width()), "1", false);
     s.arrows(s.row(0., 232., s.width()));
@@ -352,7 +371,7 @@ pub(super) fn window(
     );
     s.check(
         336.,
-        l.pick("Change the &tab title", "更改标签标题"),
+        l.pick("&Change the tab title", "更改标签标题"),
         &mut o.follow_title,
     );
 }
@@ -363,7 +382,7 @@ pub(super) fn selection(s: &mut Sheet<'_>, o: &mut TerminalOptions) {
         .separators
         .clone()
         .unwrap_or_else(|| TerminalOptions::WORD_SEPARATORS.into());
-    s.caption(0., 17., l.pick("Word &Separators:", "单词分隔符:"));
+    s.caption(0., 17., l.pick("&Word Separators:", "单词分隔符:"));
     if s.edit(s.row(0., 31., s.width()), &mut value, "", false)
         .changed()
     {

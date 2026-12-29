@@ -2,7 +2,7 @@ use crate::{
     connection::{Shell, Target, expand_home},
     layout::{Axis, Node},
     session::{Session, size},
-    settings::Settings,
+    settings::{NextTab, Settings},
 };
 use eframe::egui;
 use std::{
@@ -13,6 +13,14 @@ use std::{
 pub struct Pane {
     pub target: Target,
     pub session: Result<Session, crate::language::UiError>,
+    /// Tells apart the open panes of one session, from 1.
+    pub copy: usize,
+    /// Printed something while another pane was in use.
+    pub unread: bool,
+    /// The notice of an ended session was closed.
+    pub dismissed: bool,
+    /// The text is not coloured by its meaning.
+    pub plain: bool,
 }
 
 impl Pane {
@@ -32,7 +40,14 @@ impl Pane {
             }
             Session::spawn(cmd, size(96, 28), cfg, ctx)
         });
-        Self { target, session }
+        Self {
+            target,
+            session,
+            copy: 1,
+            unread: false,
+            dismissed: false,
+            plain: false,
+        }
     }
     pub fn live(&self) -> bool {
         self.session.as_ref().is_ok_and(|s| !s.exited())
@@ -63,7 +78,11 @@ impl Tab {
             {
                 return session.title.clone();
             }
-            pane.target.name()
+            let name = pane.target.name();
+            match pane.copy {
+                1 => name,
+                n => format!("{name}:{n}"),
+            }
         } else {
             self.custom_title.clone()
         }
@@ -75,8 +94,12 @@ pub struct Workspace {
     pub tabs: Vec<Tab>,
     pub focused: Group,
     selected: [Option<usize>; 2],
+    /// The panes in the order of their last selection.
+    visited: Vec<u64>,
     pub panes: BTreeMap<u64, Pane>,
     sequence: u64,
+    /// Which tab follows a closed one.
+    pub next_tab: NextTab,
     /// Where the bundled shell hooks are kept, if there is a settings directory.
     pub integration: Option<PathBuf>,
 }
@@ -96,6 +119,10 @@ impl Workspace {
 
     pub fn current(&self, group: Group) -> Option<&Tab> {
         self.tabs.get(self.index(group)?)
+    }
+
+    pub fn tab_of(&self, id: u64) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.root.ids().contains(&id))
     }
 
     pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
@@ -129,8 +156,21 @@ impl Workspace {
     ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
-        self.panes
-            .insert(id, Pane::new(target, cfg, ctx, self.integration.as_deref()));
+        let mut pane = Pane::new(target, cfg, ctx, self.integration.as_deref());
+        // A split starts a tab group of its own, whose names start afresh.
+        if axis.is_none() {
+            let name = pane.target.name();
+            let used: Vec<usize> = self
+                .tabs
+                .iter()
+                .filter(|tab| tab.group == group)
+                .map(|tab| &self.panes[&tab.root.ids()[0]])
+                .filter(|pane| pane.target.name() == name)
+                .map(|pane| pane.copy)
+                .collect();
+            pane.copy = (1..).find(|n| !used.contains(n)).unwrap();
+        }
+        self.panes.insert(id, pane);
         if let (Some(axis), Some(tab)) = (axis, self.active_tab_mut()) {
             tab.root.split(tab.active, id, axis);
             tab.active = id;
@@ -146,20 +186,66 @@ impl Workspace {
                 maximized: false,
             });
         }
+        self.visit(id);
         id
     }
 
+    /// Bring the tab of a pane to the front of its group.
+    pub fn select(&mut self, id: u64) -> Option<Group> {
+        let index = self.tabs.iter().position(|t| t.root.ids().contains(&id))?;
+        let tab = &mut self.tabs[index];
+        tab.active = id;
+        self.selected[tab.group as usize] = Some(index);
+        let group = tab.group;
+        self.visit(id);
+        Some(group)
+    }
+
     pub fn focus(&mut self, id: u64) {
-        if let Some((i, tab)) = self
-            .tabs
-            .iter_mut()
-            .enumerate()
-            .find(|(_, t)| t.root.ids().contains(&id))
-        {
-            self.focused = tab.group;
-            self.selected[tab.group as usize] = Some(i);
-            tab.active = id;
+        if let Some(group) = self.select(id) {
+            self.focused = group;
         }
+    }
+
+    fn visit(&mut self, id: u64) {
+        self.visited.retain(|v| *v != id);
+        self.visited.push(id);
+    }
+
+    /// The tab of a group that takes over from the closed tab, which was at `index`.
+    fn after(&self, group: Group, index: usize) -> Option<usize> {
+        let member = |t: &Tab| t.group == group;
+        let left = || self.tabs[..index].iter().rposition(member);
+        let right = || {
+            let next = self.tabs[index..].iter().position(member)?;
+            Some(index + next)
+        };
+        match self.next_tab {
+            NextTab::Left => left().or_else(right),
+            NextTab::Right => right().or_else(left),
+            NextTab::Previous => self
+                .visited
+                .iter()
+                .rev()
+                .find_map(|id| {
+                    self.tabs
+                        .iter()
+                        .position(|t| member(t) && t.root.ids().contains(id))
+                })
+                .or_else(left)
+                .or_else(right),
+        }
+    }
+
+    /// Move a tab to the place of another one.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from.max(to) >= self.tabs.len() {
+            return;
+        }
+        let shown = self.selected.map(|i| i.map(|i| self.tabs[i].active));
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.selected = shown.map(|id| self.tabs.iter().position(|t| Some(t.active) == id));
     }
 
     pub fn cycle_pane(&mut self, offset: isize) {
@@ -179,14 +265,11 @@ impl Workspace {
         if whole_tab || ids.len() == 1 {
             for item in ids {
                 self.panes.remove(&item);
+                self.visited.retain(|other| *other != item);
             }
             for group in [Group::Main, Group::Shell] {
-                let selection = &mut self.selected[group as usize];
-                *selection = match *selection {
-                    Some(n) if n == idx => self.tabs[..idx]
-                        .iter()
-                        .rposition(|t| t.group == group)
-                        .or_else(|| self.tabs.iter().position(|t| t.group == group)),
+                self.selected[group as usize] = match self.selected[group as usize] {
+                    Some(n) if n == idx => self.after(group, idx),
                     Some(n) if n > idx => Some(n - 1),
                     other => other,
                 };
@@ -197,7 +280,13 @@ impl Workspace {
             if tab.active == id {
                 let index = ids.iter().position(|p| *p == id).unwrap_or(0);
                 tab.active = tab.root.ids()[index.min(ids.len() - 2)];
+                // The tab keeps its latest place among the visited ones.
+                let place = |id| self.visited.iter().position(|other| *other == id);
+                if let Some(n) = place(id).filter(|n| Some(*n) > place(tab.active)) {
+                    self.visited[n] = tab.active;
+                }
             }
+            self.visited.retain(|other| *other != id);
             tab.maximized = false;
             self.tabs.insert(idx, tab);
         }
@@ -227,6 +316,63 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_split_pane_keeps_the_place_of_its_tab() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        for cycle in [false, true] {
+            let mut desk = Workspace::default();
+            let a = desk.open(missing(), &cfg, &ctx, None);
+            let b = desk.open(missing(), &cfg, &ctx, Some(Axis::Across));
+            let x = desk.open(missing(), &cfg, &ctx, None);
+            desk.focus(if cycle { b } else { a });
+            if cycle {
+                desk.cycle_pane(1);
+            }
+            assert_eq!(desk.active_id(), Some(a));
+            desk.close(a, false);
+            let y = desk.open(missing(), &cfg, &ctx, None);
+            desk.close(y, true);
+            assert_eq!(desk.active_id(), Some(b));
+            assert!(desk.panes.contains_key(&x));
+        }
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_every_selection() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let ids: Vec<_> = [Group::Main, Group::Shell, Group::Main]
+            .into_iter()
+            .map(|group| desk.open_in(missing(), &cfg, &ctx, None, group))
+            .collect();
+        desk.focus(ids[0]);
+        desk.move_tab(0, 2);
+        let order: Vec<_> = desk.tabs.iter().map(|t| t.active).collect();
+        assert_eq!(order, [ids[1], ids[2], ids[0]]);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+        assert_eq!(desk.current(Group::Shell).unwrap().active, ids[1]);
+        desk.move_tab(2, 1);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+    }
+
+    #[test]
+    fn closing_a_tab_returns_to_the_one_used_before_it() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        let mut desk = Workspace::default();
+        let ids: Vec<_> = (0..4)
+            .map(|_| desk.open(missing(), &cfg, &ctx, None))
+            .collect();
+        desk.focus(ids[0]);
+        desk.focus(ids[2]);
+        desk.close(ids[2], true);
+        assert_eq!(desk.active_id(), Some(ids[0]));
+        desk.close(ids[0], true);
+        assert_eq!(desk.active_id(), Some(ids[3]));
+    }
+
+    #[test]
     fn closing_tabs_preserves_the_selected_session() {
         let ctx = egui::Context::default();
         let cfg = Settings::default();
@@ -242,6 +388,37 @@ mod tests {
         assert_eq!(desk.active_id(), Some(b));
         desk.close(b, false);
         assert!(desk.tabs.is_empty() && desk.panes.is_empty() && desk.active_id().is_none());
+    }
+
+    #[test]
+    fn closing_the_active_tab_follows_the_chosen_order() {
+        let ctx = egui::Context::default();
+        let cfg = Settings::default();
+        for (next_tab, expected) in [
+            (NextTab::Left, 0),
+            (NextTab::Right, 2),
+            (NextTab::Previous, 3),
+        ] {
+            let mut desk = Workspace {
+                next_tab,
+                ..Default::default()
+            };
+            let ids: Vec<_> = (0..4)
+                .map(|_| desk.open(missing(), &cfg, &ctx, None))
+                .collect();
+            desk.focus(ids[1]);
+            desk.close(ids[1], true);
+            assert_eq!(desk.active_id(), Some(ids[expected]), "{next_tab:?}");
+        }
+        // The last tab has nothing on its right.
+        let mut desk = Workspace {
+            next_tab: NextTab::Right,
+            ..Default::default()
+        };
+        let a = desk.open(missing(), &cfg, &ctx, None);
+        let b = desk.open(missing(), &cfg, &ctx, None);
+        desk.close(b, true);
+        assert_eq!(desk.active_id(), Some(a));
     }
 
     #[test]

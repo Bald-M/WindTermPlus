@@ -1,6 +1,7 @@
 mod bevel;
 mod controls;
 mod forms;
+mod panel;
 use super::{widgets::*, *};
 use crate::{
     connection::{check_entry, expand_home},
@@ -10,7 +11,8 @@ use egui::{
     Align, Align2, Button, Frame, Layout, Margin, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as ico;
-pub(super) use forms::{AssistantForm, ConnectionForm, Page};
+pub(super) use forms::{AssistantForm, ConnectionForm, Page, reset_engines};
+pub(super) use panel::PanelSize;
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
     let lang = crate::Language::current(ui.ctx());
@@ -28,68 +30,86 @@ fn heading(ui: &mut Ui, p: Palette, label: &str) {
     });
 }
 
-fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
-    let lang = crate::Language::current(ui.ctx());
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
-    ui.painter().rect_filled(
-        r.expand2(vec2(9., 0.)),
-        egui::CornerRadius {
-            nw: 4,
-            ne: 4,
-            ..Default::default()
-        },
-        theme::hex(0xf0f0f0),
-    );
+fn title_text(ui: &Ui, center: egui::Pos2, label: &str) {
+    #[cfg(target_os = "macos")]
+    if ui.input(|input| input.viewport().native_pixels_per_point.is_some()) {
+        let scale = if ui.ctx().pixels_per_point() <= 1. {
+            1
+        } else {
+            2
+        };
+        let dark = ui.visuals().dark_mode;
+        let focused = ui.input(|i| i.focused);
+        let id = egui::Id::new(("session-title", scale, label, dark, focused));
+        let texture = ui
+            .data(|d| d.get_temp::<Option<egui::TextureHandle>>(id))
+            .unwrap_or_else(|| {
+                let texture = panel::title_image(label, scale, dark, focused).map(|image| {
+                    ui.ctx()
+                        .load_texture("session title", image, egui::TextureOptions::LINEAR)
+                });
+                ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+                texture
+            });
+        if let Some(texture) = texture {
+            let size = texture.size_vec2() / scale as f32;
+            ui.painter().image(
+                texture.id(),
+                egui::Rect::from_center_size(center, size),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+            return;
+        }
+    }
+    let ink = if ui.input(|i| i.focused) {
+        0x474747
+    } else {
+        0xa7a6a6
+    };
     text(
         ui,
-        r.center(),
+        center,
         Align2::CENTER_CENTER,
         label,
         13.,
-        theme::hex(0x333333),
+        theme::hex(ink),
     );
-    let close = r.left_center() + vec2(4., 0.);
+}
+
+fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
+    use icons::WindowControl;
+    let lang = crate::Language::current(ui.ctx());
+    let (r, heading) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
+    heading.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    panel::title_bar(ui, r.expand2(vec2(9., 0.)));
+    title_text(ui, r.center(), label);
+    let close = r.left_center() + vec2(5., 0.);
+    let middle = close + vec2(20., 0.);
+    let hover = ui.rect_contains_pointer(egui::Rect::from_center_size(middle, vec2(56., 16.)));
+    let pressed =
+        |button: &egui::Response| button.is_pointer_button_down_on() && button.contains_pointer();
     let button = hit(
         ui,
         egui::Rect::from_center_size(close, vec2(16., 16.)),
         lang.pick("Close", "关闭"),
     );
-    ui.painter().circle_filled(close, 6., theme::hex(0xff6058));
-    if button.hovered() {
-        text(
-            ui,
-            close,
-            Align2::CENTER_CENTER,
-            "×",
-            12.,
-            theme::hex(0x611208),
-        );
-    }
+    WindowControl::Close.paint(ui, close, hover, pressed(&button));
     if button
         .on_hover_text(lang.pick("Cancel    Esc", "取消    Esc"))
         .clicked()
     {
         ui.close();
     }
-    ui.painter()
-        .circle_filled(close + vec2(20., 0.), 6., theme::hex(0xd8d8d8));
+    WindowControl::Minimize.paint(ui, middle, false, false);
     let zoom = close + vec2(40., 0.);
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
         lang.pick("Zoom", "缩放"),
     );
-    ui.painter().circle_filled(zoom, 6., theme::hex(0x27c840));
-    if button.hovered() {
-        text(
-            ui,
-            zoom,
-            Align2::CENTER_CENTER,
-            if *expanded { "−" } else { "+" },
-            12.,
-            theme::hex(0x0b5314),
-        );
-    }
+    WindowControl::Zoom.paint(ui, zoom, hover, pressed(&button));
     if button
         .on_hover_text(if *expanded {
             lang.pick("Restore", "还原")
@@ -108,6 +128,7 @@ fn caption(ui: &mut Ui, p: Palette, text: &str) {
 
 fn field<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
     TextEdit::singleline(value)
+        .font(egui::FontId::monospace(12.))
         .char_limit(1024)
         .hint_text(hint)
         .desired_width(f32::INFINITY)
@@ -168,7 +189,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
         ),
         (lang.pick("Open in Folder", "在文件夹中打开"), "⌘O"),
         (
-            lang.pick("Split Vertically / Horizontally", "左右分屏 / 上下分屏"),
+            lang.pick("Split Horizontally / Vertically", "左右分屏 / 上下分屏"),
             "⌘D   /   ⇧⌘D",
         ),
         (
@@ -229,7 +250,7 @@ fn shortcuts(ui: &mut Ui, p: Palette) {
     caption(
         ui,
         p,
-        lang.pick("Double-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "双击标签重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
+        lang.pick("Right-click a tab to rename it. Hold Shift to select text while mouse tracking is active.", "右键点击标签可重命名。按住 Shift 拖动可在鼠标模式下选取文本。"),
     );
 }
 
@@ -280,36 +301,45 @@ impl TerminalApp {
         let mut area =
             egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let mut modal = egui::Modal::new(id);
-        if session {
+        let custom = session || preferences;
+        let panel = match &dialog {
+            Dialog::Server { mode, .. } => panel::Style::session(mode),
+            _ => panel::Style::Preferences,
+        };
+        if custom {
             frame = frame
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius {
-                    nw: 10,
-                    ne: 10,
-                    sw: 10,
-                    se: 10,
-                });
+                .fill(egui::Color32::TRANSPARENT);
         }
+        let [wash, veil] = panel::backdrop(ctx.pixels_per_point());
         if preferences || editing {
             // This titleless panel is centered on the full macOS window, including its title bar.
             let height = if editing { 608. } else { 570. };
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
-            frame = frame.corner_radius(10).stroke(egui::Stroke::NONE);
-            if p.dark {
-                modal =
-                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(171, 171, 171, 153));
-            } else {
-                modal =
-                    modal.backdrop_color(egui::Color32::from_rgba_unmultiplied(180, 180, 180, 172));
-            }
+            modal = modal.backdrop_color(wash);
+        } else if session {
+            // The new-session window floats above an undimmed workbench.
+            modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
+            if (preferences || editing) && veil != egui::Color32::TRANSPARENT {
+                let screen = ctx.content_rect();
+                ui.painter()
+                    .with_clip_rect(screen)
+                    .rect_filled(screen, 0., veil);
+            }
+            let background = custom.then(|| {
+                let painter = ui.painter();
+                [(); 2].map(|()| painter.add(egui::Shape::Noop))
+            });
             let width: f32 = match &dialog {
-                Dialog::Server { form, .. } if form.expanded => ctx.content_rect().width() - 40.,
-                Dialog::Server { .. } => 622.,
-                Dialog::Preferences { .. } if lang == crate::Language::English => 586.,
-                Dialog::Preferences { .. } => 558.,
+                Dialog::Server { form, .. } => {
+                    form.window.visible(ctx.content_rect().size()).x - 18.
+                }
+                Dialog::Preferences { window, .. } => {
+                    window.visible(ctx.content_rect().size()).x - 18.
+                }
                 // Spelled-out modifiers need more room than the macOS symbols.
                 Dialog::Help if !cfg!(target_os = "macos") => 570.,
                 _ => 432.,
@@ -332,6 +362,7 @@ impl TerminalApp {
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
+                Dialog::CloseTabs(_) => lang.pick("Close Tabs", "关闭多个标签页"),
                 Dialog::ConfirmClose(None) => lang.pick("Quit WindTermPlus", "退出 WindTermPlus"),
                 Dialog::ConfirmClose(Some((_, true))) => lang.pick("Close Tab", "关闭标签页"),
                 Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
@@ -342,7 +373,7 @@ impl TerminalApp {
             if let Dialog::Server { form, .. } = &mut dialog {
                 ui.spacing_mut().item_spacing.y = 0.;
                 if !editing {
-                    session_heading(ui, title, &mut form.expanded);
+                    session_heading(ui, title, &mut form.window.expanded);
                 }
             } else if preferences {
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -351,14 +382,28 @@ impl TerminalApp {
                 ui.spacing_mut().item_spacing.y = 5.;
             }
             self.dialog_body(ctx, ui, p, &mut dialog);
-            if editing && !nested && p.dark {
+            if let Some([shadow, index]) = background {
                 let bounds = ui.min_rect() + margin;
-                ui.painter().rect_stroke(
-                    bounds,
-                    10.,
-                    egui::Stroke::new(0.5_f32, egui::Color32::from_white_alpha(26)),
-                    egui::StrokeKind::Inside,
-                );
+                ui.painter()
+                    .with_clip_rect(ctx.content_rect())
+                    .set(shadow, panel::shadow(ui, bounds, panel));
+                ui.painter()
+                    .set(index, panel::background(ui, bounds, p.raised, panel));
+                panel::rim(ui, bounds);
+                match &mut dialog {
+                    Dialog::Server {
+                        form,
+                        mode: SessionEdit::New,
+                        ..
+                    } => form.window.resize(ui, bounds),
+                    Dialog::Preferences { window, .. } => {
+                        window.resize(ui, bounds);
+                        if forms::editing_engine(ctx) {
+                            panel::dim(ui, bounds);
+                        }
+                    }
+                    _ => {}
+                }
             }
         });
         if !response.should_close() && self.dialog.is_none() {
@@ -426,6 +471,7 @@ impl TerminalApp {
                 protocol: template.protocol,
                 description: template.description,
                 local: form.local_options.clone(),
+                other: std::mem::take(&mut cfg.session_defaults.other),
             };
             return self.save(ctx, cfg);
         }
@@ -490,12 +536,19 @@ impl TerminalApp {
                 focus,
                 form,
             } => {
+                // Enter in a one-line field submits the form, as in a native dialog.
+                let typing = ui
+                    .memory(|m| m.focused())
+                    .filter(|&id| egui::text_edit::TextEditState::load(ctx, id).is_some());
                 forms::connection(ui, p, draft, form, mode, focus, error);
+                let enter = typing.is_some_and(|id| !ui.memory(|m| m.has_focus(id)))
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 warning(ui, p, error);
                 let editing = !matches!(mode, SessionEdit::New);
                 let defaults = matches!(mode, SessionEdit::Defaults { .. });
+                // Saving the defaults stores every tab, whichever one is open.
                 let ready =
-                    form.local() || (form.remote() && (defaults || !draft.host.trim().is_empty()));
+                    defaults || form.local() || (form.remote() && !draft.host.trim().is_empty());
                 let (footer, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 24.), egui::Sense::hover());
                 let left = footer.with_max_x(
@@ -526,10 +579,11 @@ impl TerminalApp {
                 } else {
                     lang.pick("Connect", "连接")
                 };
-                let submit = if ready && (!editing || defaults) {
-                    controls::preference_button(ui, p, right, action).clicked()
+                let submit = if ready {
+                    controls::button(ui, p, right, action, true, true).clicked() || enter
                 } else {
-                    controls::button(ui, p, right, action, true, ready).clicked() && ready
+                    controls::button(ui, p, right, action, true, false);
+                    false
                 };
                 let connect = submit && !editing;
                 let mut save = submit && editing;
@@ -556,6 +610,7 @@ impl TerminalApp {
                 error,
                 page,
                 assistant,
+                window,
             } => {
                 let failed = (!error.is_empty()).then(|| {
                     (
@@ -565,8 +620,20 @@ impl TerminalApp {
                         draft.ai.clone(),
                     )
                 });
-                forms::preferences(ui, p, draft, page, error, assistant);
-                let changed = *draft != self.cfg || assistant.has_key();
+                let mut commands = forms::Commands {
+                    saved: self.saved_commands(),
+                    clear: false,
+                };
+                forms::preferences(
+                    ui,
+                    draft,
+                    page,
+                    error,
+                    assistant,
+                    &mut commands,
+                    window.visible(ctx.content_rect().size()),
+                );
+                let changed = **draft != self.cfg || assistant.has_key();
                 if failed.is_some_and(|(dir, alias, cols, ai)| {
                     !changed
                         || dir != draft.start_dir
@@ -577,6 +644,11 @@ impl TerminalApp {
                     error.clear();
                     ctx.request_repaint();
                 }
+                if commands.clear
+                    && let Err(e) = self.clear_saved_commands()
+                {
+                    *error = e.text(lang);
+                }
                 warning(ui, p, error);
                 let (footer, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 24.), egui::Sense::hover());
@@ -586,7 +658,7 @@ impl TerminalApp {
                 } else {
                     lang.pick("Close", "关闭")
                 };
-                let submit = controls::preference_button(ui, p, button, name).clicked();
+                let submit = controls::button(ui, p, button, name, true, true).clicked();
                 if (!changed && submit)
                     || (changed
                         && controls::button(
@@ -609,6 +681,26 @@ impl TerminalApp {
                         lang.pick("Local Shell...", "本地终端…")
                     };
                     let local = footer.with_max_x(footer.left() + 116.);
+                    let defaults_button = egui::Rect::from_min_size(
+                        local.right_top() + vec2(6., 0.),
+                        vec2(130., 24.),
+                    );
+                    if controls::button(
+                        ui,
+                        p,
+                        defaults_button,
+                        lang.pick("Restore Defaults", "恢复默认设置"),
+                        false,
+                        true,
+                    )
+                    .on_hover_text(lang.pick(
+                        "Sessions and their defaults, including the proxy and the wrap mode, the language and the AI assistant keep their settings. Nothing changes until you apply.",
+                        "会话及其默认设置（包括代理和换行模式）、语言和 AI 助手的设置保持不变。应用设置后才会生效。",
+                    ))
+                    .clicked()
+                    {
+                        draft.restore_defaults();
+                    }
                     if controls::button(ui, p, local, title, false, true).clicked() {
                         *page = if defaults {
                             Page::General
@@ -634,7 +726,7 @@ impl TerminalApp {
                 match assistant.saved() {
                     Some(Ok(settings)) => {
                         // Keep the window open for edits made in the meantime.
-                        let current = settings == *draft;
+                        let current = settings == **draft;
                         match self.save(ctx, settings) {
                             Ok(()) if current => ui.close(),
                             Ok(()) => (),
@@ -697,7 +789,7 @@ impl TerminalApp {
                     if assistant.is_busy() {
                         return;
                     }
-                    match self.save(ctx, draft.clone()) {
+                    match self.save(ctx, Settings::clone(draft)) {
                         Ok(()) => ui.close(),
                         Err(e) => *error = e,
                     }
@@ -718,7 +810,12 @@ impl TerminalApp {
                 if actions(ui, p, lang.pick("OK", "确定"))
                     || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                 {
-                    if let Some(tab) = self.desk.tabs.iter_mut().find(|t| t.active == *id) {
+                    if let Some(tab) = self
+                        .desk
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.root.ids().contains(id))
+                    {
                         tab.custom_title = name.trim().into();
                     }
                     ui.close();
@@ -890,6 +987,16 @@ impl TerminalApp {
                     {
                         session.disconnect();
                     }
+                    ui.close();
+                }
+            }
+            Dialog::CloseTabs(ids) => {
+                ui.label(lang.pick(
+                    "Some of these sessions are still running. Unsaved work may be lost.",
+                    "其中有会话仍在运行。关闭后，未保存的工作可能丢失。",
+                ));
+                if actions(ui, p, lang.pick("Close", "关闭")) {
+                    self.close_tabs(ctx, ids);
                     ui.close();
                 }
             }
