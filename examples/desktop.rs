@@ -733,6 +733,7 @@ impl Smoke {
                     "p-filer",
                     "p-quick",
                     "p-assistant",
+                    "p-mcp",
                 ][n];
                 click(events, 368., 93. + 24. * n as f32);
                 Some(name)
@@ -1312,7 +1313,7 @@ impl eframe::App for Smoke {
                 "defaults" => 9,
                 "white" => 17,
                 "mixed" => 3,
-                "settings" | "settings-light" | "settings-zh" => 20,
+                "settings" | "settings-light" | "settings-zh" => 21,
                 "states" | "states-light" => 16,
                 "engines" | "engines-light" => 9,
                 "advanced" => 21,

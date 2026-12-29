@@ -12,6 +12,7 @@ impl Language {
     }
 }
 
+mod connectors;
 mod group;
 mod pages;
 pub(in crate::ui::dialogs) use pages::editing_engine;
@@ -56,8 +57,9 @@ impl Sheet<'_> {
 }
 
 /// What the pages need from the application, and what they ask it to do.
-#[derive(Default)]
-pub(in crate::ui::dialogs) struct Commands {
+pub(in crate::ui::dialogs) struct Commands<'a> {
+    pub mcp: &'a mut crate::ui::mcp::State,
+    pub workspace: &'a Workspace,
     /// Whether any command is saved on this computer.
     pub saved: bool,
     pub clear: bool,
@@ -435,6 +437,7 @@ pub(in crate::ui::dialogs) fn preferences(
         (Files, l.pick("Filer", "文件管理器")),
         (QuickBar, l.pick("Quick Bar", "快捷栏")),
         (Assistant, l.pick("AI Assistant", "AI 助手")),
+        (Mcp, l.pick("MCP Connectors", "MCP 连接器")),
     ];
     // Outer margins and footer take 42 pt. The navigation tree receives
     // one third of each additional point as the centered panel grows.
@@ -450,6 +453,7 @@ pub(in crate::ui::dialogs) fn preferences(
                 Tabs => 389.,
                 Completion => 442.,
                 Assistant => assistant::HEIGHT,
+                Mcp => connectors::height(commands),
                 Terminal | Text => 351.,
                 _ => 285.,
             },
@@ -460,6 +464,7 @@ pub(in crate::ui::dialogs) fn preferences(
             Appearance => appearance(s, cfg),
             Tabs => tabs(s, &mut cfg.interface),
             Assistant => form.show(s, &mut cfg.ai),
+            Mcp => connectors::show(s, commands),
             _ => pages::show(s, cfg, commands, page),
         }
     });

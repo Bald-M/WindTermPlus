@@ -366,6 +366,7 @@ impl TerminalApp {
                 Dialog::Preferences { .. } => "",
                 Dialog::Rename { .. } => lang.pick("Rename Tab", "重命名标签页"),
                 Dialog::Paste { .. } => lang.pick("Confirm Paste", "确认粘贴到终端"),
+                Dialog::Mcp(_) => lang.pick("MCP Command Request", "MCP 命令请求"),
                 Dialog::Execute { .. } => lang.pick("Confirm Command", "确认执行命令"),
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
@@ -422,6 +423,12 @@ impl TerminalApp {
         if !response.should_close() && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
+            if let Dialog::Mcp(pending) = dialog {
+                let approved = pending.approved;
+                self.resolve_mcp(pending, approved);
+                ctx.request_repaint();
+                return;
+            }
             if let Dialog::Execute { id, .. } = &dialog
                 && Some(*id) == self.desk.active_id()
                 && self.dialog.is_none()
@@ -659,6 +666,8 @@ impl TerminalApp {
                 });
                 let mut commands = forms::Commands {
                     saved: self.saved_commands(),
+                    mcp: &mut self.mcp,
+                    workspace: &self.desk,
                     clear: false,
                 };
                 forms::preferences(
@@ -857,6 +866,9 @@ impl TerminalApp {
                     }
                     ui.close();
                 }
+            }
+            Dialog::Mcp(pending) => {
+                self.mcp_confirmation(ui, p, pending);
             }
             Dialog::Execute { id, text } => {
                 if let Some(pane) = self.desk.panes.get(id) {

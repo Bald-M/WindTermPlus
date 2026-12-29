@@ -45,6 +45,7 @@ pub(in crate::ui) enum Page {
     Wrap,
     QuickBar,
     Assistant,
+    Mcp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -288,6 +289,7 @@ fn columns(
                             | Page::Modem
                             | Page::AppProxy
                             | Page::SearchEngines
+                            | Page::Mcp
                             | Page::Assistant
                     );
                 if !root && collapsed {

@@ -173,6 +173,27 @@ API Key 保存在 macOS 钥匙串的「WindTermPlus AI」项目中，Windows 使
 - fish 没有集成脚本，也未验证。
 - Windows 的 cmd 和 PowerShell 没有集成脚本，只能识别默认提示符，并且无法判断是否有程序正在读取输入，因此执行命令始终需要再按一次回车。
 
+### MCP 连接器
+
+Codex 或 Claude Code 可以通过 MCP 访问已打开的本地和 SSH 终端。无需配置「AI 助手」的模型或 API Key。MCP 默认关闭，同一用户一次只能在一个窗口中启用。此页操作立即生效，关闭设置窗口不会撤销授权。
+
+1. 把应用放在准备长期使用的位置。按 `⌘,` 打开 **MCP Connectors**（MCP 连接器），勾选 **Enable MCP for this window**（为此窗口启用 MCP）。
+2. 在 Codex 或 Claude Code 旁点击 **Connect**（连接）。这会调用相应的 `codex` 或 `claude` 命令，在当前用户的 MCP 配置中添加名为 `windtermplus` 的 stdio 服务。**Configured** 表示已写入配置。若提示缺少命令行工具，安装客户端 CLI 后点击 **Refresh**（刷新）。也可用 **Copy JSON**（复制 JSON）取得供其他兼容客户端使用的配置。
+3. 启动或重启对应客户端。看到 **Connected** 后，让客户端调用 `list_sessions`。第一次返回空列表是正常的。核对返回的 `connection_id` 与 **Session Access**（会话权限）中客户端名称旁的编号。名称只是标签，请勿授权来源不明的连接。
+4. 为要共享的终端选择 **Read only**（只读）或 **Confirm each run**（逐次确认执行）。选择后关闭设置窗口。例如，可以让客户端“列出已授权的会话，读取指定终端最近 20 行，解释报错”。执行命令时，先核对请求窗口中的连接编号、会话编号、目标和完整命令。如果命令较长，请滚动到末尾。点击 **Run Once**（执行一次）提交命令。回车不会批准。请求超过 45 秒、输入发生变化或会话断开后失效。
+5. 单个终端可改回 **No access**（无权限）。**Revoke All**（全部撤销）清除所选连接的全部权限。取消勾选或关闭应用窗口，会断开所有客户端并清除权限。重新打开应用后，先启用服务，再重启客户端并重新授权。**Disconnect**（断开）还会从客户端移除由当前应用路径注册的配置。移动应用前请先断开，以免留下旧路径。
+
+| 工具 | 可见范围 |
+|---|---|
+| `list_sessions` | 本连接编号、获授权的会话编号、类型和权限。不会列出保存的连接或主机名 |
+| `read_terminal` | 读取已完成的屏幕行，默认 40 行，最多 100 行。排除光标所在行和全屏程序 |
+| `get_working_directory` | Shell 集成报告的最近目录，未收到目录信息时返回错误 |
+| `execute_command` | 仅允许在识别到空命令行时请求发送一条命令。成功表示已发送，执行结果需另行读取 |
+
+客户端启动同一可执行文件的 `--mcp-stdio` 模式，使用本机套接字或 Windows 命名管道，不监听网络端口。终端重新连接或客户端进程退出后，旧权限不再适用。MCP 不提供读取凭据库或 SFTP 文件的工具。即使只读也能看到授权前的近期输出，客户端可能将结果发送给它使用的模型。应用会尝试遮盖常见凭据、用户名和主机名，无法识别所有敏感内容。请只共享适合提供给该客户端的终端。
+
+「最近操作」仅在内存中保留最近 32 次请求的时间、连接编号、工具、会话编号和结果，不记录命令正文和输出。Shell 自身的历史和手动启用的会话日志仍按原设置工作。
+
 ### 批量发送与断开
 
 底部「发送」支持文本和 UTF-8 文本的十六进制表示。可选目标窗格、逐行或逐字符、计数和间隔。绿色三角形按输入内容发送，不会额外追加回车。多行、超长、重复或逐字符发送先展示确认窗口。换行可能执行命令。红色方块可停止发送，切换目标会话或关闭发送栏也会停止。
@@ -253,14 +274,14 @@ python3 -B -m unittest discover -s tests -v
 
 默认 Rust 测试会启动临时 PTY，检查中英文、ANSI、组合字符、光标、尺寸更新、回滚、Ctrl+C、分屏和输入隔离。macOS 上还运行系统 Vim、Bash、OpenSSH 配置解析和本地 SFTP 子系统测试。
 
-AI 功能的测试使用本机模拟服务、临时配置和内存中的示例密钥，不访问真实服务。默认测试不访问钥匙串，下方 `--ignored` 命令另有一项测试会写入一条示例值，读回后立即删除。
+AI 功能的测试使用本机模拟服务、临时配置和内存中的示例密钥，不访问真实服务。默认测试和下方 SSH 集成测试都不访问钥匙串。单独的系统凭据库测试会写入一条示例值，读回后立即删除。
 
 Linux 上可运行同一组命令。Windows 上依赖 `/bin/sh`、bash 或 zsh 的测试会失败，尚未改造。终端输入输出由名称以 `windows_` 开头的测试检查，需要在真实的 Windows 10 1809 或更高版本上运行，Wine 的伪控制台不完整。
 
-以下四个 macOS 集成测试需要可用的 `/usr/sbin/sshd`、`/usr/bin/ssh-keygen` 和普通用户身份。每项测试只接受一个 `127.0.0.1` 上的临时连接，在独立目录创建测试密钥并固定主机公钥，随后删除。它们检查 SSH 远端 PTY、错误主机密钥拒绝、带认证的 SFTP 文件往返，以及 SSH 会话的命令预测、系统识别和历史隔离，无需开启系统“远程登录”。
+以下七个 macOS 集成测试需要可用的 `/usr/sbin/sshd`、`/usr/bin/ssh-keygen` 和普通用户身份。每个临时服务只接受一个 `127.0.0.1` 连接，在独立目录创建测试密钥并固定主机公钥，随后删除。它们检查 SSH 远端 PTY、错误主机密钥拒绝、登录后启动命令、带认证的 SFTP 文件往返和远端目录列表，SSH 会话的命令预测、系统识别和历史隔离，以及 MCP 授权后的 SSH 命令确认和输出读取，无需开启系统“远程登录”。
 
 ```bash
-cargo test --locked --lib -- --ignored
+cargo test --locked --lib -- --ignored --skip a_sample_key_makes_a_round_trip_through_the_system_store
 ```
 
 在已登录的 macOS 桌面上运行以下示例，程序会打开原生窗口、驱动隔离 Shell 并自动退出。手动检查 `target/desktop-check/` 中的截图。示例使用临时用户目录，示例主机不会发起网络连接。
@@ -280,7 +301,7 @@ done
 
 `commands` 检查命令输入、回填前的历史列表、筛选、选项和多行确认。`reference` 在 1160 × 740 的客户区模拟键盘和鼠标操作，检查启动、会话树、命令折叠、查找、发送、菜单、专注模式和会话表单。`dark` 覆盖分屏、粘贴确认、窄窗口连续分屏和放大恢复，`light` 覆盖浅色设置、帮助、分屏和窄窗口命令历史。`error` 和 `denied` 分别使用无效目录和临时无访问权限目录。`demo` 运行只读 Vim，生成首页的分屏实拍图。
 
-`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 20 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
+`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 21 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
 ### 界面像素核对
 
@@ -316,6 +337,8 @@ Core Graphics 按字号的 3% 划分像素内的位置。12 到 16.6 设备像�
 - 表格下方的加号和减号在 1× 屏上首次绘制时占满 16 像素，从 2× 屏移过来时通常缩小为 8 像素。浅色主题的非空表格仍使用 16 像素图标。
 
 两张 16 像素图集都按图标面板的顺序每行排十枚，保存预乘样本。绘制历史按图标和明暗主题分别记录，见 [toolbar.rs](../app/ui/icons/toolbar.rs) 中的 `Origin` 和 [session.rs](../app/ui/icons/session.rs)。
+
+MCP 连接器的 [Codex 和 Claude 图标](../assets/icons/agents/)来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，许可见 [LobeHub-LICENSE.txt](../assets/icons/agents/LobeHub-LICENSE.txt)。
 
 搜索引擎的[图标](../app/ui/icons/engines.rs)取自原版主题的 `images/logo.svg`。`engines-16.rgba` 和 `engines-32.rgba` 按列表顺序分别保存六枚普通图标和六枚选中图标，使用预乘 RGBA。首次在 1× 屏绘制时使用 `engines-16.rgba`。普通和选中状态分别记录绘制倍率。从 2× 屏移到 1× 屏后，只有同一图标的另一状态已在 2× 屏绘制过、当前状态尚未在 2× 屏绘制过时，才使用 `engines-native-16.rgba`。
 
@@ -356,6 +379,7 @@ Core Graphics 按字号的 3% 划分像素内的位置。12 到 16.6 设备像�
 | [monitor.rs](../app/monitor.rs)、[resources.rs](../app/ui/resources.rs) | SSH 服务器资源采样和监控面板 |
 | [docks.rs](../app/ui/docks.rs)、[panels.rs](../app/ui/docks/panels.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、侧栏面板、文件管理器和发送栏 |
 | [command_bar.rs](../app/ui/command_bar.rs)、[history.rs](../app/ui/command_bar/history.rs) | 本地命令编辑、历史记录和目标隔离 |
+| [mcp/](../app/mcp/)、[mcp.rs](../app/ui/mcp.rs) | 本机 MCP 通信、客户端注册、会话授权与执行确认 |
 | [ai/](../app/ai/) | 模型服务接口、凭据、上下文脱敏、命令检查和预测状态 |
 | [assistant.rs](../app/ui/assistant.rs)、[suggestion.rs](../app/ui/suggestion.rs) | 自然语言面板和终端灰字预测 |
 | [prompt.rs](../app/session/prompt.rs)、[integration.rs](../app/session/integration.rs)、[shell/](../assets/shell/) | 命令行状态识别和 Shell 集成脚本 |

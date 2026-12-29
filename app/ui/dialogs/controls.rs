@@ -801,6 +801,12 @@ impl Sheet<'_> {
             });
         if let Some(popup) = popup {
             self.ui.data_mut(|d| d.insert_temp(row, marked));
+            // Menus and modal sheets both use Foreground. Keep the list above
+            // its sheet even when a click raises a previously opened dialog.
+            let sheet = self.ui.layer_id();
+            if sheet.order == popup.response.layer_id.order {
+                self.ui.ctx().set_sublayer(sheet, popup.response.layer_id);
+            }
             let painter = self.ui.ctx().layer_painter(popup.response.layer_id);
             painter.rect_stroke(
                 popup.response.rect,
