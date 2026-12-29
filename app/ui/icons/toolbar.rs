@@ -632,9 +632,9 @@ fn native_sign(ink: Color32, add: bool) -> egui::ColorImage {
         };
         for mid in [11, 12] {
             if add {
-                sign[(mid, i)] = ink.gamma_multiply_u8(along(146, 126));
+                sign[(mid, i - 1)] = ink.gamma_multiply_u8(along(146, 126));
             }
-            sign[(i, mid)] = ink.gamma_multiply_u8(along(126, 146));
+            sign[(i, mid - 1)] = ink.gamma_multiply_u8(along(126, 146));
         }
     }
     sign
@@ -959,4 +959,7 @@ fn a_table_sign_first_drawn_at_one_x_fills_its_box() {
     assert_eq!(row(false, false, true), expected(28, 89, 150, 150, 99));
     assert_eq!(row(true, true, false), expected(255, 129, 3, 1, 109));
     assert_eq!(row(false, false, false), expected(255, 175, 95, 95, 162));
+    let plus = sign_image(24, true, true, false, Origin::Native);
+    let column: Vec<_> = (0..24).filter(|&y| plus[(11, y)].a() > 0).collect();
+    assert_eq!(column, (3..19).collect::<Vec<_>>());
 }

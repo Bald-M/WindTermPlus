@@ -47,7 +47,7 @@ pub(in crate::ui::dialogs) fn property_table(
     };
     label(
         s.ui,
-        foot.right_center() - vec2(53.125, 0.5),
+        foot.right_center() - vec2(53.08, 0.5),
         s.lang.pick("&Modify", "修改(&M)"),
         ink,
     );
