@@ -23,7 +23,7 @@ pub(in crate::ui) enum Symbol {
     Expand,
     Restore,
     OpenSession,
-    Up,
+    Left,
     Reload,
     Sync,
     Command,
@@ -271,12 +271,12 @@ impl Pen {
                     self.stroke(&[vec2(x, -2.75), vec2(x + 2.5, 0.), vec2(x, 2.75)]);
                 }
             }
-            Up => {
-                self.line(vec2(0.25, -7.), vec2(0.25, 7.25), 1.);
+            Left => {
+                self.line(vec2(-7., 0.25), vec2(7.25, 0.25), 1.);
                 for sign in [-1., 1.] {
                     self.line(
-                        vec2(0.25 + 4.25 * sign, -3.),
-                        vec2(0.25 - 0.18 * sign, -7.5),
+                        vec2(-3., 0.25 + 4.25 * sign),
+                        vec2(-7.5, 0.25 - 0.18 * sign),
                         1.,
                     );
                 }
@@ -526,7 +526,7 @@ fn tool_mask(
         Connect,
         CloseTab,
         ResetLabel,
-        Up,
+        Left,
         Sync,
         ClearPath,
         FolderArrow,
@@ -753,7 +753,7 @@ fn small_toolbar_strokes_retain_fractional_coverage() {
 #[test]
 fn filer_controls_keep_their_native_stroke_bounds() {
     for (symbol, size, bounds) in [
-        (Symbol::Up, 24, [7, 4, 17, 20]),
+        (Symbol::Left, 24, [4, 7, 20, 17]),
         (Symbol::Sync, 24, [6, 3, 20, 20]),
         (Symbol::ClearPath, 24, [5, 6, 19, 16]),
         (Symbol::FolderArrow, 48, [8, 9, 40, 40]),
@@ -841,7 +841,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         Expand,
         Restore,
         OpenSession,
-        Up,
+        Left,
         Reload,
         Sync,
         Command,
@@ -942,7 +942,7 @@ fn both_one_x_strikes_cover_the_same_pixels() {
         Connect,
         CloseTab,
         ResetLabel,
-        Up,
+        Left,
         Sync,
         ClearPath,
         FolderArrow,

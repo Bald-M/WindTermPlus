@@ -206,7 +206,7 @@ pub fn tinted_tool(
         _ => p.tool_ink(),
     };
     let delta = match symbol {
-        Layout | Find | Menu | Plus | Up => vec2(0., -0.5),
+        Layout | Find | Menu | Plus | Left => vec2(0., -0.5),
         Dots => vec2(0., -1.),
         _ => egui::Vec2::ZERO,
     };
@@ -226,7 +226,7 @@ pub fn tool(ui: &mut Ui, p: Palette, center: Pos2, glyph: &str, hint: &str, size
         ico::MAGNIFYING_GLASS => Some(Find),
         ico::DOTS_THREE_VERTICAL => Some(Dots),
         ico::INFO => Some(Info),
-        ico::ARROW_UP => Some(Up),
+        ico::ARROW_LEFT => Some(Left),
         ico::ARROWS_CLOCKWISE => Some(Sync),
         ico::ARROW_CLOCKWISE => Some(Reload),
         ico::FOLDER_OPEN => Some(FolderArrow),
