@@ -123,6 +123,8 @@ pub struct Session {
     pub caret: egui::Rect,
     /// How many times input was sent, whoever sent it.
     pub inputs: std::cell::Cell<u64>,
+    /// Clearing the history removed the start of the line that is now the first.
+    cut: bool,
     marks: Arc<Mutex<marks::State>>,
     foreground: Option<prompt::Foreground>,
     /// The terminal device of an SSH client.
@@ -337,6 +339,7 @@ impl Session {
             started: Instant::now(),
             caret: egui::Rect::NOTHING,
             inputs: Default::default(),
+            cut: false,
             marks,
             foreground,
             #[cfg(unix)]
@@ -569,6 +572,9 @@ impl Session {
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
             self.lines.drop_history(t.history_size());
+            if t.history_size() > 0 {
+                self.cut = lines::wraps(&t.grid()[Line(-1)][..]);
+            }
             t.grid_mut().clear_history();
         }
     }
@@ -582,6 +588,7 @@ impl Session {
         if all && !term.mode().contains(TermMode::ALT_SCREEN) {
             term.grid_mut().clear_history();
             self.lines = Default::default();
+            self.cut = false;
         }
     }
 
@@ -589,6 +596,7 @@ impl Session {
         use alacritty_terminal::vte::ansi::Handler;
         self.grid.lock().reset_state();
         self.lines = Default::default();
+        self.cut = false;
     }
 
     pub fn select_all(&self) {

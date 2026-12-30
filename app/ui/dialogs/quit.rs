@@ -48,7 +48,7 @@ impl TerminalApp {
                 let mut cfg = self.cfg.clone();
                 cfg.interface.confirm_quit = false;
                 if let Err(e) = self.save(ctx, cfg) {
-                    self.dialog = Some(Dialog::Error(e));
+                    self.notify(e);
                     return;
                 }
             }

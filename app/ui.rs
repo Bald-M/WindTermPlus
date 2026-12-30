@@ -95,6 +95,8 @@ enum Dialog {
     ConfirmClose(u64, bool),
     Quit {
         silence: bool,
+        /// What was open before. It returns if the user stays.
+        parent: Option<Box<Dialog>>,
     },
     CloseTabs(Vec<u64>),
     Disconnect(u64),
@@ -111,6 +113,8 @@ struct Search {
     count: Option<usize>,
     miss: bool,
     focus: bool,
+    /// Enter and Esc of this frame belong to the search, not to another editor or a dialog.
+    keys: bool,
 }
 
 impl Search {
@@ -670,6 +674,12 @@ impl TerminalApp {
     }
 
     fn keyboard(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        // egui drops the focus on Esc before anything is drawn. Look at it here.
+        if let Some(search) = &mut self.find {
+            let focused = ctx.memory(|m| m.focused());
+            search.keys =
+                self.dialog.is_none() && focused.is_none_or(|id| id == Search::editor_id());
+        }
         if let Some(Dialog::Preferences {
             keyboard,
             draft,

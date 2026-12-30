@@ -316,9 +316,9 @@ impl Lexer {
                     }
                     let _ = chars.next_if(|next| c == '>' && *next == '>');
                     let _ = chars.next_if(|c| matches!(c, '|' | '<' | '>'));
-                    // `2>&1` duplicates a descriptor instead of naming a file.
-                    let duplicate = chars.next_if_eq(&'&').is_some();
-                    self.target = Some(c == '>' && !duplicate);
+                    // `>&file` names a file. The number in `2>&1` is no system path.
+                    let _ = chars.next_if_eq(&'&');
+                    self.target = Some(c == '>');
                 }
                 '&' if chars.peek() == Some(&'>') => self.end_word(),
                 '|' => {
@@ -400,19 +400,77 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
         let with_value: &[&str] = match name.as_str() {
             "sudo" | "doas" => {
                 found.push(Risk::Privilege);
-                &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"]
+                &[
+                    "-u",
+                    "-g",
+                    "-h",
+                    "-p",
+                    "-C",
+                    "-T",
+                    "-U",
+                    "-D",
+                    "-R",
+                    "-r",
+                    "-t",
+                    "--user",
+                    "--group",
+                    "--host",
+                    "--prompt",
+                    "--close-from",
+                    "--command-timeout",
+                    "--other-user",
+                    "--chdir",
+                    "--chroot",
+                    "--role",
+                    "--type",
+                ]
             }
-            "xargs" => &["-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E", "-J", "-R"],
-            "env" => &["-u", "-C"],
-            "nice" | "ionice" => &["-n", "-c", "-p"],
-            "timeout" | "gtimeout" => &["-s", "-k"],
+            "xargs" => &[
+                "-I",
+                "-n",
+                "-P",
+                "-L",
+                "-s",
+                "-d",
+                "-a",
+                "-E",
+                "-J",
+                "-R",
+                "--max-args",
+                "--max-procs",
+                "--max-chars",
+                "--delimiter",
+                "--arg-file",
+                "--process-slot-var",
+            ],
+            "env" => &["-u", "-C", "--unset", "--chdir"],
+            "nice" | "ionice" => &[
+                "-n",
+                "-c",
+                "-p",
+                "--adjustment",
+                "--class",
+                "--classdata",
+                "--pid",
+            ],
+            "timeout" | "gtimeout" => &["-s", "-k", "--signal", "--kill-after"],
             "watch" => &["-n", "--interval"],
-            "parallel" => &["-j", "-n", "-N", "-I", "--jobs"],
-            "flock" => &["-w", "-E"],
+            "parallel" => &[
+                "-j",
+                "-n",
+                "-N",
+                "-I",
+                "--jobs",
+                "--max-args",
+                "--max-replace-args",
+            ],
+            "flock" => &["-w", "-E", "--timeout", "--wait", "--conflict-exit-code"],
+            "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
+            "time" => &["-f", "-o", "--format", "--output"],
             "exec" => &["-a"],
-            "nohup" | "command" | "builtin" | "time" | "caffeinate" | "setsid" | "stdbuf"
-            | "busybox" | "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!"
-            | "{" | "}" | "noglob" | "trap" => &[],
+            "caffeinate" => &["-t", "-w"],
+            "nohup" | "command" | "builtin" | "setsid" | "busybox" | "then" | "do" | "else"
+            | "elif" | "if" | "while" | "until" | "!" | "{" | "}" | "noglob" | "trap" => &[],
             _ => break (name, rest),
         };
         let options = |mut words: &'a [String]| {
@@ -673,11 +731,38 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
                 }
                 let remote: Vec<_> = rest.map(String::as_str).collect();
                 inspect(&remote.join(" "), depth + 1, found);
-            } else if let Some(at) = args
-                .iter()
-                .position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
-            {
-                if let Some(script) = args.get(at + 1) {
+                return;
+            }
+            // Only the options of the shell count. A script can have a `-c` of its own.
+            let mut rest = args.iter();
+            let (mut inline, mut operand) = (false, None);
+            while let Some(arg) = rest.next() {
+                match arg.trim_start_matches('-') {
+                    "" => {
+                        operand = rest.next();
+                        break;
+                    }
+                    "rcfile" | "init-file" => {
+                        rest.next();
+                    }
+                    "login" | "norc" | "noprofile" | "posix" => (),
+                    "command" => inline = true,
+                    _ if arg.starts_with("--") => (),
+                    _ if arg.starts_with(['-', '+']) => {
+                        inline |= arg.starts_with('-') && arg.contains('c');
+                        // As in `bash -ceuo pipefail 'ls'`.
+                        if arg.contains(['o', 'O']) {
+                            rest.next();
+                        }
+                    }
+                    _ => {
+                        operand = Some(arg);
+                        break;
+                    }
+                }
+            }
+            if inline {
+                if let Some(script) = operand {
                     inspect(script, depth + 1, found);
                 }
             } else if first.contains('$')

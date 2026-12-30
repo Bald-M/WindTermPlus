@@ -552,8 +552,14 @@ impl TerminalApp {
                 {
                     return;
                 }
+                if matches!(self.dialog, Some(Dialog::Quit { .. })) {
+                    return;
+                }
                 if self.cfg.interface.confirm_quit && self.desk.panes.values().any(Pane::live) {
-                    self.dialog = Some(Dialog::Quit { silence: false });
+                    self.dialog = Some(Dialog::Quit {
+                        silence: false,
+                        parent: self.dialog.take().map(Box::new),
+                    });
                 } else {
                     self.quit(ctx);
                 }

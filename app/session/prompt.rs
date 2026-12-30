@@ -255,8 +255,8 @@ impl Session {
     }
 
     /// The most recent visible output, for a request the user explicitly attached it to.
-    pub(crate) fn recent_output(&self, rows: i32) -> String {
-        self.output_rows(rows + 1, true).0
+    pub(crate) fn recent_output(&self, rows: i32, redact: impl FnOnce(String) -> String) -> String {
+        Self::crop(self.output_rows(rows + 1, true), redact)
     }
 
     /// Redact whole logical lines with context before cropping to the requested
@@ -266,7 +266,10 @@ impl Session {
         rows: u16,
         redact: impl FnOnce(String) -> String,
     ) -> String {
-        let (text, skip) = self.output_rows(i32::from(rows), false);
+        Self::crop(self.output_rows(i32::from(rows), false), redact)
+    }
+
+    fn crop((text, skip): (String, usize), redact: impl FnOnce(String) -> String) -> String {
         redact(text)
             .split('\n')
             .skip(skip)
@@ -293,20 +296,19 @@ impl Session {
         }
         let mut line = top.max(end - (rows - 1));
         // A cropped prefix might include the label that identifies a secret.
-        if !include_cursor {
-            while line > top && line <= end && wraps(&term.grid()[line - 1i32][..]) {
-                line += 1i32;
-            }
+        if self.cut && line == top {
+            line += 1i32;
+        }
+        while line > top && line <= end && wraps(&term.grid()[line - 1i32][..]) {
+            line += 1i32;
         }
         if line > end {
             return Default::default();
         }
         let first = line;
-        if !include_cursor {
-            // A PEM header can be outside the requested range while the footer
-            // is still being printed. Bound the lookback even for huge histories.
-            line = top.max(first - 128i32);
-        }
+        // A PEM header can be outside the requested range while the footer
+        // is still being printed. Bound the lookback even for huge histories.
+        line = top.max(first - 128i32);
         let mut skip = 0;
         let mut text = String::new();
         while line <= end {

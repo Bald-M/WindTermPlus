@@ -211,10 +211,9 @@ impl Entry {
             label(cells[n].shrink2(vec2(5., 0.)), value, ink);
         };
         if ui.is_rect_visible(cells[1])
-            && let Some(time) = self.modified
+            && let Some(date) = self.modified.and_then(date)
         {
-            let date = chrono::DateTime::<chrono::Local>::from(time).format("%Y/%m/%d %H:%M:%S");
-            cell(1, &date.to_string());
+            cell(1, &date);
         }
         if ui.is_rect_visible(cells[2]) {
             cell(2, self.kind(lang));

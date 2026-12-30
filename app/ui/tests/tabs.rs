@@ -640,3 +640,38 @@ fn terminal_shortcuts_clear_screen_and_history_separately() {
     assert!(!app.active().unwrap().text().contains("echo one"));
     assert_eq!(app.active().unwrap().inputs.get(), before);
 }
+
+#[test]
+fn an_open_search_leaves_enter_and_escape_to_other_editors_and_dialogs() {
+    let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
+    four_tabs(&ctx, &mut app);
+    let press = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    app.run(&ctx, Command::Find);
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![]);
+    slow_click(&ctx, &mut app, egui::pos2(700., 76.));
+    let address = ctx.memory(|m| m.focused()).unwrap();
+    assert_ne!(address, Search::editor_id());
+    app.docks.address = "host.invalid".into();
+    window_frame(&ctx, &mut app, vec![press(Key::Enter)]);
+    let Some(Dialog::Server { draft, .. }) = app.dialog.take() else {
+        panic!("the address bar did not get the key");
+    };
+    assert_eq!(draft.host, "host.invalid");
+
+    let id = app.desk.active_id().unwrap();
+    app.find.get_or_insert_default();
+    app.run(&ctx, Command::Rename(id));
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![press(Key::Escape)]);
+    assert!(app.dialog.is_none() && app.find.is_some());
+    window_frame(&ctx, &mut app, vec![]);
+    window_frame(&ctx, &mut app, vec![press(Key::Escape)]);
+    assert!(app.find.is_none());
+}

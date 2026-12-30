@@ -447,7 +447,10 @@ fn quitting_asks_with_no_as_the_default_and_remembers_only_a_yes() {
     for answer in [Key::Enter, Key::N, Key::Escape] {
         app.run(&ctx, Command::Quit);
         click_label(&ctx, &mut app, again);
-        assert!(matches!(app.dialog, Some(Dialog::Quit { silence: true })));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::Quit { silence: true, .. })
+        ));
         for events in [vec![], vec![key(answer)], vec![], vec![]] {
             window_frame(&ctx, &mut app, events);
         }
@@ -467,4 +470,42 @@ fn quitting_asks_with_no_as_the_default_and_remembers_only_a_yes() {
     click_label(&ctx, &mut app, "Yes");
     assert!(app.quitting);
     assert!(!Settings::read(&path).unwrap().interface.confirm_quit);
+}
+
+#[test]
+fn staying_after_quit_returns_to_the_unsaved_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    let id = open_main_with_cat(&ctx, &mut app, dir.path());
+    app.run(&ctx, Command::Rename(id));
+    let Some(Dialog::Rename { name, .. }) = &mut app.dialog else {
+        panic!("no rename dialog");
+    };
+    *name = "draft".into();
+    let kept = |app: &TerminalApp| matches!(&app.dialog, Some(Dialog::Rename { name, .. }) if name == "draft");
+    // A second request must not bury the first question.
+    app.run(&ctx, Command::Quit);
+    app.run(&ctx, Command::Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Quit { .. })));
+    click_label(&ctx, &mut app, "No");
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(kept(&app) && !app.quitting);
+
+    // The dialog only takes the pointer once its size is known.
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(20., 700.));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(kept(&app), "a click outside discarded the draft");
+    let escape = Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window_frame(&ctx, &mut app, vec![escape]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(app.dialog.is_none());
 }
