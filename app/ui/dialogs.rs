@@ -500,6 +500,14 @@ impl TerminalApp {
             }
             self.docks.show_sessions();
         } else {
+            if !self.cfg.servers.contains(&server) {
+                let mut cfg = self.cfg.clone();
+                cfg.servers.push(server.clone());
+                // Connect even if the settings cannot be written.
+                if let Err(e) = self.save(ctx, cfg) {
+                    self.notify(e);
+                }
+            }
             self.open(ctx, Target::Remote(server.protocol, server), None);
         }
         Ok(())
