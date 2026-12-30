@@ -283,3 +283,24 @@ fn a_request_can_delete_lines() {
     hit(&ctx, &mut app, Key::Enter);
     assert_eq!(state(&app).0, "b = 2\n");
 }
+
+#[test]
+fn applying_with_the_mouse_returns_to_the_editor() {
+    let mock = Mock::start(|_| Answer::Json(200, text("app:\n  name: demo")));
+    let (ctx, mut app) = open(&mock, "/srv/a.yaml", "");
+    app.cfg.ai.editor_prediction = false;
+    for button in ["修改要求", "放弃", "应用 ↵"] {
+        command(&ctx, &mut app, Key::K);
+        type_text(&ctx, &mut app, "写");
+        hit(&ctx, &mut app, Key::Enter);
+        wait_label(&ctx, &mut app, "应用 ↵");
+        click_label(&ctx, &mut app, button);
+        window_frame(&ctx, &mut app, vec![]);
+        if button == "修改要求" {
+            hit(&ctx, &mut app, Key::Escape);
+        }
+    }
+    assert_eq!(state(&app).0, "app:\n  name: demo");
+    type_text(&ctx, &mut app, "!");
+    assert_eq!(state(&app).0, "app:\n  name: demo!");
+}

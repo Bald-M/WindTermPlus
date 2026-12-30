@@ -269,7 +269,28 @@ impl TerminalFont {
     }
 }
 
+/// The platform adapter for screen readers panics if the focus is on a widget
+/// that is not in the window. A widget may get the focus one frame before it
+/// appears, so report the window itself until then.
+struct ReportedFocus;
+
+impl egui::Plugin for ReportedFocus {
+    fn debug_name(&self) -> &'static str {
+        "Reported focus"
+    }
+
+    fn output_hook(&mut self, output: &mut egui::FullOutput) {
+        if let Some(update) = &mut output.platform_output.accesskit_update
+            && !update.nodes.iter().any(|(id, _)| *id == update.focus)
+            && let Some(tree) = &update.tree
+        {
+            update.focus = tree.root;
+        }
+    }
+}
+
 pub fn setup(ctx: &egui::Context, theme: Theme) {
+    ctx.add_plugin(ReportedFocus);
     #[cfg(target_os = "macos")]
     ctx.add_plugin(super::core_text::NativeText::default());
     let mut fonts = FontDefinitions::default();
