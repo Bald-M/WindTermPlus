@@ -65,6 +65,20 @@ These changes will ship in the first release, 0.1.0.
 - Input no longer reaches another pane when you switch focus or paste quickly.
 - Saving settings from several windows at once no longer overwrites sessions.
 - SFTP transfer button labels no longer wrap and overlap in a narrow Filer panel.
+- The app no longer crashes when a folder contains a file with an invalid modification date.
+- Terminal output attached to an AI request no longer includes the end of a credential whose first rows were cut off.
+- Command warnings now also cover `bash -ce`, redirections with `>&`, and long options of `xargs`, `sudo`, `timeout`, and similar commands.
+- Quitting with a dialog open no longer discards what was typed in it. Answer **No** to return to it.
+- A click outside a dialog no longer discards what was typed in it.
+- `Enter` and `Esc` in the address bar or a dialog no longer go to an open find bar.
+- The AI assistant responds to its keys again after input method composition is interrupted by a change of focus.
+- The command history popup stays responsive with thousands of commands.
+- Downloads to exFAT and other disks without exclusive rename no longer fail at the end.
+- Downloading a file that is still growing, such as a log, no longer fails.
+- An upload that times out now tries to remove its partial file from the server.
+- Saving settings no longer replaces a `settings.json` that is a symbolic link.
+- A single failed connection no longer stops the MCP service.
+- Adding MCP to Codex or Claude Code installed through npm now works when the app is opened from Finder. On Windows, the npm versions are now found.
 
 ### Known limitations
 
