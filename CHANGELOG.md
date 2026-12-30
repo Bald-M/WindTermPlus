@@ -42,6 +42,7 @@ These changes will ship in the first release, 0.1.0.
 
 - Workspace, menus, session settings, and preferences modeled on WindTerm 2.7, with light and dark themes.
 - English and Simplified Chinese interfaces. English is the default.
+- A pin button in the menu bar keeps the window on top of other windows.
 - Custom keyboard shortcuts. Search, reassign, disable, or reset them, with conflict warnings and JSON import and export.
 - A library of 320 session icons with categories, search, favorites, and recently used icons. You can also import PNG and static SVG files.
 - Four more built-in terminal fonts: JetBrains Mono, IBM Plex Mono, Source Code Pro, and Space Mono.

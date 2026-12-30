@@ -117,8 +117,8 @@ impl TerminalApp {
             }
         }
         let right = |x| pos2(r.right() - x, y);
-        // On a narrow window retain all four tools as icon buttons.
-        let compact = r.right() - x < if english { 236. } else { 184. };
+        // On a narrow window retain all five tools as icon buttons.
+        let compact = r.right() - x < if english { 260. } else { 208. };
         let (focus_x, focus_width, tunnel_x, tunnel_width, find_x) = if compact {
             (44., 24., 71., 24., 98.)
         } else if english {
@@ -259,5 +259,26 @@ impl TerminalApp {
         {
             *pending = Some(Find);
         }
+        let label = lang.pick("Always on Top", "窗口置顶");
+        let pin = hit(
+            ui,
+            Rect::from_center_size(right(find_x + 24.), vec2(19., 21.)),
+            label,
+        );
+        let (fill, ink) = if self.on_top {
+            (Some(p.accent), p.on_accent)
+        } else if pin.hovered() {
+            (Some(p.hover), p.text)
+        } else {
+            (None, p.tool_ink())
+        };
+        if let Some(fill) = fill {
+            ui.painter().rect_filled(pin.rect, 0., fill);
+        }
+        icons::draw(ui, pin.rect.center(), icons::Symbol::Pushpin, ink);
+        if pin.clicked() {
+            *pending = Some(ToggleOnTop);
+        }
+        pin.on_hover_text(self.cfg.hint(ToggleOnTop, label));
     }
 }
