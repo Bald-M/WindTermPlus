@@ -46,6 +46,17 @@ pub enum MarkerStyle {
     Line,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerminalFont {
+    JetBrainsMono,
+    IbmPlexMono,
+    SourceCodePro,
+    SpaceMono,
+    #[default]
+    #[serde(other)]
+    RobotoMono,
+}
+
 /// Options for the workbench, independent of any particular connection.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,6 +92,7 @@ pub struct Interface {
     pub line_spacing: f32,
     pub character_spacing: f32,
     pub theme_fonts: bool,
+    pub terminal_font: TerminalFont,
     /// The size before zooming, if the theme does not decide.
     pub base_size: f32,
     pub alternate_rows: bool,
@@ -132,6 +144,7 @@ impl Default for Interface {
             line_spacing: 0.,
             character_spacing: 0.,
             theme_fonts: true,
+            terminal_font: TerminalFont::default(),
             base_size: 13.,
             alternate_rows: false,
             caret_line: true,
@@ -194,6 +207,14 @@ impl Interface {
         self.blink_period = self.blink_period.clamp(0., 5.);
         self.caret_width = self.caret_width.clamp(0., 5.);
         self.columns = self.columns.chars().take(128).collect();
+    }
+
+    pub fn font_face(&self) -> TerminalFont {
+        if self.theme_fonts {
+            TerminalFont::default()
+        } else {
+            self.terminal_font
+        }
     }
 
     /// The font size at zoom level zero.

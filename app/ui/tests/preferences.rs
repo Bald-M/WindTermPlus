@@ -515,6 +515,7 @@ fn every_preferences_page_uses_one_language() {
     let same = [
         "dige-black",
         "Roboto Mono",
+        "user@host:~$",
         "OpenAI",
         "Codex",
         "Claude Code",
@@ -877,4 +878,51 @@ fn mcp_connectors_has_localized_access_and_agent_controls() {
             assert!(label_rect(&out, label).is_some(), "missing {label}");
         }
     }
+}
+
+#[test]
+fn terminal_font_selection_survives_restart_and_theme_override() {
+    use crate::TerminalFont;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(path.clone());
+    app.run(&ctx, Command::Settings);
+    for label in [
+        "Font",
+        "Prefer theme fonts",
+        "Roboto Mono",
+        "JetBrains Mono",
+        "Apply",
+    ] {
+        click_label(&ctx, &mut app, label);
+    }
+    window_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.cfg.interface.font_face(), TerminalFont::JetBrainsMono);
+    let mut opt = Settings::read(&path).unwrap().interface;
+    assert_eq!(opt.font_face(), TerminalFont::JetBrainsMono);
+    opt.theme_fonts = true;
+    assert_eq!(opt.font_face(), TerminalFont::RobotoMono);
+    opt.theme_fonts = false;
+    assert_eq!(opt.font_face(), TerminalFont::JetBrainsMono);
+}
+
+#[test]
+fn optional_terminal_fonts_cover_printable_ascii_at_one_width() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    window_frame(&ctx, &mut app, vec![]);
+    ctx.fonts_mut(|fonts| {
+        for &(face, name) in theme::TERMINAL_FONTS {
+            if face == crate::TerminalFont::RobotoMono {
+                continue;
+            }
+            let font = egui::FontId::new(13., face.family());
+            let width = fonts.glyph_width(&font, 'M');
+            assert!(width > 0.);
+            for ch in ' '..='~' {
+                assert!(fonts.has_glyph(&font, ch), "{name}: {ch}");
+                assert_eq!(fonts.glyph_width(&font, ch), width, "{name}: {ch}");
+            }
+        }
+    });
 }

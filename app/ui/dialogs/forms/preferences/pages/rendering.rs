@@ -152,53 +152,25 @@ fn font(s: &mut Sheet<'_>, cfg: &mut Settings) {
         2.
     };
     s.group_box(l.pick("Default Font", "默认字体"), 9., 241. + grown);
-    s.caption(
-        12.,
-        48.,
-        l.pick(
-            "Bold type indicates fixed-width fonts:",
-            "粗体表示固定宽度字体:",
-        ),
-    );
-    let bundled = l.pick(
-        "The interface uses the bundled Roboto Mono and the system fallback for CJK text.",
-        "界面使用内置 Roboto Mono，中日韩文字使用系统后备字体。",
-    );
-    for (i, (name, value)) in [
-        (l.pick("Font family &1:", "字体系列 &1:"), "Roboto Mono"),
-        (l.pick("Font family &2:", "字体系列 &2:"), ""),
-        (l.pick("Font family &3:", "字体系列 &3:"), ""),
-        (l.pick("Font family &4:", "字体系列 &4:"), ""),
-        (
-            l.pick("Font &weight:", "字体粗细:(&W)"),
-            l.pick("Normal", "常规"),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = 62. + i as f32 * 29.;
-        s.caption(12., y + 11.5, name);
-        s.disabled_combo(s.pref(l.at(119., 93.), y), value, bundled);
-    }
-    s.caption(
-        12.,
-        218. + grown / 2.,
-        l.pick("Font &size:", "字体大小:(&S)"),
-    );
-    let r = s.pref(l.at(119., 93.), 206. + grown / 2.);
-    let pixels = l.pick(" pixels", " 像素");
     let opt = &mut cfg.interface;
     let old = opt.font_base();
+    let x = l.at(139., 93.);
+    let hint = l.pick(
+        "Turn off Prefer theme fonts to change the font and size.",
+        "取消“首选主题字体”后可更改字体和字号。",
+    );
+    s.caption(12., 55., l.pick("Terminal &font:", "终端字体(&F):"));
+    let family = s.pref(x, 43.);
     if opt.theme_fonts {
-        s.inactive_number(
-            r,
-            &format!("{old}{pixels}"),
-            l.pick(
-                "Turn off Prefer theme fonts to change the size.",
-                "取消“首选主题字体”后可更改字体大小。",
-            ),
-        );
+        s.disabled_combo(family, theme::TERMINAL_FONTS[0].1, hint);
+    } else {
+        s.option(family, &mut opt.terminal_font, theme::TERMINAL_FONTS);
+    }
+    s.caption(12., 89., l.pick("Font &size:", "字体大小:(&S)"));
+    let r = s.pref(x, 77.);
+    let pixels = l.pick(" pixels", " 像素");
+    if opt.theme_fonts {
+        s.inactive_number(r, &format!("{old}{pixels}"), hint);
     } else {
         s.number(r, &mut opt.base_size, 6.0..=72., 1., pixels);
     }
@@ -207,6 +179,20 @@ fn font(s: &mut Sheet<'_>, cfg: &mut Settings) {
         l.pick("&Prefer theme fonts", "首选主题字体(&P)"),
         &mut opt.theme_fonts,
     );
+    s.caption(12., 125., l.pick("Preview", "预览"));
+    let preview = s
+        .row(12., 143., s.width() - 24.)
+        .with_max_y(s.at(0., 226.).y);
+    s.field_background(preview);
+    s.ui.painter()
+        .with_clip_rect(preview.intersect(s.ui.clip_rect()))
+        .text(
+            preview.left_center() + egui::vec2(8., 0.),
+            egui::Align2::LEFT_CENTER,
+            "user@host:~$ git status\n0O 1Il | {} [] => != / *",
+            egui::FontId::new(opt.font_base(), opt.font_face().family()),
+            s.p.text,
+        );
     // The zoom level on the Text page is relative to this size.
     let change = opt.font_base() - old;
     if change != 0. {

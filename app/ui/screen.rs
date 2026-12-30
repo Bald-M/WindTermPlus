@@ -162,7 +162,10 @@ impl Metrics {
         let margin_cell = (glyph * scale).ceil() / scale;
         // Match the glyph atlas advance for terminal columns. Keep the
         // timestamp and number margins on integral device pixels.
-        let advance = if cfg!(target_os = "macos") && matches!(scale, 1. | 2.) {
+        let advance = if cfg!(target_os = "macos")
+            && display.preferences.font_face() == crate::TerminalFont::RobotoMono
+            && matches!(scale, 1. | 2.)
+        {
             super::theme::glyph_advance('M', font.size) * factor
         } else {
             text_cell
@@ -413,7 +416,7 @@ pub fn show(
 ) -> egui::Response {
     let lang = crate::Language::current(ui.ctx());
     let p = display.palette;
-    let font = FontId::new(display.font_size, super::theme::terminal_family());
+    let font = FontId::new(display.font_size, display.preferences.font_face().family());
     let m = Metrics::new(ui, rect, &font, &display);
     s.resize(m.size());
     let response = ui.interact(rect, terminal_id(id), Sense::click_and_drag());
