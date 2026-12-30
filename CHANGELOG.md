@@ -19,7 +19,7 @@ These changes will ship in the first release, 0.1.0.
 
 **SSH and files**
 
-- Connect and authenticate through system OpenSSH, and organize saved sessions in groups. Connecting from **New Session** asks for a missing user name and a password or private key, and saves the session without the password.
+- Connect and authenticate through system OpenSSH, and organize saved sessions in groups. Connecting from **New Session** asks for a missing user name and a password or private key, and saves the session without the password. Behind a jump host or proxy, the password is never submitted automatically, so enter it in the terminal.
 - Upload and download files in SFTP sessions. On macOS and Linux, Filer can browse remote directories over an SSH connection you already authenticated.
 - Right-click in the remote file list to create, upload, download, rename, move, or delete items, and to change permissions, all over the current SSH connection. Directories can be downloaded whole. Available on macOS and Linux.
 - Double-click a remote text file to edit it in a window and save it back, or press the space bar for a read-only preview. Both show line numbers, highlight the current line, mark indentation levels with vertical guides, and color the syntax of common languages and configuration files, including fenced code in Markdown. Available on macOS and Linux.
@@ -45,6 +45,7 @@ These changes will ship in the first release, 0.1.0.
 - Workspace, menus, session settings, and preferences modeled on WindTerm 2.7, with light and dark themes.
 - English and Simplified Chinese interfaces. English is the default.
 - A pin button in the menu bar keeps the window on top of other windows.
+- Quitting with sessions still running asks for confirmation, with **No** as the default. You can turn the message off and restore it in preferences.
 - Custom keyboard shortcuts. Search, reassign, disable, or reset them, with conflict warnings and JSON import and export.
 - A library of 320 session icons with categories, search, favorites, and recently used icons. You can also import PNG and static SVG files.
 - Four more built-in terminal fonts: JetBrains Mono, IBM Plex Mono, Source Code Pro, and Space Mono.
@@ -68,7 +69,8 @@ These changes will ship in the first release, 0.1.0.
 ### Known limitations
 
 - The Telnet, raw TCP, and serial settings pages are previews and cannot connect yet.
-- Script triggers, a built-in editor, tmux control mode, and importing the original session library are not implemented yet.
+- The built-in editor opens only remote text files. Editing local files in the app is not supported yet.
+- Script triggers, tmux control mode, and importing the original session library are not implemented yet.
 - The macOS app is ad-hoc signed and unnotarized.
 
 ### License
