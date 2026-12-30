@@ -361,6 +361,9 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         let _ = self.finish();
+        // A concurrently spawned PTY can briefly inherit the descriptor before exec.
+        #[cfg(unix)]
+        let _ = rustix::fs::flock(&self.file, rustix::fs::FlockOperation::Unlock);
     }
 }
 

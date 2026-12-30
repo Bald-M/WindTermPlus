@@ -23,6 +23,8 @@ pub(super) fn zsh(home: &Path, ai: AiSettings) -> (Context, TerminalApp) {
 }
 
 fn shell(ctx: &Context, app: &TerminalApp, home: &Path) -> Session {
+    // Ubuntu runs compinit from /etc/zsh/zshrc, which leaves Tab to zsh.
+    std::fs::write(home.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
     std::fs::write(home.join(".zshrc"), "PROMPT='%% '\nunsetopt beep\n").unwrap();
     let mut launch = Launch {
         env: Vec::new(),
