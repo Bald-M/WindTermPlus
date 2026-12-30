@@ -316,9 +316,9 @@ impl Lexer {
                     }
                     let _ = chars.next_if(|next| c == '>' && *next == '>');
                     let _ = chars.next_if(|c| matches!(c, '|' | '<' | '>'));
-                    // `2>&1` duplicates a descriptor instead of naming a file.
-                    let duplicate = chars.next_if_eq(&'&').is_some();
-                    self.target = Some(c == '>' && !duplicate);
+                    // `>&file` names a file. The number in `2>&1` is no system path.
+                    let _ = chars.next_if_eq(&'&');
+                    self.target = Some(c == '>');
                 }
                 '&' if chars.peek() == Some(&'>') => self.end_word(),
                 '|' => {
@@ -400,19 +400,69 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
         let with_value: &[&str] = match name.as_str() {
             "sudo" | "doas" => {
                 found.push(Risk::Privilege);
-                &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"]
+                &[
+                    "-u",
+                    "-g",
+                    "-h",
+                    "-p",
+                    "-C",
+                    "-T",
+                    "-U",
+                    "-D",
+                    "-R",
+                    "-r",
+                    "-t",
+                    "--user",
+                    "--group",
+                    "--host",
+                    "--prompt",
+                    "--close-from",
+                    "--command-timeout",
+                    "--other-user",
+                    "--chdir",
+                    "--chroot",
+                    "--role",
+                    "--type",
+                ]
             }
-            "xargs" => &["-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E", "-J", "-R"],
-            "env" => &["-u", "-C"],
-            "nice" | "ionice" => &["-n", "-c", "-p"],
-            "timeout" | "gtimeout" => &["-s", "-k"],
+            "xargs" => &[
+                "-I",
+                "-n",
+                "-P",
+                "-L",
+                "-s",
+                "-d",
+                "-a",
+                "-E",
+                "-J",
+                "-R",
+                "--max-args",
+                "--max-procs",
+                "--max-chars",
+                "--delimiter",
+                "--arg-file",
+                "--process-slot-var",
+            ],
+            "env" => &["-u", "-C", "--unset", "--chdir"],
+            "nice" | "ionice" => &[
+                "-n",
+                "-c",
+                "-p",
+                "--adjustment",
+                "--class",
+                "--classdata",
+                "--pid",
+            ],
+            "timeout" | "gtimeout" => &["-s", "-k", "--signal", "--kill-after"],
             "watch" => &["-n", "--interval"],
             "parallel" => &["-j", "-n", "-N", "-I", "--jobs"],
-            "flock" => &["-w", "-E"],
+            "flock" => &["-w", "-E", "--timeout", "--wait", "--conflict-exit-code"],
+            "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
+            "time" => &["-f", "-o", "--format", "--output"],
             "exec" => &["-a"],
-            "nohup" | "command" | "builtin" | "time" | "caffeinate" | "setsid" | "stdbuf"
-            | "busybox" | "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!"
-            | "{" | "}" | "noglob" | "trap" => &[],
+            "nohup" | "command" | "builtin" | "caffeinate" | "setsid" | "busybox" | "then"
+            | "do" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "}" | "noglob"
+            | "trap" => &[],
             _ => break (name, rest),
         };
         let options = |mut words: &'a [String]| {
@@ -675,10 +725,18 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
                 inspect(&remote.join(" "), depth + 1, found);
             } else if let Some(at) = args
                 .iter()
-                .position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
+                .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'))
             {
-                if let Some(script) = args.get(at + 1) {
-                    inspect(script, depth + 1, found);
+                // More options can stand before the script, as in `bash -c -e 'ls'`.
+                // An `o` among them takes a name, as in `bash -ceuo pipefail 'ls'`.
+                let mut rest = args[at..].iter();
+                while let Some(arg) = rest.next() {
+                    if !arg.starts_with(['-', '+']) {
+                        inspect(arg, depth + 1, found);
+                        break;
+                    } else if !arg.starts_with("--") && arg.contains(['o', 'O']) {
+                        rest.next();
+                    }
                 }
             } else if first.contains('$')
                 || (piped && (matches!(first, "" | "/dev/stdin") || short('s')))

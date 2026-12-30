@@ -501,7 +501,8 @@ impl TerminalApp {
             };
         }
         if panel.attach {
-            shared.terminal_output = session.recent_output(OUTPUT_ROWS);
+            shared.terminal_output =
+                session.recent_output(OUTPUT_ROWS, |text| crate::ai::safety::redact(&text));
         }
         let shared = (self.cfg.ai.share_context || panel.attach).then_some(shared);
         let facts = self.facts(panel.pane);
@@ -672,6 +673,10 @@ impl TerminalApp {
         lang: crate::Language,
         panel: &mut Panel,
     ) -> Option<Action> {
+        // The end of a composition goes to whatever has the focus by then.
+        if ui.memory(|m| !m.has_focus(request_id()) && !m.has_focus(command_id())) {
+            panel.composing = false;
+        }
         let mut action = None;
         let mut act = |clicked: bool, what| {
             if clicked {

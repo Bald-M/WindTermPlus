@@ -1398,3 +1398,21 @@ fn correction_honors_custom_tab_widgets_and_keeps_the_click_action() {
         line(app).as_deref() == Some("git checkout")
     });
 }
+
+#[test]
+fn leaving_the_request_ends_an_unfinished_composition() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    open(&ctx, &mut app);
+    window_frame(&ctx, &mut app, vec![]);
+    let request = ctx.memory(|m| m.focused()).unwrap();
+    let preedit = Event::Ime(egui::ImeEvent::Preedit("ni".into()));
+    window_frame(&ctx, &mut app, vec![preedit]);
+    ctx.memory_mut(|m| m.surrender_focus(request));
+    window_frame(&ctx, &mut app, vec![]);
+    ctx.memory_mut(|m| m.request_focus(request));
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(panel(&app));
+    window_frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+    assert!(!panel(&app));
+}

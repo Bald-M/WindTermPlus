@@ -453,3 +453,24 @@ fn bash_correction_uses_readline_only_when_it_can_verify_the_buffer() {
         wait(&mut s, "custom binding", line("grapCUSTOM"));
     }
 }
+
+#[test]
+fn a_secret_cut_by_the_requested_rows_is_never_returned() {
+    let home = tempfile::tempdir().unwrap();
+    let secret = format!("API_KEY={}", "k3y".repeat(60));
+    let mut launch = launch("sh", home.path(), false);
+    launch.args = vec!["-c".into(), format!("printf '{secret}\nnext'; sleep 5")];
+    let mut s = Session::spawn(
+        launch,
+        size(80, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut s, "output", |s| s.text().contains("next"));
+    for rows in 0..6 {
+        let text = s.recent_output(rows, |text| crate::ai::safety::redact(&text));
+        assert!(!text.contains("k3y"), "{rows}: {text}");
+        assert!(text.ends_with("next"), "{rows}: {text}");
+    }
+}
