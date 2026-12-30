@@ -27,7 +27,7 @@ pub(in crate::ui) struct Job {
     result: mpsc::Receiver<io::Result<()>>,
 }
 
-fn start<T: Send + 'static>(
+pub(super) fn start<T: Send + 'static>(
     ctx: &Context,
     socket: &Path,
     work: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
@@ -49,7 +49,7 @@ fn parse_mode(input: &str) -> Option<u32> {
     u32::from_str_radix(input, 8).ok()
 }
 
-fn failure(lang: Language, e: io::Error) -> String {
+pub(super) fn failure(lang: Language, e: io::Error) -> String {
     match e.kind() {
         io::ErrorKind::AlreadyExists => lang
             .pick("Destination already exists.", "目标已存在，未覆盖。")

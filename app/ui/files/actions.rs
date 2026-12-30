@@ -113,6 +113,11 @@ impl Files {
         {
             self.restore_focus = true;
         }
+        let previews = !egui::Popup::is_any_open(ctx)
+            && self
+                .selected
+                .and_then(|i| self.entries.get(i))
+                .is_some_and(|e| !e.directory);
         let mut clicked = false;
         raw.events.retain(|event| {
             if matches!(
@@ -120,6 +125,25 @@ impl Files {
                 Event::PointerButton { pressed: true, .. } | Event::Touch { .. }
             ) {
                 clicked = true;
+            }
+            if !clicked && previews {
+                match event {
+                    Event::Key {
+                        key: Key::Space,
+                        modifiers: Modifiers::NONE,
+                        pressed,
+                        repeat,
+                        ..
+                    } => {
+                        if *pressed && !*repeat && self.shortcut.is_none() {
+                            self.queue(ctx, Action::View { edit: false });
+                        }
+                        return false;
+                    }
+                    // The same key also arrives as text for the terminal.
+                    Event::Text(text) if text == " " => return false,
+                    _ => {}
+                }
             }
             if !clicked
                 && let Event::Key {

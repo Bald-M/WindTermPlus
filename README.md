@@ -142,7 +142,7 @@ Requests go directly to your chosen endpoint. WindTermPlus stores API keys in ma
 
 - **Connect with system OpenSSH.** Save hosts in groups and use your existing keys, agent, and jump hosts.
 - **Watch the server.** Click **Resources** below an SSH pane to see CPU, memory, processes, and network traffic. It needs no agent on the server. Available on macOS and Linux for supported Linux hosts.
-- **Manage remote files.** With SFTP enabled on macOS and Linux, **Filer** lists remote directories over the connection you already authenticated. Right-click to upload a file, download a directory, rename, move, or change permissions.
+- **Manage remote files.** With SFTP enabled on macOS and Linux, **Filer** lists remote directories over the connection you already authenticated. Double-click a text file to edit it, or press the space bar to preview it. Right-click to upload a file, download a directory, rename, move, or change permissions.
 - **Transfer files in SFTP.** Open a separate SFTP session to the same host from the terminal’s right-click menu.
 
 [SSH and SFTP (中文)](docs/terminal.md#ssh-和-sftp) · [Remote file actions (中文)](docs/terminal.md#远程文件管理器) · [Server resources (中文)](docs/terminal.md#ssh-服务器资源)

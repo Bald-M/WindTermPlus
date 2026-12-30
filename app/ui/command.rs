@@ -546,6 +546,11 @@ impl TerminalApp {
                 }
             }
             Quit => {
+                if let Some(Dialog::Document(doc)) = &mut self.dialog
+                    && doc.hold()
+                {
+                    return;
+                }
                 if self.cfg.interface.confirm_quit && self.desk.panes.values().any(Pane::live) {
                     self.dialog = Some(Dialog::ConfirmClose(None));
                 } else {

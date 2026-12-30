@@ -153,3 +153,39 @@ fn nested_walk_bounds_retained_paths_before_deleting_children() {
         assert!(!root.exists());
     });
 }
+
+#[test]
+fn replacing_content_keeps_the_file_and_refuses_unexpected_changes() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config '中文'");
+    let link = dir.path().join("link");
+    let long = vec![b'x'; 200_000];
+    fs::write(&file, &long).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink(&file, &link).unwrap();
+    let inode = file.metadata().unwrap().ino();
+    server(|s| {
+        assert_eq!(s.read(&link, 300_000).unwrap(), long);
+        assert_eq!(s.read(&file, 70_000).unwrap(), &long[..70_000]);
+        assert!(s.replace(&link, Some(&long), b"short").unwrap());
+        assert_eq!(fs::read(&file).unwrap(), b"short");
+        assert!(link.is_symlink());
+        let meta = file.metadata().unwrap();
+        assert_eq!((meta.ino(), meta.mode() & 0o777), (inode, 0o640));
+        // Neither a different nor a longer file may be replaced silently.
+        for current in ["other", "short and more"] {
+            fs::write(&file, current).unwrap();
+            assert!(!s.replace(&file, Some(b"short"), b"new").unwrap());
+            assert_eq!(fs::read(&file).unwrap(), current.as_bytes());
+        }
+        assert!(s.replace(&file, None, &long).unwrap());
+        assert_eq!(fs::read(&file).unwrap(), long);
+        assert!(s.replace(&file, Some(&long), b"").unwrap());
+        assert_eq!(s.read(&file, 10).unwrap(), b"");
+        let kind = s.read(dir.path(), 10).unwrap_err().kind();
+        assert_eq!(kind, io::ErrorKind::InvalidInput);
+        assert!(s.replace(&dir.path().join("gone"), None, b"a").is_err());
+        assert!(!dir.path().join("gone").exists());
+    });
+}

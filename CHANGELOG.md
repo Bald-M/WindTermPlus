@@ -22,6 +22,7 @@ These changes will ship in the first release, 0.1.0.
 - Connect and authenticate through system OpenSSH, and organize saved sessions in groups.
 - Upload and download files in SFTP sessions. On macOS and Linux, Filer can browse remote directories over an SSH connection you already authenticated.
 - Right-click in the remote file list to create, upload, download, rename, move, or delete items, and to change permissions, all over the current SSH connection. Directories can be downloaded whole. Available on macOS and Linux.
+- Double-click a remote text file to edit it in a window and save it back, or press the space bar for a read-only preview. Available on macOS and Linux.
 - View CPU, memory, network traffic, and processes on Linux servers over SSH. Available on macOS and Linux.
 - Optional session output logs, SSH startup commands, and X11 options. Logging is off by default.
 

@@ -306,3 +306,88 @@ fn ssh_filer_header_targets_directory_and_property_changes_only_the_open_file() 
     let _ = daemon.kill();
     let _ = daemon.wait();
 }
+
+#[test]
+#[ignore = "starts a one-shot loopback sshd with temporary keys"]
+fn ssh_filer_edits_on_double_click_and_previews_on_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("remote");
+    let file = home.join("a.txt");
+    fs::create_dir(&home).unwrap();
+    fs::write(&file, "one").unwrap();
+    let (ctx, mut app, mut daemon) = connect(dir.path(), &home);
+    let row = location(&ctx, &mut app, "a.txt");
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let space = || vec![key(Key::Space), Event::Text(" ".into())];
+
+    window_click(&ctx, &mut app, row);
+    window_frame(&ctx, &mut app, space());
+    wait(&ctx, &mut app, "预览");
+    let frame = wait(&ctx, &mut app, "one");
+    assert!(label_rect(&frame, "保存").is_none());
+    type_text(&ctx, &mut app, "ignored");
+    wait(&ctx, &mut app, "one");
+    window_frame(&ctx, &mut app, space());
+    assert!(app.dialog.is_none());
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    // The list has the focus again, so the preview opens a second time.
+    window_frame(&ctx, &mut app, space());
+    assert!(app.dialog.is_some());
+    wait(&ctx, &mut app, "one");
+    window_frame(&ctx, &mut app, vec![key(Key::Escape)]);
+    assert!(app.dialog.is_none());
+
+    for _ in 0..2 {
+        window_click(&ctx, &mut app, row);
+    }
+    wait(&ctx, &mut app, "编辑文件");
+    wait(&ctx, &mut app, "one");
+    type_text(&ctx, &mut app, "two ");
+    wait(&ctx, &mut app, "two one");
+    // Neither closing nor quitting discards the changes without asking.
+    window_frame(&ctx, &mut app, vec![key(Key::Escape)]);
+    wait(&ctx, &mut app, "更改尚未保存。");
+    app.run(&ctx, Command::Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Document(_))));
+    click_label(&ctx, &mut app, "保存");
+    wait(&ctx, &mut app, "已保存");
+    assert_eq!(fs::read(&file).unwrap(), b"two one");
+
+    fs::write(&file, "elsewhere").unwrap();
+    click_label(&ctx, &mut app, "two one");
+    type_text(&ctx, &mut app, "!");
+    press(
+        &ctx,
+        &mut app,
+        Key::S,
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+    );
+    wait(
+        &ctx,
+        &mut app,
+        "服务器上的文件已被修改，尚未保存。再次保存将覆盖它。",
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"elsewhere");
+    click_label(&ctx, &mut app, "保存");
+    wait(&ctx, &mut app, "已保存");
+    assert_eq!(fs::read(&file).unwrap().len(), "two one!".len());
+    type_text(&ctx, &mut app, "?");
+    click_label(&ctx, &mut app, "关闭");
+    click_label(&ctx, &mut app, "放弃更改");
+    assert!(app.dialog.is_none());
+    assert_eq!(fs::read(&file).unwrap().len(), "two one!".len());
+
+    // Not a single key reached the shell, which echoes its input.
+    let shell = app.active().unwrap().text();
+    assert_eq!(shell.trim(), "");
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+}

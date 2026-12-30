@@ -89,6 +89,7 @@ enum Dialog {
         error: String,
     },
     Filer(Box<files::Form>),
+    Document(Box<files::Document>),
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
     CloseTabs(Vec<u64>),
