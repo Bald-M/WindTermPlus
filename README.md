@@ -1,73 +1,41 @@
-<img align="right" src="assets/WindTermPlus.png" width="48" alt="">
+<div align="center">
+
+<img src="assets/WindTermPlus.png" width="112" alt="">
 
 # WindTermPlus
 
-**English** · [简体中文](README.zh-CN.md) · [Start](#quick-start) · [MCP](#codex-and-claude-code) · [MIT](LICENSE)
+**Local shells, SSH, and SFTP in one window, with an AI assistant that waits for your approval.**
 
-WindTermPlus brings local shells, SSH, and SFTP into one window on **macOS, Windows, and Linux**. Ask the AI assistant to draft a command or share selected terminals with Codex and Claude Code. Inspired by [WindTerm](https://github.com/kingToolbox/WindTerm), the app is built independently in Rust.
+An independent desktop terminal written in Rust, inspired by [WindTerm](https://github.com/kingToolbox/WindTerm).
 
-## AI assistant
-
-Ask **“Count HTTP 500 responses by path in `access.log`.”** The assistant suggests a command and explains how it works. Press `Tab` to insert it at the prompt. Check it, then press `Enter` to run it.
-
-![WindTermPlus generates a command, inserts it into zsh, counts errors by path, and suggests the command again from history](docs/images/ai-command.gif)
-
-*The demo uses a scripted reply from a local test service. The command runs in zsh against 296 sample log entries. Eight of the 13 errors came from `/checkout`.*
-
-```sh
-awk '$9 == 500 {print $7}' access.log | sort | uniq -c
-```
-
-This example uses Unix tools. Check that your log puts the HTTP status in field 9 and the request path in field 7. With the default settings, the model receives your question and basic session details. The local shell reads the log file.
-
-### Set up a model
-
-1. Open **Preferences → AI Assistant**. Choose a provider, check the base URL, and enter an API key if needed. Select a model or type its ID. Click **Test Connection**, then **Apply**.
-2. At an empty prompt, press `⌘I` on macOS or `Ctrl+Shift+I` on Windows and Linux. With a model configured, you can also type `#`. Press `Enter` in the request field to generate a suggestion.
-3. Edit, copy, or regenerate the suggestion. `Tab` inserts it without running it. `Enter` in the command field runs it directly. `Esc` closes the assistant.
-
-For multi-step tasks, the assistant shows one command at a time. Check the output before reopening the assistant for the next step. By default, flagged commands require a second confirmation. Risk detection can miss dangerous operations, so **review every command**.
-
-Run a **local model** with Ollama or LM Studio, or choose a **hosted service** such as OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, or Zhipu AI. Custom endpoints compatible with OpenAI Chat Completions are also supported.
-
-### What the model receives
-
-| Feature | Behavior |
-| --- | --- |
-| History suggestions | Matching runs locally without a model or API key. Local shells and SSH targets have separate histories. Only local sessions use the shell’s history file. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. |
-| Command generation | By default, the configured service receives your request, OS, shell name, and session type (local or SSH). |
-| Optional context | **Share terminal context** adds the working directory and exit status when available. With shell integration, it can also include the current input and up to 10 recent commands. Attach up to 40 lines of output separately for each request. |
-| Live model suggestions | Local and cloud predictions are off by default and require shell integration. WindTermPlus checks history first, then the local model if enabled. If neither returns a match and cloud prediction is on, it sends the current command line to the configured service. |
-
-Requests go directly to your chosen endpoint. WindTermPlus stores API keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service. Redaction can miss sensitive text. Review output before attaching it. [AI settings and shell integration (中文)](docs/terminal.md#ai-助手)
-
-## Codex and Claude Code
-
-The **Model Context Protocol (MCP)** connector lets an external client inspect an open local or SSH terminal. MCP is off by default. It works without a model configured in WindTermPlus.
-
-1. In **Preferences → MCP Connectors**, enable MCP for this window. Only one window at a time can share sessions. With the client’s CLI installed, click **Connect** to update its user-level MCP configuration. Restart the client.
-2. Ask the client to call `list_sessions`. Match the returned `connection_id` with the number under **Session Access**. New connections have **No access**, so the first list is empty. Choose **Read only** to share recent output and the working directory when available. **Confirm each run** also lets the client request commands.
-3. With **Confirm each run** selected, ask the client to find the last three requests to `/checkout` in `access.log`. Check the target terminal and full command, then click **Run Once** or **Deny**. Pressing `Enter` cannot approve a request.
-
-<p align="center">
-  <img src="docs/images/mcp-access.png" width="400" alt="Confirm each run selected for one zsh session">
-  <img src="docs/images/mcp-approval.png" width="400" alt="A local MCP test client requests the last three checkout entries, with Deny and Run Once buttons">
+<p>
+  <img src="https://img.shields.io/badge/Rust-1.88%2B-b7410e?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.88+">
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-1f6feb?style=flat-square" alt="macOS, Windows, Linux">
+  <img src="https://img.shields.io/badge/MCP-Codex%20%7C%20Claude%20Code-6e40c9?style=flat-square" alt="MCP: Codex, Claude Code">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea043?style=flat-square" alt="MIT"></a>
 </p>
 
-Even read-only access can expose output from before you granted access. The client may send it to its model. Permissions expire on disconnect. Choose **Revoke All** to remove the selected connection’s permissions immediately. [MCP setup and tools (中文)](docs/terminal.md#mcp-连接器)
+**English** · [简体中文](README.zh-CN.md)
 
-## Terminal workspace
+[Quick start](#quick-start) · [AI assistant](#ai-assistant) · [SSH and SFTP](#ssh-sftp-and-server-resources) · [MCP](#codex-and-claude-code) · [Workspace](#terminal-workspace) · [Status](#windterm-and-project-status)
 
-![WindTermPlus showing error logs beside a routing file open in read-only Vim, with the access log in the bottom shell](docs/images/terminal.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-light.png">
+  <img src="docs/images/workspace-dark.png" width="100%" alt="WindTermPlus with two SSH panes, the remote file list, saved sessions, command outline, and a local shell at the bottom">
+</picture>
 
-- **Tabs and split panes.** Drag dividers, search scrollback, fold command output, and jump to earlier commands from **Outline**. The bottom command bar keeps a separate draft for each pane.
-- **Command correction.** In an integrated zsh or Bash session, a wavy underline marks a possible typo such as `grap` in `ps aux | grap`. Click the suggestion or press `Tab` when **Tab to fix** appears. Grey predictions keep priority, and known command prefixes and filenames keep their normal completion. Optional AI review shows both versions before you replace a line. [Command correction (中文)](docs/terminal.md#实时命令纠错)
-- **Keyboard shortcuts.** Choose **Preferences → Keyboard Shortcuts** or press `⌘/` on macOS (`Ctrl+Shift+Alt+/` on Windows and Linux) to search, reassign, disable, reset, import, or export [shortcuts (中文)](docs/terminal.md#自定义快捷键).
-- **SSH and SFTP.** Organize saved sessions, authenticate through system OpenSSH, and upload or download files in SFTP. On macOS and Linux, **Filer** can reuse an authenticated SSH connection to browse remote directories when SFTP is enabled. Right-click in **Filer** to manage remote files, upload a file, or download a directory over that connection. [Remote file actions and shortcuts (中文)](docs/terminal.md#远程文件管理器)
-- **Server resources.** On macOS and Linux, inspect CPU, memory, network traffic, and processes on supported Linux hosts over SSH.
-- **Appearance.** Switch between light and dark themes. The default language is English. Choose **Preferences → Appearance → Language → 简体中文 → Apply** to switch to Chinese.
+</div>
 
-[Startup](docs/images/startup.png) · [Session window](docs/images/session.png) · [Language settings](docs/images/language.png) · [SSH authentication](docs/images/authentication.png)
+## Highlights
+
+| Feature | What you can do |
+| --- | --- |
+| **Ask for a command** | Describe the task in plain language. Review the suggestion, then insert or run it. |
+| **Fix typos as you type** | A wavy underline marks a mistyped command. Click once to correct it. |
+| **Work on remote hosts** | Browse files and watch CPU, memory, and network traffic over the SSH connection you already have. |
+| **Share a terminal with Codex or Claude Code** | Grant access per session and approve every command. |
+| **Arrange your workspace** | Use tabs, split panes, foldable output, a command outline, and a bottom shell. |
+| **Make it yours** | Choose light or dark, five terminal fonts, 320 session icons, and custom shortcuts. The interface is available in English and Simplified Chinese. |
 
 ## Quick start
 
@@ -77,7 +45,7 @@ Install **Rust 1.88 or newer**. On macOS, also install the Xcode Command Line To
 cargo run --locked --release
 ```
 
-Type in the bottom shell or double-click a shell under **Shell sessions** to open it in the main area. The terminal and history suggestions work without an AI account.
+Type in the bottom shell, or double-click a shell under **Shell sessions** to open it in the main area. Press <kbd>⌘N</kbd> on macOS or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> on Windows and Linux to add an SSH host. The terminal and history suggestions work without an AI account.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -85,34 +53,185 @@ Type in the bottom shell or double-click a shell under **Shell sessions** to ope
 | New session | <kbd>⌘N</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> |
 | Side by side | <kbd>⌘D</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>D</kbd> |
 | Stack panes | <kbd>⇧⌘D</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>D</kbd> |
+| AI assistant | <kbd>⌘I</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>I</kbd> |
 | Edit locally | <kbd>⌘⌥L</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> |
 | Find text | <kbd>⌘F</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> |
+| Shortcuts | <kbd>⌘/</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>/</kbd> |
 | Settings | <kbd>⌘,</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>,</kbd> |
 
-### Build packages
+<details>
+<summary><b>Build an app or installer</b></summary>
 
 All three scripts write to `dist/`. Check the [build prerequisites (中文)](docs/terminal.md#windows-和-linux) before cross-compiling.
 
-- **macOS** · `./scripts/build-macos.sh` builds an app and ZIP for the current architecture. The app is ad-hoc signed and unnotarized. Launch it with `open dist/WindTermPlus.app`.
-- **Windows x86_64** · `./scripts/build-windows.sh` produces a portable ZIP and a per-user installer. To use the portable build, extract the ZIP and run `WindTermPlus.exe`.
-- **Linux x86_64** · `./scripts/build-linux.sh` produces a portable `.tar.gz` and a Debian `.deb` package. To use the portable build, extract the archive and run `./windterm-plus`.
+| Platform | Command | Output |
+| --- | --- | --- |
+| macOS, current architecture | `./scripts/build-macos.sh` | App and ZIP. Launch with `open dist/WindTermPlus.app`. |
+| Windows x86_64 | `./scripts/build-windows.sh` | Portable ZIP and per-user installer. Extract the ZIP and run `WindTermPlus.exe`. |
+| Linux x86_64 | `./scripts/build-linux.sh` | Portable `.tar.gz` and Debian `.deb`. Extract the archive and run `./windterm-plus`. |
 
-Portable builds store settings in `data/` next to the executable. WindTermPlus keeps its command history in memory by default and leaves session logging off. Your shell manages its own history separately. Saved history, session logs, and SSH startup commands can contain sensitive plain text.
+The macOS app is ad-hoc signed and unnotarized. Portable builds store settings in `data/` next to the executable.
+
+</details>
+
+## AI assistant
+
+Ask **“Count HTTP 500 responses by path in `access.log`.”** The assistant suggests a command and explains how it works. Press `Tab` to insert it at the prompt. Check it, then press `Enter` to run it.
+
+![WindTermPlus generates a command, inserts it into zsh, counts errors by path, and suggests the command again from history](docs/images/ai-command.gif)
+
+```sh
+awk '$9 == 500 {print $7}' access.log | sort | uniq -c
+```
+
+This example uses Unix tools and expects the HTTP status in field 9 and the request path in field 7. With the default settings, the model receives your question and basic session details. The local shell reads the log file.
+
+### Check before you run
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/ai-confirm.png" width="100%" alt="The assistant marks rm -rf dist as risky and asks for a second Enter"><br>
+      <b>Risky commands ask twice</b><br>
+      Flagged commands need a second <kbd>Enter</kbd> by default. Multi-step tasks show one command at a time.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/correction.png" width="100%" alt="A wavy underline below grap with a suggestion to use grep"><br>
+      <b>Typos are caught at the prompt</b><br>
+      Click the suggestion, or press <kbd>Tab</kbd> when <b>Tab to fix</b> appears. Nothing runs automatically.
+    </td>
+  </tr>
+</table>
+
+Spelling checks run locally in integrated zsh and Bash sessions. Grey predictions keep priority, and known command prefixes and filenames keep their normal completion. Optional AI review shows both versions before you replace a line. [Command correction (中文)](docs/terminal.md#实时命令纠错)
+
+> [!WARNING]
+> Risk detection can miss dangerous operations. Review every command before you run it.
+
+### Set up a model
+
+<p align="center">
+  <img src="docs/images/ai-settings.png" width="640" alt="AI Assistant settings with provider, base URL, API key, model, and confirmation options">
+</p>
+
+1. Open **Preferences → AI Assistant**. Choose a provider, check the base URL, and enter an API key if needed. Select a model or type its ID. Click **Test Connection**, then **Apply**.
+2. At an empty prompt, press `⌘I` on macOS or `Ctrl+Shift+I` on Windows and Linux. With a model configured, you can also type `#`. Press `Enter` in the request field to generate a suggestion.
+3. Edit, copy, or regenerate the suggestion. `Tab` inserts it without running it. `Enter` in the command field runs it directly. `Esc` closes the assistant.
+
+| Where it runs | Supported services |
+| --- | --- |
+| On your computer | Ollama, LM Studio |
+| Hosted | OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, Zhipu AI |
+| Custom endpoint | Any service compatible with OpenAI Chat Completions |
+
+### What the model receives
+
+| Feature | Behavior |
+| --- | --- |
+| History suggestions | Matching runs locally without a model or API key. Local shells and SSH targets have separate histories. Only local sessions use the shell’s history file. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. |
+| Command generation | By default, the configured service receives your request, OS, shell name, and session type (local or SSH). |
+| Optional context | **Share terminal context** adds the working directory and exit status when available. With shell integration, it can also include the current input and up to 10 recent commands. Attach up to 40 lines of output separately for each request. |
+| AI command review | Off by default. When enabled, a pause in typing sends the current command line, OS, shell name, and session type. |
+| Live model suggestions | Local and cloud predictions are off by default and require shell integration. WindTermPlus checks history first, then the local model if enabled. If neither returns a match and cloud prediction is on, it sends the current command line to the configured service. |
+
+Requests go directly to your chosen endpoint. WindTermPlus stores API keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service. Redaction can miss sensitive text. Review output before attaching it. [AI settings and shell integration (中文)](docs/terminal.md#ai-助手)
+
+## SSH, SFTP, and server resources
+
+![An SSH session with the Resources panel showing CPU, memory, processes, network traffic, and SSH time](docs/images/resources.png)
+
+- **Connect with system OpenSSH.** Save hosts in groups and use your existing keys, agent, and jump hosts.
+- **Watch the server.** Click **Resources** below an SSH pane to see CPU, memory, processes, and network traffic. It needs no agent on the server. Available on macOS and Linux for supported Linux hosts.
+- **Manage remote files.** With SFTP enabled on macOS and Linux, **Filer** lists remote directories over the connection you already authenticated. Right-click to upload a file, download a directory, rename, move, or change permissions.
+- **Transfer files in SFTP.** Open a separate SFTP session to the same host from the terminal’s right-click menu.
+
+[SSH and SFTP (中文)](docs/terminal.md#ssh-和-sftp) · [Remote file actions (中文)](docs/terminal.md#远程文件管理器) · [Server resources (中文)](docs/terminal.md#ssh-服务器资源)
+
+## Codex and Claude Code
+
+The **Model Context Protocol (MCP)** connector lets an external client inspect an open local or SSH terminal. MCP is off by default. It works without a model configured in WindTermPlus.
+
+<p align="center">
+  <img src="docs/images/mcp-access.png" width="400" alt="Confirm each run selected for one zsh session">
+  <img src="docs/images/mcp-approval.png" width="400" alt="A local MCP test client requests the last three checkout entries, with Deny and Run Once buttons">
+</p>
+
+| Access | What the client can do |
+| --- | --- |
+| **No access** | Nothing. This is the default for every new connection. |
+| **Read only** | Read recent output, and the working directory when available. |
+| **Confirm each run** | Also request commands. Each one waits for you to click **Run Once** or **Deny**. |
+
+1. In **Preferences → MCP Connectors**, enable MCP for this window. Only one window at a time can share sessions. With the client’s CLI installed, click **Connect** to update its user-level MCP configuration. Restart the client.
+2. Ask the client to call `list_sessions`. The first list is empty. Match the returned `connection_id` with the number under **Session Access**, then choose an access level.
+3. With **Confirm each run** selected, ask the client to find the last three requests to `/checkout` in `access.log`. Check the target terminal and full command before you click **Run Once**. Pressing `Enter` cannot approve a request.
+
+> [!IMPORTANT]
+> Even read-only access can expose output from before you granted access, and the client may send it to its model. Permissions expire on disconnect. **Revoke All** removes the selected connection’s permissions immediately.
+
+[MCP setup and tools (中文)](docs/terminal.md#mcp-连接器)
+
+## Terminal workspace
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/session-icons.png" width="100%" alt="Session settings with the icon picker open"><br>
+      <b>Recognize every host</b><br>
+      Pick from 320 icons, search by name, save favorites, or import a PNG or SVG.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/remote-files.png" width="100%" alt="Right-click menu for a remote file in Filer"><br>
+      <b>Manage remote files in place</b><br>
+      Upload, download, rename, and edit permissions over the current SSH connection.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/command-history.png" width="100%" alt="Command bar with a three-line draft and the history list"><br>
+      <b>Edit first, then run</b><br>
+      Write multi-line commands in the bottom bar. Each pane keeps its own draft.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/shortcuts.png" width="100%" alt="Keyboard Shortcuts page in Preferences"><br>
+      <b>Choose your own shortcuts</b><br>
+      Search, reassign, disable, import, or export them from one page.
+    </td>
+  </tr>
+</table>
+
+- **Tabs and split panes.** Drag dividers, search scrollback, fold command output, and jump to earlier commands from **Outline**.
+- **Appearance.** Switch themes and terminal fonts under **Preferences**. To use Chinese, choose **Preferences → Appearance → Language → 简体中文 → Apply**.
+- **History and logs.** WindTermPlus keeps its command history in memory by default and leaves session logging off. Your shell manages its own history separately. Saved history, session logs, and SSH startup commands can contain sensitive plain text.
+
+*Screenshots use temporary settings, sample data, a disposable Linux container, and scripted AI replies. In the AI animation, zsh reads 296 sample log entries.*
 
 ## WindTerm and project status
 
 Thank you to **kingToolbox** and the contributors to [WindTerm](https://github.com/kingToolbox/WindTerm). The original terminal layout, session management, and public source code guided this independent implementation.
 
-A few parts of the original experience are still incomplete. Telnet, raw TCP, and serial settings are previews only. Script triggers, the built-in editor, tmux control mode, and importing the original session library are still missing. You can run external editors such as Vim in a pane.
+| Status | Features |
+| --- | --- |
+| Available | Local shells, SSH, SFTP, tabs and split panes, AI assistant, MCP |
+| Settings preview only | Telnet, raw TCP, serial |
+| Not implemented yet | Script triggers, built-in editor, tmux control mode, importing the original session library |
+
+You can run external editors such as Vim in a pane. See the [changelog (中文)](CHANGELOG.md) for recent changes.
 
 ## Development
 
 The app starts in [app/main.rs](app/main.rs). It uses eframe/egui and alacritty_terminal. Building the app requires no original WindTerm installation, Qt, Ghidra, or local analysis data.
 
-[Usage and development (中文)](docs/terminal.md) · [Rust source](app/) · [AI](app/ai/) · [MCP](app/mcp/) · [Working agreement](AGENTS.md)
+| Path | Contents |
+| --- | --- |
+| [app/](app/) | Rust source, including [AI](app/ai/), [MCP](app/mcp/), and [UI](app/ui/) |
+| [docs/terminal.md](docs/terminal.md) | Usage and development guide (中文) |
+| [tools/](tools/) and [docs/analysis.md](docs/analysis.md) | Analysis tools and report for the original WindTerm, separate from the Rust build |
+| [src/](src/) | Snapshot of the public upstream source |
+| [AGENTS.md](AGENTS.md) | Working agreement |
 
 <details>
-<summary>Verification and original WindTerm analysis</summary>
+<summary><b>Verification and original WindTerm analysis</b></summary>
 
 ```bash
 cargo fmt --all -- --check
@@ -123,7 +242,7 @@ python3 -B -m unittest discover -s tests -v
 
 The Python tests use temporary directories. The full suite uses Git, `c++filt`, and Pillow with WebP and LittleCMS support. One color test also uses macOS display profiles.
 
-The [verification guide](docs/terminal.md#验证真实会话) covers isolated desktop, SSH, SFTP, AI, and MCP tests. The [analysis tools](tools/) and [report](docs/analysis.md) are separate from the Rust build. The report measures how much of the original binary was analyzed. See [project status](#windterm-and-project-status) for feature gaps.
+The [verification guide](docs/terminal.md#验证真实会话) covers isolated desktop, SSH, SFTP, AI, and MCP tests. The analysis report measures how much of the original binary was analyzed. See [project status](#windterm-and-project-status) for feature gaps.
 
 The local `workspace/` is ignored by Git. Back it up separately. After following the [reproduction guide](docs/reproduction.md), you can look up functions by their original C++ signatures.
 
