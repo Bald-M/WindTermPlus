@@ -336,7 +336,8 @@ impl Document {
     }
 }
 
-/// Numbers in the left margin. A wrapped line has one number, on its first row.
+/// Numbers in the left margin, and a band across the line with the cursor.
+/// A wrapped line has one number, on its first row.
 fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, font: egui::FontId) {
     let clip = ui.clip_rect();
     let right = output.galley_pos.x - 10.;
@@ -346,6 +347,17 @@ fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, f
         output.response.rect.y_range().shrink(1.),
         egui::Stroke::new(1_f32, p.line),
     );
+    let current = output.cursor_range.map(|range| {
+        let before = output.galley.text().chars().take(range.primary.index);
+        before.filter(|c| *c == '\n').count() + 1
+    });
+    // Drawn over the text, so it has to be almost transparent.
+    let band = if p.dark {
+        egui::Color32::from_white_alpha(14)
+    } else {
+        egui::Color32::from_black_alpha(14)
+    };
+    let columns = output.galley_pos.x - 4.0..=output.response.rect.right() - 1.;
     let mut line = 1;
     let mut first = true;
     for row in &output.galley.rows {
@@ -353,9 +365,18 @@ fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, f
         if y > clip.bottom() {
             break;
         }
-        if first && y + row.rect().height() >= clip.top() {
-            let at = egui::pos2(right, y);
-            painter.text(at, Align2::RIGHT_TOP, line, font.clone(), p.muted);
+        let bottom = y + row.rect().height();
+        if bottom >= clip.top() {
+            let active = current == Some(line);
+            if active {
+                let area = Rect::from_x_y_ranges(columns.clone(), y..=bottom);
+                painter.rect_filled(area, 0., band);
+            }
+            if first {
+                let at = egui::pos2(right, y);
+                let ink = if active { p.text } else { p.muted };
+                painter.text(at, Align2::RIGHT_TOP, line, font.clone(), ink);
+            }
         }
         first = row.ends_with_newline;
         line += usize::from(first);
@@ -397,22 +418,40 @@ fn text_round_trips_and_binary_content_is_refused() {
 #[test]
 fn wrapped_lines_are_numbered_once_and_a_trailing_newline_starts_a_line() {
     let ctx = Context::default();
+    let p = Palette::new(true);
     let mut text = format!("{}\nb\n", "word ".repeat(60));
-    let frame = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let output = TextEdit::multiline(&mut text).desired_width(300.).show(ui);
-            assert!(output.galley.rows.len() > 4);
-            let font = egui::FontId::monospace(12.);
-            line_numbers(ui, Palette::new(true), &output, font);
-        });
-    });
-    let numbers: Vec<_> = frame
-        .shapes
-        .iter()
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => t.galley.text().parse::<u32>().ok(),
-            _ => None,
+    let end = text.chars().count();
+    let mut rows = 0;
+    let mut show = |cursor| {
+        ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let edit = TextEdit::multiline(&mut text).desired_width(300.);
+                let mut output = edit.show(ui);
+                rows = output.galley.rows.len();
+                let at = egui::text::CCursor::new(cursor);
+                output.cursor_range = Some(egui::text::CCursorRange::one(at));
+                let font = egui::FontId::monospace(12.);
+                line_numbers(ui, p, &output, font);
+            });
         })
-        .collect();
-    assert_eq!(numbers, [1, 2, 3]);
+        .shapes
+    };
+    let check = |shapes: Vec<egui::epaint::ClippedShape>| {
+        let mut numbers = Vec::new();
+        let mut bands = 0;
+        for s in shapes {
+            match s.shape {
+                egui::Shape::Text(t) => numbers.extend(t.galley.text().parse::<u32>()),
+                egui::Shape::Rect(r) if r.fill == egui::Color32::from_white_alpha(14) => bands += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(numbers, [1, 2, 3]);
+        bands
+    };
+    let first = check(show(3));
+    let last = check(show(end));
+    assert!(rows > 4);
+    // The band covers every row of the wrapped line.
+    assert_eq!((first, last), (rows - 2, 1));
 }
