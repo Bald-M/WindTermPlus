@@ -342,6 +342,8 @@ python3 -B -m unittest discover -s tests -v
 
 AI 功能的测试使用本机模拟服务、临时配置和内存中的示例密钥，不访问真实服务。默认测试和下方 SSH 集成测试都不访问钥匙串。单独的系统凭据库测试会写入一条示例值，读回后立即删除。
 
+[GitHub Actions](../.github/workflows/ci.yml) 在 PR 和 `main` 更新时运行格式检查和 Python 测试，在 Linux、macOS、Windows 上运行 Clippy，并在 Linux 和 macOS 上运行全部默认 Rust 测试。Windows 只运行名称含 `windows_` 的测试。需要 sshd、系统凭据库或桌面窗口的检查仍在本机运行。
+
 Linux 上可运行同一组命令。Windows 上依赖 `/bin/sh`、bash 或 zsh 的测试会失败，尚未改造。终端输入输出由名称以 `windows_` 开头的测试检查，需要在真实的 Windows 10 1809 或更高版本上运行，Wine 的伪控制台不完整。
 
 以下 macOS 集成测试需要可用的 `/usr/sbin/sshd`、`/usr/bin/ssh-keygen` 和普通用户身份。每个临时服务只接受一个 `127.0.0.1` 连接，在独立目录创建测试密钥并固定主机公钥，随后删除。它们检查 SSH 远端 PTY、错误主机密钥拒绝、登录后启动命令、带认证的 SFTP 文件往返和远端目录列表，远程文件管理器的菜单、快捷键、文件操作和权限修改，SSH 会话的命令预测、系统识别和历史隔离，以及 MCP 授权后的 SSH 命令确认和输出读取，无需开启系统“远程登录”。
