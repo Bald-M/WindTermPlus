@@ -36,6 +36,7 @@ pub(in crate::ui) enum Symbol {
     FolderArrow,
     Pin,
     PinBase,
+    Pushpin,
     Overflow,
     ClearPath,
     Square,
@@ -367,6 +368,16 @@ impl Pen {
                         self.arc(vec2(5. * sign, 5.), 2., start..=start + PI, 1.);
                     }
                 }
+            }
+            Pushpin => {
+                // The half-point offset keeps the strokes sharp at 1x.
+                let at = |x: f32, y: f32| vec2(x - 0.5, y);
+                self.line(at(-4.5, -6.5), at(4.5, -6.5), 1.);
+                for sign in [-1., 1.] {
+                    self.stroke(&[at(3. * sign, -6.), at(3. * sign, -1.), at(5. * sign, 1.5)]);
+                }
+                self.line(at(-5.5, 1.5), at(5.5, 1.5), 1.);
+                self.line(at(0., 2.), at(0., 7.), 1.);
             }
             ClearPath => {
                 self.stroke(&[
@@ -843,6 +854,7 @@ fn symbols_fit_their_canvas_and_have_visible_strokes() {
         FolderArrow,
         Pin,
         PinBase,
+        Pushpin,
         Overflow,
         ClearPath,
     ] {

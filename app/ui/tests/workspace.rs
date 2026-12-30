@@ -403,3 +403,27 @@ fn resources_toggle_preserves_the_underlying_docks() {
     assert!(label_rect(&frame, "资源管理器").is_some());
     assert_eq!(app.docks.layout.visible, layout);
 }
+
+#[test]
+fn title_pin_keeps_the_window_on_top_until_clicked_again() {
+    for (width, x) in [(1160., 912.), (650., 528.)] {
+        let (ctx, mut app) = desk_without_shell(crate::Language::English);
+        let size = vec2(width, 740.);
+        for _ in 0..3 {
+            sized_frame(&ctx, &mut app, size, vec![]);
+        }
+        for (on, level) in [
+            (true, egui::WindowLevel::AlwaysOnTop),
+            (false, egui::WindowLevel::Normal),
+        ] {
+            let click = click_and_type(egui::pos2(x, 15.), vec![]);
+            let out = sized_frame(&ctx, &mut app, size, click);
+            assert_eq!(app.on_top, on, "width {width}");
+            assert!(
+                out.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::WindowLevel(level))
+            );
+        }
+    }
+}
