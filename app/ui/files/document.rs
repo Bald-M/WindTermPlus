@@ -67,6 +67,8 @@ pub(in crate::ui) struct Document {
     /// The content on the server, once it is loaded.
     saved: Option<Text>,
     content: String,
+    /// None for plain text.
+    highlight: Option<highlight::Highlight>,
     saving: Option<Saving>,
     /// The file changed on the server. Saving again replaces it.
     overwrite: bool,
@@ -94,6 +96,7 @@ impl Document {
             loading: Some(loading),
             saved: None,
             content: String::new(),
+            highlight: None,
             saving: None,
             overwrite: false,
             confirm: false,
@@ -161,6 +164,8 @@ impl Document {
             match result.map(Text::decode) {
                 Ok(Some(text)) => {
                     self.content.clone_from(&text.content);
+                    let dark = ctx.style().visuals.dark_mode;
+                    self.highlight = highlight::Highlight::new(&self.path, &self.content, dark);
                     self.saved = Some(text);
                     ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
                 }
@@ -225,21 +230,51 @@ impl Document {
                 .max_height(size.y)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let font = egui::FontId::monospace(12.);
+                    let digits = (self.content.matches('\n').count() + 1).to_string().len();
+                    let digit = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+                    // At least two digits, so short files keep a steady margin.
+                    let gutter = (digits.max(2) as f32 * digit).ceil() + 16.;
                     let mut view = self.content.as_str();
                     let text = if edit {
                         TextEdit::multiline(&mut self.content)
                     } else {
                         TextEdit::multiline(&mut view)
                     };
-                    let response = ui.add(
-                        text.id(Self::editor_id())
-                            .code_editor()
-                            .font(egui::FontId::monospace(12.))
-                            .cursor_at_end(false)
-                            .desired_width(f32::INFINITY)
-                            .min_size(size),
-                    );
-                    if response.changed() {
+                    let mut highlight = self.highlight.as_mut();
+                    let ink = ui.visuals().text_color();
+                    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+                        let text = text.as_str();
+                        let mut job = match &mut highlight {
+                            Some(highlight) => highlight.layout(text, &font, ink),
+                            None => egui::text::LayoutJob::simple(
+                                text.to_owned(),
+                                font.clone(),
+                                ink,
+                                width,
+                            ),
+                        };
+                        job.wrap.max_width = width;
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
+                    let output = text
+                        .id(Self::editor_id())
+                        .code_editor()
+                        .font(font.clone())
+                        .layouter(&mut layouter)
+                        .cursor_at_end(false)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin {
+                            left: gutter as i8,
+                            ..egui::Margin::symmetric(4, 2)
+                        })
+                        .min_size(size)
+                        .show(ui);
+                    line_numbers(ui, p, &output, font);
+                    if self.highlight.as_ref().is_some_and(|h| h.pending()) {
+                        ui.ctx().request_repaint();
+                    }
+                    if output.response.changed() {
                         self.done = false;
                         self.confirm = false;
                     }
@@ -326,6 +361,57 @@ impl Document {
     }
 }
 
+/// Numbers in the left margin, and a band across the line with the cursor.
+/// A wrapped line has one number, on its first row.
+fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, font: egui::FontId) {
+    let clip = ui.clip_rect();
+    let right = output.galley_pos.x - 10.;
+    let painter = ui.painter();
+    painter.vline(
+        output.galley_pos.x - 5.,
+        output.response.rect.y_range().shrink(1.),
+        egui::Stroke::new(1_f32, p.line),
+    );
+    let current = output.cursor_range.map(|range| {
+        let before = output.galley.text().chars().take(range.primary.index);
+        before.filter(|c| *c == '\n').count() + 1
+    });
+    // Drawn over the text, so it has to be almost transparent.
+    let band = if p.dark {
+        egui::Color32::from_white_alpha(14)
+    } else {
+        egui::Color32::from_black_alpha(14)
+    };
+    let columns = output.galley_pos.x - 4.0..=output.response.rect.right() - 1.;
+    let mut line = 1;
+    let mut first = true;
+    for row in &output.galley.rows {
+        let y = output.galley_pos.y + row.rect().top();
+        if y > clip.bottom() {
+            break;
+        }
+        let bottom = y + row.rect().height();
+        if bottom >= clip.top() {
+            let active = current == Some(line);
+            if active {
+                let area = Rect::from_x_y_ranges(columns.clone(), y..=bottom);
+                painter.rect_filled(area, 0., band);
+            }
+            if first {
+                let at = egui::pos2(right, y);
+                let ink = if active {
+                    p.text
+                } else {
+                    p.text.gamma_multiply(0.5)
+                };
+                painter.text(at, Align2::RIGHT_TOP, line, font.clone(), ink);
+            }
+        }
+        first = row.ends_with_newline;
+        line += usize::from(first);
+    }
+}
+
 fn failure(lang: Language, e: io::Error) -> String {
     if e.kind() == io::ErrorKind::InvalidInput {
         return lang
@@ -356,4 +442,45 @@ fn text_round_trips_and_binary_content_is_refused() {
     let text = Text::decode(["a", &"中".repeat(LIMIT / 3 + 1)].concat().into()).unwrap();
     assert!(text.truncated);
     assert!(text.content.ends_with('中'));
+}
+
+#[test]
+fn wrapped_lines_are_numbered_once_and_a_trailing_newline_starts_a_line() {
+    let ctx = Context::default();
+    let p = Palette::new(true);
+    let mut text = format!("{}\nb\n", "word ".repeat(60));
+    let end = text.chars().count();
+    let mut rows = 0;
+    let mut show = |cursor| {
+        ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let edit = TextEdit::multiline(&mut text).desired_width(300.);
+                let mut output = edit.show(ui);
+                rows = output.galley.rows.len();
+                let at = egui::text::CCursor::new(cursor);
+                output.cursor_range = Some(egui::text::CCursorRange::one(at));
+                let font = egui::FontId::monospace(12.);
+                line_numbers(ui, p, &output, font);
+            });
+        })
+        .shapes
+    };
+    let check = |shapes: Vec<egui::epaint::ClippedShape>| {
+        let mut numbers = Vec::new();
+        let mut bands = 0;
+        for s in shapes {
+            match s.shape {
+                egui::Shape::Text(t) => numbers.extend(t.galley.text().parse::<u32>()),
+                egui::Shape::Rect(r) if r.fill == egui::Color32::from_white_alpha(14) => bands += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(numbers, [1, 2, 3]);
+        bands
+    };
+    let first = check(show(3));
+    let last = check(show(end));
+    assert!(rows > 4);
+    // The band covers every row of the wrapped line.
+    assert_eq!((first, last), (rows - 2, 1));
 }
