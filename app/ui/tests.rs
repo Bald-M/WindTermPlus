@@ -144,9 +144,17 @@ fn sized_frame(
         ..Default::default()
     };
     app.raw_input_hook(ctx, &mut raw);
-    ctx.run(raw, |ctx| {
+    // Screen readers and other tools turn this on. The platform adapter panics
+    // if the focus is on something that is not in the window.
+    ctx.enable_accesskit();
+    let out = ctx.run(raw, |ctx| {
         app.update(ctx, &mut eframe::Frame::_new_kittest())
-    })
+    });
+    if let Some(update) = &out.platform_output.accesskit_update {
+        let known = update.nodes.iter().any(|(id, _)| *id == update.focus);
+        assert!(known, "the focused widget is not in the window");
+    }
+    out
 }
 
 fn click_and_type(pos: Pos2, events: Vec<Event>) -> Vec<Event> {
