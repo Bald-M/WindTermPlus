@@ -1,67 +1,67 @@
-# 更新日志
+# Changelog
 
-本文件记录 WindTermPlus 用户可感知的重要变化，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+This file lists notable user-facing changes to WindTermPlus. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [未发布]
+## [Unreleased]
 
-以下内容将随首个版本 0.1.0 发布。
+These changes will ship in the first release, 0.1.0.
 
-### 新增
+### Added
 
-**终端**
+**Terminal**
 
-- 用 Rust 实现的桌面终端，支持本地 Shell、多标签和分屏。
-- 搜索回滚内容，折叠命令输出，从历史命令跳回之前执行的位置。
-- 底部命令栏可在本地编辑命令，每个窗格保留独立草稿，并按目标管理历史。
-- 为提示符、选项、路径和关键词着色。
-- 标签可拖动排序，可重新打开已关闭的标签页。会话断开后显示提示条，按回车重新连接。
+- A desktop terminal written in Rust, with local shells, tabs, and split panes.
+- Search scrollback, fold command output, and jump back to earlier commands.
+- Edit commands locally in the bottom command bar. Each pane keeps its own draft, and history is managed per target.
+- Coloring for prompts, options, paths, and keywords.
+- Drag tabs to reorder them, and reopen closed tabs. When a session disconnects, a notice appears and `Enter` reconnects.
 
-**SSH 与文件**
+**SSH and files**
 
-- 通过系统 OpenSSH 连接和认证，分组管理已保存的会话。
-- 在 SFTP 会话中上传和下载文件。在 macOS 和 Linux 上，文件管理器可复用已登录的 SSH 连接浏览远程目录。
-- 在 macOS 和 Linux 上，通过 SSH 查看 Linux 服务器的 CPU、内存、网络流量和进程。
-- 可选的会话输出日志、SSH 登录命令和 X11 选项。日志默认关闭。
+- Connect and authenticate through system OpenSSH, and organize saved sessions in groups.
+- Upload and download files in SFTP sessions. On macOS and Linux, Filer can browse remote directories over an SSH connection you already authenticated.
+- View CPU, memory, network traffic, and processes on Linux servers over SSH. Available on macOS and Linux.
+- Optional session output logs, SSH startup commands, and X11 options. Logging is off by default.
 
-**AI 助手**
+**AI assistant**
 
-- 用自然语言生成命令，核对后再插入或执行。标记为高风险的命令默认需要二次确认。
-- 在光标后显示补全建议，优先匹配本机历史。本地和云端模型预测默认关闭。
-- 支持 Ollama、LM Studio、OpenAI、Anthropic（Claude）、DeepSeek、火山引擎（方舟）、通义千问、智谱 AI，以及其他兼容 OpenAI Chat Completions 的接口。
-- 可在设置页加载并选择模型。API Key 保存在系统钥匙串或凭据服务中。
+- Generate commands from plain language, then review them before inserting or running. Commands flagged as risky need a second confirmation by default.
+- Suggestions appear after the cursor, with local history matched first. Local and cloud model predictions are off by default.
+- Support for Ollama, LM Studio, OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, Zhipu AI, and other services compatible with OpenAI Chat Completions.
+- Load and select models in settings. API keys are stored in the system keychain or credential service.
 
-**MCP 连接器**
+**MCP connector**
 
-- Codex 和 Claude Code 可通过 MCP 访问已打开的终端。此功能默认关闭。
-- 按会话授予只读或逐次确认执行的权限，可随时撤销。新连接默认无权限。
+- Codex and Claude Code can access open terminals through MCP. This is off by default.
+- Grant each session **Read only** or **Confirm each run** access, and revoke it at any time. New connections start with **No access**.
 
-**界面与设置**
+**Interface and settings**
 
-- 参照 WindTerm 2.7 实现工作区、菜单、会话设置和偏好设置，支持深浅主题。
-- 支持英文和简体中文界面，默认使用英文。
-- 可添加、删除、排序和修改搜索引擎，可恢复默认设置。
+- Workspace, menus, session settings, and preferences modeled on WindTerm 2.7, with light and dark themes.
+- English and Simplified Chinese interfaces. English is the default.
+- Add, remove, reorder, and edit search engines, or restore the default settings.
 
-**平台与安装包**
+**Platforms and packages**
 
-- 支持 macOS、Windows 和 Linux。
-- 提供 macOS 应用和 ZIP、Windows 便携版和安装包、Linux `.tar.gz` 便携版和 `.deb` 安装包的构建脚本。
+- Support for macOS, Windows, and Linux.
+- Build scripts for a macOS app and ZIP, a Windows portable ZIP and installer, and a Linux portable `.tar.gz` and `.deb` package.
 
-### 修复
+### Fixed
 
-- Linux 上命令退出时，不再丢失最后一段输出。
-- 系统 zsh 配置未加载行编辑器时（例如 Alpine），补全和 AI 助手也能正常使用。
-- 折行箭头不再遮住行尾文字。
-- macOS 上按 `⌘K` 只清除回滚历史，不再向正在运行的程序发送控制字符。
-- 切换焦点或快速粘贴时，输入不再进入其他窗格。
-- 多个窗口同时保存设置时，不再互相覆盖会话。
-- 文件管理器面板较窄时，SFTP 传输按钮的文字不再换行重叠。
+- The last part of a command's output is no longer lost when the command exits on Linux.
+- Suggestions and the AI assistant now work when the system zsh configuration does not load the line editor, as on Alpine.
+- Line-wrap arrows no longer cover text at the end of a line.
+- `⌘K` on macOS now clears only the scrollback and no longer sends a control character to the running program.
+- Input no longer reaches another pane when you switch focus or paste quickly.
+- Saving settings from several windows at once no longer overwrites sessions.
+- SFTP transfer button labels no longer wrap and overlap in a narrow Filer panel.
 
-### 已知限制
+### Known limitations
 
-- Telnet、裸 TCP 和串口设置页仅供预览，暂时无法连接。
-- 尚未实现脚本触发器、内置编辑器、tmux 控制模式和原版会话库导入。
-- macOS 应用使用本地临时签名，未经 Apple 公证。
+- The Telnet, raw TCP, and serial settings pages are previews and cannot connect yet.
+- Script triggers, a built-in editor, tmux control mode, and importing the original session library are not implemented yet.
+- The macOS app is ad-hoc signed and unnotarized.
 
-### 许可
+### License
 
-- 原创代码和文档采用 [MIT 许可证](LICENSE)，上游及第三方材料沿用各自的许可。
+- Original code and documentation use the [MIT License](LICENSE). Upstream and third-party materials keep their own licenses.

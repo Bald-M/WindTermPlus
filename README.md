@@ -216,7 +216,7 @@ Thank you to **kingToolbox** and the contributors to [WindTerm](https://github.c
 | Settings preview only | Telnet, raw TCP, serial |
 | Not implemented yet | Script triggers, built-in editor, tmux control mode, importing the original session library |
 
-You can run external editors such as Vim in a pane. See the [changelog (中文)](CHANGELOG.md) for recent changes.
+You can run external editors such as Vim in a pane. See the [changelog](CHANGELOG.md) for recent changes.
 
 ## Development
 

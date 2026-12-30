@@ -216,7 +216,7 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
 | 仅可预览设置页 | Telnet、裸 TCP、串口 |
 | 尚未实现 | 脚本触发器、内置编辑器、tmux 控制模式、原版会话库导入 |
 
-可以在窗格中运行 Vim 等外部编辑器。近期变化见[更新日志](CHANGELOG.md)。
+可以在窗格中运行 Vim 等外部编辑器。近期变化见[更新日志（英文）](CHANGELOG.md)。
 
 ## 开发与验证
 
