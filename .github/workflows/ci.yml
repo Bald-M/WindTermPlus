@@ -44,10 +44,14 @@ jobs:
           - name: macOS
             os: macos-15
             test: --all-targets
-          # Tests that need /bin/sh, Bash or zsh do not support Windows yet.
+          # Tests that need /bin/sh, Bash or zsh do not support Windows yet. The
+          # two skipped here match the filter but start /bin/sh and /bin/cat.
           - name: Windows
             os: windows-2025
-            test: --lib windows_
+            test: >-
+              --lib windows_ --
+              --skip windows_prompts_are_recognized
+              --skip changing_paste_routing_preserves_other_windows_settings
     defaults:
       run:
         shell: bash

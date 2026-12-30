@@ -342,7 +342,7 @@ python3 -B -m unittest discover -s tests -v
 
 AI 功能的测试使用本机模拟服务、临时配置和内存中的示例密钥，不访问真实服务。默认测试和下方 SSH 集成测试都不访问钥匙串。单独的系统凭据库测试会写入一条示例值，读回后立即删除。
 
-[GitHub Actions](../.github/workflows/ci.yml) 在 PR 和 `main` 更新时运行格式检查和 Python 测试，在 Linux、macOS、Windows 上运行 Clippy，并在 Linux 和 macOS 上运行全部默认 Rust 测试。Windows 只运行名称含 `windows_` 的测试。需要 sshd、系统凭据库或桌面窗口的检查仍在本机运行。
+[GitHub Actions](../.github/workflows/ci.yml) 在 PR 和 `main` 更新时运行格式检查和 Python 测试，在 Linux、macOS、Windows 上运行 Clippy，并在 Linux 和 macOS 上运行全部默认 Rust 测试。Windows 只运行名称含 `windows_` 且不依赖 Unix 程序的测试。需要 sshd、系统凭据库或桌面窗口的检查仍在本机运行。
 
 Linux 上可运行同一组命令。Windows 上依赖 `/bin/sh`、bash 或 zsh 的测试会失败，尚未改造。终端输入输出由名称以 `windows_` 开头的测试检查，需要在真实的 Windows 10 1809 或更高版本上运行，Wine 的伪控制台不完整。
 
