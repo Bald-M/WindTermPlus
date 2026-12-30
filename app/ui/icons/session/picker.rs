@@ -90,14 +90,11 @@ fn matches(lib: &Library, icon: SessionIcon, query: &str) -> bool {
     }
     let aliases = match icon.index() {
         130 => "k8s",
-        164 => "baidu",
         210 => "openai chatgpt",
         243 => "baota bt",
-        267 => "github",
         279 => "rednote xhs",
         281 => "sina weibo",
         286 => "feishu",
-        305 => "xbox",
         313 => "jump host",
         _ => "",
     };
@@ -135,13 +132,15 @@ pub(super) fn show(ui: &mut Ui, p: Palette, body: Rect, selected: &mut Option<Se
     let lang = Language::current(ui.ctx());
     let key = ui.id().with("icon-filter");
     let mut state = ui.data(|d| d.get_temp::<State>(key)).unwrap_or_default();
-    let before = (state.group, state.query.clone());
+    let before = state.group;
     let mut lib = library::current(ui.ctx());
     let header = body.with_max_y(body.top() + 42.);
     let footer = body.with_min_y(body.bottom() - 29.);
     let content = body.with_min_y(header.bottom()).with_max_y(footer.top());
     let side = content.with_max_x(body.left() + 120.);
-    let grid = content.with_min_x(side.right() + 5.);
+    let grid = content
+        .with_min_x(side.right() + 5.)
+        .shrink2(vec2(0., (content.height() % 30.) / 2.));
     ui.painter().rect_filled(side, 0., p.panel);
     for y in [header.bottom(), footer.top()] {
         ui.painter().hline(body.x_range(), y, (1., p.line));
@@ -155,6 +154,9 @@ pub(super) fn show(ui: &mut Ui, p: Palette, body: Rect, selected: &mut Option<Se
     let input = bar.put(
         search,
         egui::TextEdit::singleline(&mut state.query)
+            // Enter in an ordinary single-line field submits the outer session form.
+            .return_key(None)
+            .vertical_align(egui::Align::Center)
             .char_limit(80)
             .hint_text(lang.pick("Search icons…", "搜索图标…")),
     );
@@ -219,7 +221,7 @@ pub(super) fn show(ui: &mut Ui, p: Palette, body: Rect, selected: &mut Option<Se
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("icons")
         .auto_shrink([false, false]);
-    if before != (state.group, state.query.clone()) {
+    if before != state.group || input.changed() {
         scroll = scroll.vertical_scroll_offset(0.);
     }
     let mut hovered = None;

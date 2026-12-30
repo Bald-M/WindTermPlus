@@ -4,11 +4,7 @@ use resvg::{
     tiny_skia,
     usvg::{self, roxmltree},
 };
-use std::{
-    fs::File,
-    io::{Cursor, Read},
-    path::Path,
-};
+use std::{io::Cursor, path::Path};
 
 fn invalid() -> UiError {
     UiError::new(
@@ -18,23 +14,13 @@ fn invalid() -> UiError {
 }
 
 pub(super) fn load(path: &Path) -> Result<Vec<u8>, UiError> {
-    let file = File::open(path).map_err(|e| invalid().with_detail(e))?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::new();
-    file.take(1_048_577)
-        .read_to_end(&mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.len() > 1_048_576 {
-        return Err(invalid());
-    }
+    let bytes = super::read_small_file(path).map_err(|e| invalid().with_detail(e))?;
     let pixels = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(&bytes)?
     } else {
         svg(&bytes)?
     };
-    if !pixels.chunks_exact(4).any(|p| p[3] != 0) {
+    if !pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
         return Err(invalid());
     }
     Ok(pixels)

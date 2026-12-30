@@ -221,7 +221,11 @@ Codex 或 Claude Code 可以通过 MCP 访问已打开的本地和 SSH 终端。
 
 ### 高级设置
 
-在右侧会话树中右键点击已保存的连接，选择 **Property** 或按 `⌥Return` 编辑配置。点击 **Label** 右侧的图标可选择颜色、形状或系统标志。点击 **Save** 写入，**Cancel** 放弃。**Session → Preferences → Session Settings...** 仅在当前连接能唯一匹配已保存的配置时可用。
+在右侧会话树中右键点击已保存的连接，选择 **Property** 或按 `⌥Return` 编辑配置。点击 **Label** 右侧的图标打开选择器。点击 **Save** 写入，**Cancel** 放弃。**Session → Preferences → Session Settings...** 仅在当前连接能唯一匹配已保存的配置时可用。
+
+选择器提供 320 个内置图标。左侧可切换分类，顶部可用中英文名称在当前分类中搜索，例如输入 `K8s`、`堡垒` 或 `PROD`。右键点击图标可收藏或取消收藏。最近使用保留最后选过的 20 个图标。
+
+点击「导入图标」将 PNG 或静态 SVG 加入「自定义」，再点击图标应用到会话。单个文件最大 1 MiB，PNG 宽高均不超过 2048 像素。SVG 请使用独立矢量路径，不含文字、脚本、外部图片、滤镜或引用元素。最多保存 128 个自定义图标，相同图像会去重。图标库与会话草稿分开保存，取消会话编辑不会撤销导入、收藏或最近使用记录。迁移配置时，请同时复制 `settings.json` 同目录的 `session-icons.json`，其中包含图标名称、32 × 32 像素副本、收藏和最近使用记录。
 
 右键菜单的 **Open** 可以选择 SSH 或 SFTP，**Duplicate** 生成可编辑的副本，**Move To...** 定位到分组输入框。保存后副本或新分组才会写入配置。**Remove** 会要求确认，**Import** 暂不可用。
 
@@ -309,7 +313,7 @@ done
 
 - `pages-new`、`pages-default` 和 `pages-edit` 依次打开三种会话窗口中每个协议的每一页，`pages-states` 覆盖下拉列表、悬停、焦点、折叠和拖动缩放等状态。场景名加 `-light` 切换到浅色主题。设置 `WINDTERM_PLUS_TEST_POSITION=x,y` 可把窗口放到另一台显示器，设置 `DESKTOP_LANG=zh` 可截取中文界面。多个场景同时启动时可能漏掉首次点击，截图后先核对活动标签。
 - `edit-auth.png` 和 `edit-auth-active.png` 分别在主区为空和打开本地标签时展示同一张属性页。检查按钮边框、渐变、快捷键下划线以及四个角的透色。
-- `icon-picker.png` 展示完整图标面板。核对彩色标记、预设图标和选中状态。
+- `icon-picker.png` 展示图标面板。核对分类、搜索框、导入按钮和选中状态。使用 `DESKTOP_LANG=zh DESKTOP_THEME=light cargo run --locked --example desktop -- edit` 检查中文浅色界面。
 - `protocols` 和 `protocols-light` 在 Shell → Process 页分别保存 `v-process.png`、`white-process.png`。核对空环境变量表的分栏线、加号以及禁用的减号和修改按钮。
 - `engines` 和 `engines-light` 分别在深色和浅色主题下打开搜索引擎列表，依次选中六行，再回到首行。初始画面为 `engines.png` 和 `white-engines.png`。切换后的文件名以 `engine-0.png` 至 `engine-5.png` 表示选中行，浅色文件带 `white-` 前缀。核对表头渐变、图标的半透明边缘、网址中的双斜杠和省略号。此示例不会发送搜索请求。
 - `fonts` 和 `fonts-light` 在 Authentication 页的身份文件框中依次输入一短一长两个示例路径，分别保存获得焦点（`path-focus.png`、`path-long-focus.png`）和失去焦点（`path.png`、`path-long.png`）的画面。`terminal-text.png` 在终端打印中文、框线、字母和数字，`terminal-symbols.png` 打印表情、阿拉伯文、组合符号、箭头和全角字符。核对文字起点、光标、滚动位置和字形。

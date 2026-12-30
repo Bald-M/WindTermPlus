@@ -55,31 +55,56 @@ fn failed() -> UiError {
     UiError::new("Cannot update icon library", "无法更新图标库")
 }
 
+// Reject pipes and devices before reading, including on application startup.
+fn read_small_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
 impl Library {
     fn read(path: &Path) -> Result<Self, UiError> {
-        let file = match fs::File::open(path) {
-            Ok(file) => file,
+        let bytes = match read_small_file(path) {
+            Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(failed().with_detail(e)),
         };
-        let mut bytes = Vec::new();
-        file.take(1_048_577)
-            .read_to_end(&mut bytes)
-            .map_err(|e| failed().with_detail(e))?;
-        if bytes.len() > 1_048_576 {
-            return Err(failed());
-        }
         let library: Self = serde_json::from_slice(&bytes).map_err(|e| failed().with_detail(e))?;
+        for (items, limit) in [
+            (&library.recent, 20),
+            (
+                &library.favorites,
+                usize::from(SessionIcon::COUNT) + library.custom.len(),
+            ),
+        ] {
+            let mut seen = std::collections::HashSet::new();
+            if items.len() > limit
+                || items
+                    .iter()
+                    .any(|i| !seen.insert(i.index()) || !library.contains(*i))
+            {
+                return Err(failed());
+            }
+        }
         if library.custom.len() > usize::from(SessionIcon::CUSTOM_LIMIT)
             || library
                 .custom
                 .iter()
                 .any(|c| c.name.chars().count() > 48 || c.image().is_none())
-            || library
-                .favorites
-                .iter()
-                .chain(&library.recent)
-                .any(|i| !library.contains(*i))
         {
             return Err(failed());
         }

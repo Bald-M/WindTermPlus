@@ -1653,3 +1653,34 @@ fn compact_session_icon_picker_scrolls_to_the_last_technology_icon() {
         );
     }
 }
+
+#[test]
+fn session_icon_search_keeps_enter_local_and_supports_favorites() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.cfg.servers.push(Server {
+        host: "example.test".into(),
+        ..Default::default()
+    });
+    app.run(&ctx, Command::Edit(0));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(875., 195.));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(730., 236.));
+    window_frame(&ctx, &mut app, vec![Event::Text("ChatGPT".into())]);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert!(matches!(app.dialog, Some(Dialog::Server { .. })));
+    assert!(egui::Popup::is_any_open(&ctx));
+    let first = egui::pos2(794., 274.);
+    right_click(&ctx, &mut app, first);
+    click_label(&ctx, &mut app, "Favorites");
+    window_click(&ctx, &mut app, first);
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("session editor closed")
+    };
+    assert_eq!(draft.options.terminal.icon.unwrap().index(), 210);
+    assert!(app.cfg.servers[0].options.terminal.icon.is_none());
+}
