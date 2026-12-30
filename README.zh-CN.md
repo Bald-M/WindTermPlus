@@ -37,7 +37,9 @@
 
 ## 快速开始
 
-安装 **Rust 1.88 或更新版本**。macOS 还需安装 Xcode Command Line Tools。在仓库根目录运行下列命令。首次构建时，Cargo 会下载依赖。
+从 [Releases](https://github.com/Bald-M/WindTermPlus/releases/latest) 下载：macOS 用 `.dmg`（Apple Silicon 或 Intel），Windows x86_64 用安装包或 ZIP 便携版，Linux x86_64 用 `.deb` 或 `.tar.gz` 便携版。这些包没有 Apple 或 Microsoft 签名。macOS 上先打开一次应用，再到「系统设置 → 隐私与安全性」点「仍要打开」。
+
+从源码运行时，安装 **Rust 1.88 或更新版本**。macOS 还需安装 Xcode Command Line Tools。在仓库根目录运行下列命令。首次构建时，Cargo 会下载依赖。
 
 ```bash
 cargo run --locked --release

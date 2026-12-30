@@ -4,7 +4,9 @@ This file lists notable user-facing changes to WindTermPlus. The format is based
 
 ## [Unreleased]
 
-These changes will ship in the first release, 0.1.0.
+## [0.1.0] - 2026-12-30
+
+The first release.
 
 ### Added
 
@@ -54,6 +56,7 @@ These changes will ship in the first release, 0.1.0.
 **Platforms and packages**
 
 - Support for macOS, Windows, and Linux.
+- Downloads for macOS (Apple Silicon and Intel), Windows, and Linux on GitHub Releases, with the source code and SHA-256 checksums.
 - Build scripts for a macOS app and ZIP, a Windows portable ZIP and installer, and a Linux portable `.tar.gz` and `.deb` package.
 
 ### Fixed
@@ -86,8 +89,11 @@ These changes will ship in the first release, 0.1.0.
 - The Telnet, raw TCP, and serial settings pages are previews and cannot connect yet.
 - The built-in editor opens only remote text files. Editing local files in the app is not supported yet.
 - Script triggers, tmux control mode, and importing the original session library are not implemented yet.
-- The macOS app is ad-hoc signed and unnotarized.
+- The macOS app is ad-hoc signed and unnotarized. The Windows installer is not signed. Both need your confirmation the first time you open them.
 
 ### License
 
 - Original code and documentation use the [MIT License](LICENSE). Upstream and third-party materials keep their own licenses.
+
+[Unreleased]: https://github.com/Bald-M/WindTermPlus/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Bald-M/WindTermPlus/releases/tag/v0.1.0
