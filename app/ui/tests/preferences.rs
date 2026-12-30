@@ -412,6 +412,8 @@ fn preferences_pages_are_navigable_and_appearance_changes_are_transactional() {
         "Show hidden items",
         "Show group title",
         "Service",
+        "Local MCP Server",
+        "New Local Shell",
     ]
     .into_iter()
     .enumerate()
@@ -526,6 +528,8 @@ fn every_preferences_page_uses_one_language() {
         "Wikipedia",
         "DuckDuckGo",
         "Cmd+",
+        "Ctrl+",
+        "⌘Enter",
         "Alt+",
         "http",
         "gpt-",

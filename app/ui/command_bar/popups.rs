@@ -136,7 +136,12 @@ impl TerminalApp {
             });
             ui.weak(lang.pick("The two histories are separate. Switching does not move or delete records. Never type passwords or tokens in the input.", "两处历史独立，切换不会迁移或删除旧记录。请勿在输入框中填写密码或令牌。"));
             ui.separator();
-            ui.label(command::keys(lang.pick("⌘⌥L edit · ⇧Enter newline · Esc back", "⌘⌥L 编辑命令　⇧回车 换行　Esc 返回终端")));
+            let mut label = String::new();
+            if let Some(chord) = self.cfg.binding(Command::FocusCommandBar) {
+                label = crate::language::local_format!(lang, "{} edit · ", "{} 编辑命令　", chord.label());
+            }
+            label.push_str(&command::keys(lang.pick("⇧Enter newline · Esc back", "⇧回车 换行　Esc 返回终端")));
+            ui.label(label);
             if next == self.cfg {
                 return;
             }

@@ -1,6 +1,4 @@
-//! Popup menus drawn like the original's. Every menu is a list of rows:
-//! the width follows from the longest label and shortcut, so a menu that
-//! gains or loses a row keeps the original proportions.
+//! Popup menus size themselves to their labels and any shortcut column.
 use super::{theme::Palette, widgets::*, *};
 use egui::{
     Align2, EventFilter, Frame, Modifiers, Popup, Response, Sense, Stroke, Ui,
@@ -25,7 +23,7 @@ pub(super) enum Row<T> {
 /// submenu is disabled.
 pub(super) struct Item<T> {
     label: String,
-    keys: &'static str,
+    keys: String,
     /// The original's shortcut where this app has no equivalent. It only
     /// keeps the column as wide as in the original.
     room: &'static str,
@@ -39,12 +37,12 @@ pub(super) struct Item<T> {
 
 pub(super) fn item<T>(
     label: impl Into<String>,
-    keys: &'static str,
+    keys: impl Into<String>,
     command: impl Into<Option<T>>,
 ) -> Item<T> {
     Item {
         label: label.into(),
-        keys,
+        keys: keys.into(),
         room: "",
         checked: None,
         icon: false,
@@ -130,8 +128,14 @@ fn has_icons<T>(rows: &[Row<T>]) -> bool {
         .any(|row| matches!(row, Row::Item(item) if item.icon))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuKind {
+    MenuBar,
+    Popup,
+}
+
 /// Outer width of the menu and the widest shortcut.
-fn measure<T>(ui: &Ui, rows: &[Row<T>]) -> (f32, f32) {
+fn measure<T>(ui: &Ui, rows: &[Row<T>], kind: MenuKind) -> (f32, f32) {
     let mut keys = 0_f32;
     let mut label = 0_f32;
     let icons = has_icons(rows);
@@ -140,21 +144,21 @@ fn measure<T>(ui: &Ui, rows: &[Row<T>]) -> (f32, f32) {
             label = label.max(278.);
         }
         if let Row::Item(item) = row {
-            let shortcut = if item.keys.is_empty() {
-                item.room
-            } else {
-                item.keys
+            let shortcut = match kind {
+                MenuKind::MenuBar => "",
+                MenuKind::Popup if item.keys.is_empty() => item.room,
+                MenuKind::Popup => item.keys.as_str(),
             };
-            keys = keys.max(label_width(ui, &command::keys(shortcut)));
             let mut width = label_width(ui, &item.plain()).ceil();
             if !shortcut.is_empty() {
+                keys = keys.max(label_width(ui, &command::keys(shortcut)));
                 width += 12.;
             }
             if item.checked.is_some() {
                 width += 24.;
-            } else if icons && !item.label.is_ascii() {
-                // The original leaves the icon column out, and its longest
-                // English label runs into the shortcut. Do not repeat that.
+            } else if icons && (kind == MenuKind::MenuBar || !item.label.is_ascii()) {
+                // Without a shortcut column, even English labels need the
+                // full icon inset to stay clear of the submenu arrow.
                 width += 20.;
             }
             label = label.max(width);
@@ -179,10 +183,10 @@ pub(super) fn below(button: &Response, shift: (f32, f32)) -> Popup<'_> {
         .gap(0.)
 }
 
-/// Like [`show`], with `head` drawn above the rows.
-pub(super) fn show_below<T>(
+fn show_below<T>(
     popup: Popup<'_>,
     p: Palette,
+    kind: MenuKind,
     head: impl FnOnce(&mut Ui),
     rows: impl FnOnce() -> Vec<Row<T>>,
 ) -> Option<T> {
@@ -196,13 +200,13 @@ pub(super) fn show_below<T>(
             if rows.iter().any(|row| matches!(row, Row::Colors(_)))
                 && rows.iter().map(row_height).sum::<f32>() > available
             {
-                ui.set_width(measure(ui, &rows).0 - 2.);
+                ui.set_width(measure(ui, &rows, kind).0 - 2.);
                 egui::ScrollArea::vertical()
                     .max_height(available)
-                    .show(ui, |ui| list(ui, p, rows, false))
+                    .show(ui, |ui| list(ui, p, rows, kind, false))
                     .inner
             } else {
-                list(ui, p, rows, false)
+                list(ui, p, rows, kind, false)
             }
         })
         .and_then(|shown| shown.inner)
@@ -214,7 +218,17 @@ pub(super) fn show<T>(
     p: Palette,
     rows: impl FnOnce() -> Vec<Row<T>>,
 ) -> Option<T> {
-    show_below(popup, p, |_| (), rows)
+    show_below(popup, p, MenuKind::Popup, |_| (), rows)
+}
+
+/// Menu bar entries can also appear in other popups with shortcut hints.
+pub(super) fn show_menu_bar<T>(
+    popup: Popup<'_>,
+    p: Palette,
+    head: impl FnOnce(&mut Ui),
+    rows: impl FnOnce() -> Vec<Row<T>>,
+) -> Option<T> {
+    show_below(popup, p, MenuKind::MenuBar, head, rows)
 }
 
 /// A popup with its own contents in the frame of a menu.
@@ -241,14 +255,14 @@ fn row_height<T>(row: &Row<T>) -> f32 {
     }
 }
 
-fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T> {
+fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, kind: MenuKind, nested: bool) -> Option<T> {
     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
     ui.spacing_mut().menu_margin = egui::Margin::ZERO;
     let visuals = ui.visuals_mut();
     visuals.window_fill = p.field;
     visuals.window_stroke = Stroke::new(1_f32, p.line);
     visuals.menu_corner_radius = egui::CornerRadius::ZERO;
-    let (width, keys) = measure(ui, &rows);
+    let (width, keys) = measure(ui, &rows, kind);
     ui.set_width(width - 2.);
     let shortcut = width - 26. - keys.ceil();
     let icons = has_icons(&rows);
@@ -412,13 +426,13 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
             12.
         };
         // Paint the shortcut under the label to match WindTerm's edge
-        // rounding where the two runs overlap, as in the Edit menu.
-        if !item.keys.is_empty() {
+        // rounding where the two runs overlap.
+        if kind == MenuKind::Popup && !item.keys.is_empty() {
             text(
                 ui,
                 r.left_center() + vec2(shortcut, 0.),
                 Align2::LEFT_CENTER,
-                &command::keys(item.keys),
+                &command::keys(&item.keys),
                 12.,
                 ink,
             );
@@ -469,7 +483,7 @@ fn list<T>(ui: &mut Ui, p: Palette, rows: Vec<Row<T>>, nested: bool) -> Option<T
         // The child overlaps the frame of its parent by one point.
         let mut anchor = response.clone();
         anchor.interact_rect = r.with_max_x(r.right() - 4.).translate(vec2(0., item.drop));
-        let shown = SubMenu::new().show(ui, &anchor, |ui| list(ui, p, item.submenu, true));
+        let shown = SubMenu::new().show(ui, &anchor, |ui| list(ui, p, item.submenu, kind, true));
         if let Some(command) = shown.and_then(|shown| shown.inner) {
             chosen = Some(command);
         }

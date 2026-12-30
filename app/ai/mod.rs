@@ -8,13 +8,11 @@ mod http;
 pub(crate) mod prediction;
 pub(crate) mod provider;
 pub(crate) mod safety;
-mod shortcut;
 
 use crate::language::UiError;
 use eframe::egui;
 pub use provider::Service;
 use serde::{Deserialize, Serialize};
-pub(crate) use shortcut::Shortcut;
 use std::{
     future::Future,
     sync::{
@@ -147,23 +145,6 @@ impl AiSettings {
                 "The prefix must be a single symbol, or empty to turn it off",
                 "前缀须为单个符号，留空则关闭",
             ));
-        }
-        let mut keys = Vec::new();
-        for key in [&self.open_key, &self.next_key, &self.previous_key] {
-            let key = Shortcut::parse(key).ok_or_else(|| {
-                UiError::new(
-                    "Use a shortcut such as Cmd+I or Alt+Down",
-                    "快捷键格式应类似 Cmd+I 或 Alt+Down",
-                )
-                .with_detail(key)
-            })?;
-            if keys.contains(&key) {
-                return Err(UiError::new(
-                    "Each shortcut must be different",
-                    "快捷键不能重复",
-                ));
-            }
-            keys.push(key);
         }
         // Validate only what is in use, so an unrelated change can be saved.
         if !self.base_url.trim().is_empty() {

@@ -402,7 +402,10 @@ impl TerminalApp {
             p,
             pos2(bar.right() - 10., y),
             ico::X,
-            lang.pick("Close Bottom Panel    ⇧⌘B", "关闭底部窗格    ⇧⌘B"),
+            &self.cfg.hint(
+                Command::ToggleBottom,
+                lang.pick("Close Bottom Panel", "关闭底部窗格"),
+            ),
             10.,
         )
         .clicked()
@@ -502,16 +505,17 @@ impl TerminalApp {
             };
             popup::show(popup::below(&more, (-1., -0.5)), p, rows);
         }
-        let edit = filter_edit(
+        if panel == Panel::Sessions && std::mem::take(&mut self.docks.focus_filter) {
+            let id = ui.next_auto_id();
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        filter_edit(
             ui,
             p,
             filter,
             &mut self.docks.filters[panel as usize],
             lang.pick("Filter", "筛选"),
         );
-        if panel == Panel::Sessions && std::mem::take(&mut self.docks.focus_filter) {
-            edit.request_focus();
-        }
         let main = self
             .desk
             .current(Group::Main)

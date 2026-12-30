@@ -226,6 +226,57 @@ fn session_toolbar_disconnect_preserves_the_tab_and_its_scrollback() {
 }
 
 #[test]
+fn menu_bar_hides_shortcuts_for_enabled_and_disabled_actions() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    click_label(&ctx, &mut app, "Session");
+    let menu = window_frame(&ctx, &mut app, vec![]);
+    for label in ["New Session", "Save Session", "Exit"] {
+        assert!(label_rect(&menu, label).is_some(), "{label}");
+    }
+    for keys in ["Meta+N", "Meta+S", "Alt+F4", "Meta+T"] {
+        assert!(label_rect(&menu, &command::keys(keys)).is_none(), "{keys}");
+    }
+    click_label(&ctx, &mut app, "Window");
+    let menu = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&menu, "Split View Horizontally").is_some());
+    assert!(label_rect(&menu, &command::keys("Meta+D")).is_none());
+}
+
+#[test]
+fn zoom_submenu_hides_hints_but_clicks_and_shortcuts_still_zoom() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    click_label(&ctx, &mut app, "View");
+    let menu = window_frame(&ctx, &mut app, vec![]);
+    let zoom = label_rect(&menu, "Zoom").unwrap().center();
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![Event::PointerMoved(zoom)]);
+    }
+    let submenu = window_frame(&ctx, &mut app, vec![]);
+    let zoom_in = label_rect(&submenu, "Zoom In").unwrap();
+    assert!(label_rect(&submenu, &command::keys("Meta+=")).is_none());
+    let before = app.cfg.font_size;
+    window_click(&ctx, &mut app, zoom_in.center());
+    assert!(app.cfg.font_size > before);
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::MAC_CMD
+    } else {
+        Modifiers::CTRL | Modifiers::SHIFT
+    };
+    send(
+        &ctx,
+        &mut app,
+        vec![Event::Key {
+            key: Key::Minus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+    );
+    assert_eq!(app.cfg.font_size, before);
+}
+
+#[test]
 fn menu_actions_and_layout_controls_work_with_the_terminal_in_focus() {
     let (ctx, mut app) = desk("/bin/cat", &[], std::env::temp_dir());
     for _ in 0..3 {

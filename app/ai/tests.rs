@@ -554,22 +554,34 @@ fn model_predictions_are_debounced_cached_and_cancelled() {
 
 #[test]
 fn shortcuts_and_settings_are_validated() {
-    let mac = cfg!(target_os = "macos");
     let default = AiSettings::default();
     default.validate().unwrap();
     assert!(!default.cloud_prediction && !default.local_prediction && !default.share_context);
     assert!(!default.configured());
-    if mac {
-        let key = Shortcut::parse("cmd+i").unwrap();
-        assert!(key.matches(
-            egui::Key::I,
-            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
-        ));
-        assert!(!key.matches(egui::Key::I, egui::Modifiers::CTRL));
-        assert_eq!(Shortcut::parse("Cmd+T"), None);
+    let mut settings = crate::Settings::default();
+    settings
+        .validate_shortcuts(crate::Language::English)
+        .unwrap();
+    for bad in ["I", "Ctrl+I", "Alt+Tab", "Hyper+I", "Cmd+", "Alt+Down"] {
+        settings.ai.open_key = bad.into();
+        assert!(
+            settings
+                .validate_shortcuts(crate::Language::English)
+                .is_err(),
+            "{bad}"
+        );
     }
-    for bad in ["I", "Ctrl+I", "Alt+Tab", "Hyper+I", "", "Cmd+"] {
-        assert_eq!(Shortcut::parse(bad), None, "{bad}");
+    if cfg!(target_os = "macos") {
+        settings.ai.open_key = "cmd+i".into();
+        settings
+            .validate_shortcuts(crate::Language::English)
+            .unwrap();
+        settings.ai.open_key = "Cmd+T".into();
+        assert!(
+            settings
+                .validate_shortcuts(crate::Language::English)
+                .is_err()
+        );
     }
     for prefix in ["ai", "a", " "] {
         let s = AiSettings {

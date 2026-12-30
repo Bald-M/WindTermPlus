@@ -65,11 +65,17 @@ pub(super) fn editor_id(id: u64) -> Id {
 impl Bar {
     // Apply pane switches after editing the current draft. A simultaneous
     // Return must not accidentally submit either pane's command.
-    pub fn capture_switch(&mut self, ctx: &Context, id: Option<u64>, raw: &mut egui::RawInput) {
+    pub fn capture_switch(
+        &mut self,
+        ctx: &Context,
+        id: Option<u64>,
+        raw: &mut egui::RawInput,
+        cfg: &Settings,
+    ) {
         if !id.is_some_and(|id| ctx.memory(|m| m.has_focus(editor_id(id)))) {
             return;
         }
-        raw.events.retain(|e| {
+        shortcuts::filter_editor(&mut raw.events, |e| {
             if let Event::Key {
                 key,
                 pressed: true,
@@ -77,7 +83,7 @@ impl Bar {
                 ..
             } = e
                 && let Some(cmd @ (Command::Cycle(_) | Command::Select(_) | Command::NextPane)) =
-                    command::shortcut(*key, *modifiers)
+                    cfg.editor_shortcut(*key, *modifiers)
             {
                 self.switch = Some(cmd);
                 return false;

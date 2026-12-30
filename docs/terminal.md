@@ -51,7 +51,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 主题和窗口不透明度修改后立即预览，点击 **Apply** 才保存，**Cancel** 恢复原主题。其他设置在应用后生效，都不需要重新启动。
 
-在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时可以恢复上次打开的本地 Shell，也可以在主区打开最多四个指定的本地 Shell。启动设置不会自动连接远程主机。同一页的 **Restore Defaults** 把草稿恢复为默认值，点击 **Apply** 后生效。会话、默认会话设置（包括代理和换行模式）、界面语言、AI 助手和命令输入框的选项不受影响。
+在 **Application → Local Shell...** 选择默认 Shell 和工作目录。应用启动时可以恢复上次打开的本地 Shell，也可以在主区打开最多四个指定的本地 Shell。启动设置不会自动连接远程主机。同一页的 **Restore Defaults** 把草稿恢复为默认值，点击 **Apply** 后生效。会话、默认会话设置（包括代理和换行模式）、界面语言、快捷键、AI 助手和命令输入框的选项不受影响。
 
 **Search** 页管理终端右键菜单「在线搜索」使用的搜索引擎，选中文字后才会出现该菜单。引擎可以添加、删除、上移、下移和修改。查询网址用 `{q}` 表示搜索内容，图标由网址决定。
 
@@ -65,13 +65,13 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 - 左下「文件管理器」从当前本地会话的启动目录开始浏览。双击目录进入，双击文件将带引号的路径插入该会话。水平滚动可查看名称、修改时间、类型、大小和权限，点击列标题排序。右键可复制名称或路径、刷新，macOS 上还能用默认编辑器打开本地文件。升序时目录排在文件前面，降序时排在后面。Unix 系统显示文件类型和权限位，Windows 显示只读状态。终端内的 `cd` 不会改变这里的目录。
 - 右下「历史命令」从当前终端最近 200 行的可见回显识别常见提示符，单击条目可定位。自定义提示符可能无法识别。命令和下一条提示符都在可见区时，可点击行号旁的方框折叠或展开输出。搜索命中折叠行会自动展开。
 - 「查看」可开关行号和时间戳，窄分屏会自动让出边栏空间。时间戳记录应用观察到该行内容的本机时间，不能作为远端执行日志。
-- 窗口内的菜单按原版 WindTerm 2.7 排列。原版有而本应用尚未提供的功能显示为灰色。本应用自有的命令在 macOS 上从系统菜单栏打开，在 Windows 和 Linux 上附加在窗口内对应菜单的末尾。隐藏窗口内的菜单栏后，可从终端右键菜单恢复。
+- 窗口内的菜单按原版 WindTerm 2.7 排列。菜单栏的下拉菜单和各级子菜单不显示快捷键，原有快捷键仍可使用，常用组合键见下表。原版有而本应用尚未提供的功能显示为灰色。本应用自有的命令在 macOS 上从系统菜单栏打开，在 Windows 和 Linux 上附加在窗口内对应菜单的末尾。隐藏窗口内的菜单栏后，可从终端右键菜单恢复。
 - 状态栏的系统名称打开语法方案菜单，选 `none` 可关闭当前窗格的高亮。其他尚未提供的方案显示为灰色。
 - 右上角布局菜单可重新打开被关闭的窗格。「专注模式」可以临时改变全屏、置顶、工具栏和窗格的可见性，退出后恢复原布局。
 
 ![主区会话、文件管理器、命令折叠和会话树](images/session.png)
 
-| 操作 | macOS 快捷键 |
+| 操作 | macOS 默认快捷键 |
 |---|---|
 | 新建本地终端、新建连接、选择文件夹 | `⌘T`、`⌘N`、`⌘O` |
 | 左右分屏、上下分屏 | `⌘D`、`⇧⌘D` |
@@ -95,13 +95,25 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 | 清屏、清除回滚历史 | `⌘L`、`⇧⌘L` 或 `⌘K` |
 | 选择命令、切换左侧窗格 | `Ctrl+Shift+/`、`⌘B` |
 | 切换底部窗格、切换专注模式 | `⇧⌘B`、`⇧⌘F` |
-| 偏好设置、快捷键帮助 | `⌘,`、`⌘/` |
+| 偏好设置、键盘快捷键 | `⌘,`、`⌘/` |
 
 拖动分隔条调整窗格大小。空间不足时只显示活动窗格，可按 `⌘]` 或使用标签栏右侧的列表切换。放大窗口后自动恢复原来的分屏。自动换行沿用同一行号，续行用 `-` 标记。
 
 在终端右键菜单中，点击色点可高亮当前选中的单行文本。「高亮文本」可编辑当前会话中七种颜色各自对应的文本。清屏保留回滚历史，「全部清除」同时清除屏幕和回滚历史。
 
 拖动选择文本，双击选词，三击选行。全屏程序接管鼠标时，按住 Shift 可改为本地选择。拖入本地文件会插入带引号的路径。多行粘贴或超过 4,096 字节的内容须确认后才发送给终端。
+
+### 自定义快捷键
+
+在 **偏好设置 → 键盘快捷键** 或 **帮助 → 键盘快捷键** 打开同一个管理页。macOS 默认按 `⌘/`，Windows 和 Linux 按 `Ctrl+Shift+Alt+/`。各平台的 `Ctrl+Shift+/` 都用于选择命令。即使取消了管理页的快捷键，仍能通过菜单打开它。
+
+1. 在搜索框输入操作名、分类或组合键，例如「分屏」或 `Alt+F8`。「AI 助手」页的「管理快捷键」可直接筛选助手和预测操作，原来设置的按键会保留。
+2. 点击操作或按键，直接按下新组合键。按 `Esc` 取消录入，按退格键或 `Delete` 取消绑定。如有冲突，先取消占用该按键的绑定，或录入其他按键。标为「备用」的按键可单独修改。
+3. 修改过的行右侧有恢复按钮。「全部恢复默认」只重置快捷键。点击「应用设置」保存到本机并立即更新当前窗口。点「取消」放弃草稿。
+
+「导出」将当前草稿中与默认值不同的绑定写入 JSON，包括取消的绑定，不包含连接、历史命令、模型地址或 API Key。「导入」以本机默认值为起点替换快捷键草稿，检查文件版本、操作名、按键和冲突。导入失败时原草稿不变。不同系统可用的按键有所不同，建议在相同系统之间迁移。
+
+管理页控制应用操作。Windows 和 Linux 的 `Alt+F4` 由系统处理，不能重新分配。普通文字输入、`Ctrl+C` 等终端控制序列、系统保留键和输入框内的编辑按键仍由各自的环境处理。分配功能键或 `Alt` 组合键后，应用会在相应操作可用时优先处理它们。需要将这些按键发给终端程序时，可先取消对应绑定。没有灰字预测时，`Tab` 等默认预测键仍传给 Shell。
 
 ### 在本地编辑命令
 
@@ -309,7 +321,7 @@ cargo run --locked --example desktop -- light
 cargo run --locked --example desktop -- error
 cargo run --locked --example desktop -- denied
 cargo run --locked --example desktop -- demo
-for scenario in terminal-menu terminal-menu-light ai ai-light correction correction-light correction-compact auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
+for scenario in terminal-menu terminal-menu-light shortcuts shortcuts-light shortcuts-compact ai ai-light correction correction-light correction-compact auth edit defaults advanced protocols protocols-light settings localized compact white mixed buttons buttons-light chrome chrome-light engines engines-light fonts fonts-light settings-light settings-zh states states-light; do
     cargo run --locked --example desktop -- "$scenario" || break
 done
 ```
@@ -318,7 +330,9 @@ done
 
 `commands` 检查命令输入、回填前的历史列表、筛选、选项和多行确认。`reference` 在 1160 × 740 的客户区模拟键盘和鼠标操作，检查启动、会话树、命令折叠、查找、发送、菜单、专注模式和会话表单。`dark` 覆盖分屏、粘贴确认、窄窗口连续分屏和放大恢复，`light` 覆盖浅色设置、帮助、分屏和窄窗口命令历史。`error` 和 `denied` 分别使用无效目录和临时无访问权限目录。`demo` 用本地 Shell 和只读 Vim 验证分屏布局。
 
-`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 21 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
+`shortcuts` 在临时配置下检查按键录入、冲突提示、应用后重新打开、按键筛选和空结果。`shortcuts-light` 与 `shortcuts-compact` 分别检查浅色和小窗口下的管理页，截图文件名以 `keys-` 开头。
+
+`ai` 和 `ai-light` 用本机模拟服务检查灰字预测、命令生成、插入、高风险确认和 AI 助手设置页。`auth`、`edit`、`defaults` 分别覆盖新建、编辑、默认会话及图标选择。`advanced` 检查 SSH 侧栏的 21 项，`protocols` 检查其他协议页，`settings`、`settings-light` 和 `settings-zh` 分别以深色、浅色和中文遍历 22 个偏好设置页面，`states` 和 `states-light` 检查下拉菜单、搜索引擎编辑窗口和调整大小。`localized` 切换英文和简体中文，`compact` 覆盖 650 × 440 的小窗口。`white` 和 `mixed` 检查浅色和混合主题。示例使用临时配置和示例数据，退出后清理配置。
 
 ### 界面像素核对
 
@@ -401,6 +415,7 @@ MCP 连接器的 [Codex 和 Claude 图标](../assets/icons/agents/)来自 [Lobe 
 | [language.rs](../app/language.rs)、[core_text.rs](../app/ui/core_text.rs)、[icons/](../app/ui/icons/) | 界面语言、macOS 字体栅格化和图标 |
 | [forms/](../app/ui/dialogs/forms/)、[options.rs](../app/connection/options.rs) | 偏好设置、会话属性和连接参数 |
 | [session.rs](../app/session.rs)、[session/](../app/session/) | 伪终端生命周期、回滚、选择、查找和真实会话测试 |
+| [shortcuts.rs](../app/ui/shortcuts.rs)、[shortcuts/](../app/ui/shortcuts/)、[keyboard.rs](../app/ui/dialogs/keyboard.rs) | 应用快捷键、组合键校验、配置导入导出和按键录入 |
 | [chrome/](../app/ui/chrome/) | 菜单栏、标签栏、查找栏和状态栏 |
 | [monitor.rs](../app/monitor.rs)、[resources.rs](../app/ui/resources.rs) | SSH 服务器资源采样和监控面板 |
 | [docks.rs](../app/ui/docks.rs)、[panels.rs](../app/ui/docks/panels.rs)、[files.rs](../app/ui/files.rs)、[sender.rs](../app/ui/sender.rs) | 可调布局、侧栏面板、文件管理器和发送栏 |

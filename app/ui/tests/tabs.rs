@@ -275,7 +275,7 @@ fn closed_sessions_can_be_opened_again() {
     let expected = ["shell://shell sessions/bash", "shell://shell sessions/sh"];
     assert_eq!(urls(&app), expected);
     let keys = Modifiers::MAC_CMD | Modifiers::SHIFT;
-    app.run(&ctx, command::shortcut(Key::T, keys).unwrap());
+    app.run(&ctx, app.cfg.shortcut(Key::T, keys).unwrap());
     assert_eq!(titles(&app), ["bash"]);
     assert_eq!(urls(&app), expected[1..]);
     assert!(app.desk.panes.contains_key(&id));
@@ -615,21 +615,28 @@ fn terminal_shortcuts_clear_screen_and_history_separately() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app, _) = desk_with_history(dir.path());
     let cmd = Modifiers::MAC_CMD;
-    let shortcut = |key, mods| command::shortcut(key, mods).unwrap();
-    assert_eq!(
-        shortcut(Key::L, cmd | Modifiers::ALT),
-        Command::FocusCommandBar
-    );
+    let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+    let (edit, clear, history) = if cfg!(target_os = "macos") {
+        (cmd | Modifiers::ALT, cmd, (Key::L, cmd | Modifiers::SHIFT))
+    } else {
+        (
+            ctrl_shift,
+            ctrl_shift | Modifiers::ALT,
+            (Key::K, ctrl_shift),
+        )
+    };
+    let shortcut = |key, mods| Settings::default().shortcut(key, mods).unwrap();
+    assert_eq!(shortcut(Key::L, edit), Command::FocusCommandBar);
     assert_eq!(
         shortcut(Key::Slash, Modifiers::CTRL | Modifiers::SHIFT),
         Command::SelectPromptInput(None)
     );
     let before = app.active().unwrap().inputs.get();
-    app.run(&ctx, shortcut(Key::L, cmd));
+    app.run(&ctx, shortcut(Key::L, clear));
     let session = app.active().unwrap();
     assert!(session.text().contains("echo one"));
     assert_eq!(session.grid.lock().grid().cursor.point.line.0, 0);
-    app.run(&ctx, shortcut(Key::L, cmd | Modifiers::SHIFT));
+    app.run(&ctx, shortcut(history.0, history.1));
     assert!(!app.active().unwrap().text().contains("echo one"));
     assert_eq!(app.active().unwrap().inputs.get(), before);
 }

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub(super) enum Command {
     ScrollBottom,
     FocusCommandBar,
     Assistant,
+    Prediction(shortcuts::Prediction),
     ShowSender,
     ShowShell,
     DismissTool,
@@ -113,78 +115,6 @@ pub(super) enum Others {
     After(u64),
 }
 
-pub(super) fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
-    use Command::*;
-    if key == Key::Tab && mods.ctrl {
-        return Some(Cycle(if mods.shift { -1 } else { 1 }));
-    }
-    match key {
-        Key::Slash | Key::Questionmark if mods.ctrl && mods.shift && !mods.mac_cmd && !mods.alt => {
-            return Some(SelectPromptInput(None));
-        }
-        Key::F3 if mods.alt && !mods.ctrl && !mods.mac_cmd => return Some(FindNext(mods.shift)),
-        Key::F4 if mods.alt && !mods.shift => return Some(Quit),
-        Key::Insert if mods == Modifiers::SHIFT => return Some(Paste),
-        Key::Delete if mods == Modifiers::SHIFT => return Some(Copy),
-        _ => (),
-    }
-    if !mods.mac_cmd && (cfg!(target_os = "macos") || !mods.ctrl || !mods.shift) {
-        return None;
-    }
-    // Elsewhere Ctrl+Shift stands for Command, and Alt for the additional Shift.
-    let extra = if mods.mac_cmd { mods.shift } else { mods.alt };
-    Some(match key {
-        Key::T if extra => Recent(0),
-        Key::T => New,
-        Key::F3 => FindSelection(extra),
-        Key::N if extra => NewWindow,
-        Key::N => Connect,
-        Key::X if extra => PasteSelection,
-        Key::ArrowLeft if extra => StepPrompt(-1),
-        Key::ArrowRight if extra => StepPrompt(1),
-        Key::O => Folder,
-        Key::B if extra => ToggleBottom,
-        Key::B => ToggleSidebar,
-        Key::F if extra => FocusMode,
-        Key::F => Find,
-        Key::Comma => Settings,
-        Key::Slash | Key::Questionmark => Help,
-        Key::Q => Quit,
-        Key::D => Split(if extra { Axis::Down } else { Axis::Across }),
-        Key::W => {
-            if extra {
-                CloseTab
-            } else {
-                ClosePane
-            }
-        }
-        Key::Enter => Maximize,
-        Key::CloseBracket | Key::CloseCurlyBracket => NextPane,
-        Key::Equals | Key::Plus => Zoom(1),
-        Key::Minus => Zoom(-1),
-        Key::Num0 => Zoom(0),
-        Key::Num1 | Key::Exclamationmark => Select(0),
-        Key::Num2 => Select(1),
-        Key::Num3 => Select(2),
-        Key::Num4 => Select(3),
-        Key::Num5 => Select(4),
-        Key::Num6 => Select(5),
-        Key::Num7 => Select(6),
-        Key::Num8 => Select(7),
-        Key::Num9 => Select(8),
-        Key::L if mods.mac_cmd && mods.shift => Clear,
-        // Keep Ctrl+Shift+L for editing on other platforms.
-        Key::L if mods.mac_cmd && mods.alt => FocusCommandBar,
-        Key::L if !mods.mac_cmd && !mods.alt => FocusCommandBar,
-        Key::L => ClearScreen,
-        Key::K => Clear,
-        Key::A => SelectAll,
-        Key::C => Copy,
-        Key::V => Paste,
-        _ => return None,
-    })
-}
-
 /// Labels are written with macOS symbols and translated for other keyboards.
 pub(super) fn keys(label: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(target_os = "macos") {
@@ -261,6 +191,9 @@ impl TerminalApp {
             TogglePanel(panel) => self.docks.toggle_panel(panel),
             FocusCommandBar => self.edit_command(ctx, None),
             Assistant => self.open_assistant(ctx),
+            Prediction(action) => {
+                self.use_prediction(action);
+            }
             ToggleQuick => self.docks.layout.quick = !self.docks.layout.quick,
             ToggleTime => self.docks.timestamp = !self.docks.timestamp,
             ToggleNumbers => self.docks.numbers = !self.docks.numbers,
@@ -619,11 +552,15 @@ impl TerminalApp {
                     self.quit(ctx);
                 }
             }
-            Help => self.dialog = Some(Dialog::Help),
-            Settings => {
+            Settings | Help => {
                 dialogs::reset_engines(ctx);
                 self.dialog = Some(Dialog::Preferences {
-                    page: Default::default(),
+                    page: if cmd == Help {
+                        dialogs::Page::Shortcuts
+                    } else {
+                        Default::default()
+                    },
+                    keyboard: Box::default(),
                     window: dialogs::PanelSize::preferences(self.cfg.language),
                     draft: Box::new(self.cfg.clone()),
                     error: String::new(),
@@ -676,7 +613,10 @@ impl TerminalApp {
                     self.seek(backwards, true, false);
                 }
             }
-            Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
+            Paste => {
+                self.paste_requested = Some(ctx.cumulative_frame_nr());
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+            }
             SelectAll => {
                 if let Some(s) = self.active() {
                     s.select_all();
@@ -798,6 +738,10 @@ impl TerminalApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shortcut(key: Key, mods: Modifiers) -> Option<Command> {
+        Settings::default().shortcut(key, mods)
+    }
 
     #[test]
     fn command_shortcuts_leave_control_sequences_for_the_shell() {

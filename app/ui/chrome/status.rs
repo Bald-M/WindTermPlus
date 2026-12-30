@@ -200,8 +200,9 @@ impl TerminalApp {
                         *pending = Some(command);
                     }
                 } else if hit
-                    .on_hover_text(command::keys(
-                        lang.pick("Terminal Settings    ⌘,", "终端设置    ⌘,"),
+                    .on_hover_text(self.cfg.hint(
+                        Command::Settings,
+                        lang.pick("Terminal Settings", "终端设置"),
                     ))
                     .clicked()
                 {

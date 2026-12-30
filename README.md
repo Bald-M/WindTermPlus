@@ -62,6 +62,7 @@ Even read-only access can expose output from before you granted access. The clie
 
 - **Tabs and split panes.** Drag dividers, search scrollback, fold command output, and jump to earlier commands from **Outline**. The bottom command bar keeps a separate draft for each pane.
 - **Command correction.** In an integrated zsh or Bash session, a wavy underline marks a possible typo such as `grap` in `ps aux | grap`. Click the suggestion or press `Tab` when **Tab to fix** appears. Grey predictions keep priority, and known command prefixes and filenames keep their normal completion. Optional AI review shows both versions before you replace a line. [Command correction (中文)](docs/terminal.md#实时命令纠错)
+- **Keyboard shortcuts.** Choose **Preferences → Keyboard Shortcuts** or press `⌘/` on macOS (`Ctrl+Shift+Alt+/` on Windows and Linux) to search, reassign, disable, reset, import, or export [shortcuts (中文)](docs/terminal.md#自定义快捷键).
 - **SSH and SFTP.** Organize saved sessions, authenticate through system OpenSSH, and upload or download files in SFTP. On macOS and Linux, **Filer** can reuse an authenticated SSH connection to browse remote directories when SFTP is enabled.
 - **Server resources.** On macOS and Linux, inspect CPU, memory, network traffic, and processes on supported Linux hosts over SSH.
 - **Appearance.** Switch between light and dark themes. The default language is English. Choose **Preferences → Appearance → Language → 简体中文 → Apply** to switch to Chinese.

@@ -307,7 +307,7 @@ impl<'a> Sheet<'a> {
     ) -> Response {
         self.edit_hinted(r, val, hint, self.p.line, focus, id)
     }
-    fn edit_hinted(
+    pub(super) fn edit_hinted(
         &mut self,
         r: Rect,
         val: &mut String,

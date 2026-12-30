@@ -623,11 +623,14 @@ impl TerminalApp {
                                         if dock { 0.5 } else { 0. },
                                     ),
                                 icons::Symbol::CloseTab,
-                                if close_tab {
-                                    lang.pick("Close Tab    ⇧⌘W", "关闭标签页    ⇧⌘W")
-                                } else {
-                                    lang.pick("Close Pane    ⌘W", "关闭窗格    ⌘W")
-                                },
+                                &self.cfg.hint(
+                                    Command::Close(id, close_tab),
+                                    if close_tab {
+                                        lang.pick("Close Tab", "关闭标签页")
+                                    } else {
+                                        lang.pick("Close Pane", "关闭窗格")
+                                    },
+                                ),
                                 12.,
                                 p.alert(pane),
                             )
@@ -694,10 +697,13 @@ impl TerminalApp {
         let at = |x| r.left_center() + vec2(x, 0.);
         icons::grip(ui, at(5.) - vec2(0., 10.));
         let live = active.is_some_and(|id| self.desk.panes[&id].live());
+        let new_session = self
+            .cfg
+            .hint(Command::Connect, lang.pick("New Session", "新建会话"));
         for (offset, hint, symbol, action) in [
             (
                 24.,
-                lang.pick("New Session    ⌘N", "新建会话    ⌘N"),
+                new_session.as_str(),
                 icons::Symbol::New,
                 Some(Command::Connect),
             ),

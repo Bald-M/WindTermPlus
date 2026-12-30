@@ -7,9 +7,18 @@ use crate::ui::popup::{self, Item, Row, item, submenu};
 type Rows = Vec<Row<Command>>;
 
 impl TerminalApp {
+    fn action(&self, label: &str, command: impl Into<Option<Command>>) -> Item<Command> {
+        let command = command.into();
+        let keys = command
+            .and_then(|c| self.cfg.binding(c))
+            .map(shortcuts::Chord::label)
+            .unwrap_or_default();
+        item(label, keys, command)
+    }
+
     /// An item without a counterpart in this app.
     fn off(&self, en: &'static str, zh: &'static str, keys: &'static str) -> Item<Command> {
-        item(self.cfg.language.pick(en, zh), keys, None)
+        item(self.cfg.language.pick(en, zh), "", None).room(keys)
     }
 
     /// Disabled items without shortcuts. A dash stands for a separator.
@@ -52,33 +61,24 @@ impl TerminalApp {
     fn own_rows(&self, index: usize) -> Rows {
         use Command::*;
         let l = self.cfg.language;
-        let own: &[(&str, &'static str, Command)] = match index {
+        let own: &[(&str, Command)] = match index {
             0 => &[
-                (l.pick("New Local Shell", "新建本地终端"), "Meta+T", New),
-                (
-                    l.pick("Open in Folder...", "在文件夹中打开…"),
-                    "Meta+O",
-                    Folder,
-                ),
+                (l.pick("New Local Shell", "新建本地终端"), New),
+                (l.pick("Open in Folder...", "在文件夹中打开…"), Folder),
             ],
             1 => &[
-                (
-                    l.pick("Edit Command", "编辑命令"),
-                    "Meta+L",
-                    FocusCommandBar,
-                ),
-                (l.pick("AI Command...", "AI 命令…"), "", Assistant),
-                (l.pick("Clear Scrollback", "清除回滚历史"), "Meta+K", Clear),
+                (l.pick("Edit Command", "编辑命令"), FocusCommandBar),
+                (l.pick("AI Command...", "AI 命令…"), Assistant),
+                (l.pick("Clear Scrollback", "清除回滚历史"), Clear),
             ],
             8 => &[
-                (l.pick("Next Pane", "下一个窗格"), "Meta+]", NextPane),
+                (l.pick("Next Pane", "下一个窗格"), NextPane),
                 (
                     l.pick("Maximize or Restore Pane", "最大化或还原窗格"),
-                    "Meta+Return",
                     Maximize,
                 ),
             ],
-            9 => &[(l.pick("WindTerm Project", "WindTerm 项目"), "", Project)],
+            9 => &[(l.pick("WindTerm Project", "WindTerm 项目"), Project)],
             _ => &[],
         };
         if own.is_empty() {
@@ -86,7 +86,7 @@ impl TerminalApp {
         }
         let items = own
             .iter()
-            .map(|&(label, keys, command)| item(label, keys, command).into());
+            .map(|&(label, command)| item(label, "", command).into());
         std::iter::once(Row::Rule).chain(items).collect()
     }
 
@@ -100,10 +100,10 @@ impl TerminalApp {
             recent = recent.dynamic();
         }
         vec![
-            item(l.pick("&New Session", "新建会话…"), "Meta+N", Connect)
+            item(l.pick("&New Session", "新建会话…"), "", Connect)
                 .icon()
                 .into(),
-            item(l.pick("New &Window", "新建窗口"), "Meta+Shift+N", NewWindow).into(),
+            item(l.pick("New &Window", "新建窗口"), "", NewWindow).into(),
             Row::Rule,
             item(
                 l.pick("&Disconnect Session", "断开会话"),
@@ -118,13 +118,11 @@ impl TerminalApp {
             )
             .into(),
             Row::Rule,
-            item(l.pick("&Open Session...", "打开会话…"), "", FocusSessions)
-                .room("Meta+O")
-                .into(),
+            item(l.pick("&Open Session...", "打开会话…"), "", FocusSessions).into(),
             recent.into(),
             Row::Rule,
-            self.off("&Save Session", "保存会话", "Meta+S").into(),
-            self.off("Save Se&lection As...", "所选内容另存为…", "Meta+Shift+S")
+            self.off("&Save Session", "保存会话", "").into(),
+            self.off("Save Se&lection As...", "所选内容另存为…", "")
                 .into(),
             Row::Rule,
             submenu(l.pick("&Log", "日志"), self.log_rows(None)).into(),
@@ -133,6 +131,7 @@ impl TerminalApp {
                 l.pick("&Preferences", "偏好设置"),
                 vec![
                     item(l.pick("&Settings...", "设置…"), "", Settings).into(),
+                    item(l.pick("&Keyboard Shortcuts", "键盘快捷键"), "", Help).into(),
                     item(
                         l.pick("Session &Settings...", "会话设置…"),
                         "",
@@ -162,7 +161,7 @@ impl TerminalApp {
             Row::Rule,
             item(
                 l.pick("&Close View", "关闭标签页"),
-                "Meta+Shift+W",
+                "",
                 main.map(|_| CloseTab),
             )
             .into(),
@@ -172,9 +171,9 @@ impl TerminalApp {
                 main.map(|_| CloseTabs(Others::All(self.desk.focused))),
             )
             .into(),
-            item(l.pick("Close &Window", "关闭窗口"), "Meta+Shift+Q", Quit).into(),
+            item(l.pick("Close &Window", "关闭窗口"), "", Quit).into(),
             Row::Rule,
-            item(l.pick("E&xit", "退出"), "Alt+F4", Quit).into(),
+            item(l.pick("E&xit", "退出"), "", Quit).into(),
         ]
     }
 
@@ -183,9 +182,7 @@ impl TerminalApp {
             .cfg
             .language
             .pick("&Reopen Closed View", "重新打开关闭的标签页");
-        item(label, "Meta+Shift+T", Command::Recent(0))
-            .icon()
-            .into()
+        self.action(label, Command::Recent(0)).icon().into()
     }
 
     fn recent_urls(&self) -> Vec<(String, Row<Command>)> {
@@ -221,10 +218,8 @@ impl TerminalApp {
         let l = self.cfg.language;
         let main = self.target_id();
         let mut rows = vec![
-            item(l.pick("&Copy", "复制"), "Shift+Del", Copy)
-                .icon()
-                .into(),
-            item(l.pick("&Paste", "粘贴"), "Shift+Ins", Paste).into(),
+            item(l.pick("&Copy", "复制"), "", Copy).icon().into(),
+            item(l.pick("&Paste", "粘贴"), "", Paste).into(),
         ];
         // The original hides this item until a session is open.
         if main.is_some() {
@@ -242,7 +237,6 @@ impl TerminalApp {
                         "",
                         main.map(|_| FocusCommandBar),
                     )
-                    .room("Alt+R")
                     .into(),
                 ],
             )
@@ -252,11 +246,10 @@ impl TerminalApp {
     }
 
     fn paste_selected(&self) -> Row<Command> {
-        item(
+        self.action(
             self.cfg
                 .language
                 .pick("Paste &Selected Text", "粘贴选中的文本"),
-            "Meta+Shift+X",
             Command::PasteSelection,
         )
         .into()
@@ -295,34 +288,22 @@ impl TerminalApp {
         use Command::*;
         let l = self.cfg.language;
         vec![
-            item(l.pick("&Find...", "查找…"), "Meta+F", Find)
-                .icon()
-                .into(),
+            item(l.pick("&Find...", "查找…"), "", Find).icon().into(),
             submenu(l.pick("&Search Online", "在线搜索"), self.engine_rows())
                 .dynamic()
                 .into(),
             Row::Rule,
-            item(
-                l.pick("Find &Next", "查找下一个"),
-                "Alt+F3",
-                FindNext(false),
-            )
-            .into(),
-            item(
-                l.pick("Find &Previous", "查找上一个"),
-                "Alt+Shift+F3",
-                FindNext(true),
-            )
-            .into(),
+            item(l.pick("Find &Next", "查找下一个"), "", FindNext(false)).into(),
+            item(l.pick("Find &Previous", "查找上一个"), "", FindNext(true)).into(),
             item(
                 l.pick("Find Ne&xt Selection", "查找下一个选中内容"),
-                "Meta+F3",
+                "",
                 FindSelection(false),
             )
             .into(),
             item(
                 l.pick("Find Pre&vious Selection", "查找上一个选中内容"),
-                "Meta+Shift+F3",
+                "",
                 FindSelection(true),
             )
             .into(),
@@ -340,7 +321,7 @@ impl TerminalApp {
         use Command::*;
         let l = self.cfg.language;
         let mut select = vec![
-            item(l.pick("&All", "全部"), "Meta+Shift+A", SelectAll).into(),
+            item(l.pick("&All", "全部"), "", SelectAll).into(),
             Row::Rule,
         ];
         select.extend(self.all_off(&[
@@ -389,20 +370,16 @@ impl TerminalApp {
         let main = self.target_id();
         let ends = |start, end| self.all_off(&[start, end]);
         vec![
-            item(l.pick("Goto &Address Bar", "转到地址栏"), "", FocusAddress)
-                .room("Alt+D")
-                .into(),
+            item(l.pick("Goto &Address Bar", "转到地址栏"), "", FocusAddress).into(),
             Row::Rule,
-            item(l.pick("Goto &Session...", "转到会话…"), "", FocusSessions)
-                .room("Alt+O")
-                .into(),
-            self.off("Goto &Position...", "转到位置…", "Alt+G").into(),
-            self.off("Goto &Symbol...", "转到符号…", "Alt+'").into(),
+            item(l.pick("Goto &Session...", "转到会话…"), "", FocusSessions).into(),
+            self.off("Goto &Position...", "转到位置…", "").into(),
+            self.off("Goto &Symbol...", "转到符号…", "").into(),
             Row::Rule,
             self.off("Char &Left", "向左一个字符", "").into(),
             self.off("Char &Right", "向右一个字符", "").into(),
-            self.off("Line &Up", "上一行", "Up").into(),
-            self.off("Line &Down", "下一行", "Down").into(),
+            self.off("Line &Up", "上一行", "").into(),
+            self.off("Line &Down", "下一行", "").into(),
             Row::Rule,
             submenu(
                 l.pick("&Word", "单词"),
@@ -442,13 +419,13 @@ impl TerminalApp {
                 vec![
                     item(
                         l.pick("Goto &Previous Command", "转到上一条命令"),
-                        "Meta+Shift+Left",
+                        "",
                         main.map(|_| StepPrompt(-1)),
                     )
                     .into(),
                     item(
                         l.pick("Goto &Next Command", "转到下一条命令"),
-                        "Meta+Shift+Right",
+                        "",
                         main.map(|_| StepPrompt(1)),
                     )
                     .into(),
@@ -514,7 +491,7 @@ impl TerminalApp {
         // Chords with the Option key would swallow composed characters, so
         // only their column is kept.
         let panel = |label: &str, panel: Panel| {
-            item(label, "", TogglePanel(panel))
+            self.action(label, TogglePanel(panel))
                 .room("Alt+W, Alt+E")
                 .icon()
                 .choice(layout.visible[panel as usize])
@@ -524,11 +501,11 @@ impl TerminalApp {
             panel(l.pick("&Explorer", "资源管理器"), Panel::Explorer),
             panel(l.pick("&Filer", "文件管理器"), Panel::Files),
             panel(l.pick("&Outline", "历史命令"), Panel::History),
-            item(l.pick("&Sender", "发送"), "", ToggleTool(true))
+            self.action(l.pick("&Sender", "发送"), ToggleTool(true))
                 .choice(layout.bottom)
                 .into(),
             panel(l.pick("&Session", "会话"), Panel::Sessions),
-            item("&Shell", "", ToggleTool(false))
+            self.action("&Shell", ToggleTool(false))
                 .choice(layout.bottom)
                 .into(),
             self.off("&Transfer", "传输", "Alt+W, Alt+T").into(),
@@ -543,11 +520,11 @@ impl TerminalApp {
         let opacity = |percent| cfg!(target_os = "macos").then_some(Opacity(percent));
         let [menu, status, quick] = self.bar_rows();
         vec![
-            self.off("&Anything Palette...", "全局面板…", "Alt+S")
+            self.off("&Anything Palette...", "全局面板…", "")
                 .icon()
                 .into(),
-            self.off("&Command Palette...", "命令面板…", "Alt+;").into(),
-            self.off("&Mux/Tmux Palette...", "Mux/Tmux 面板…", "Alt+B")
+            self.off("&Command Palette...", "命令面板…", "").into(),
+            self.off("&Mux/Tmux Palette...", "Mux/Tmux 面板…", "")
                 .into(),
             Row::Rule,
             self.off("Hex &Base", "十六进制基数", "").parent().into(),
@@ -590,20 +567,15 @@ impl TerminalApp {
             submenu(
                 l.pick("&Margins", "边栏"),
                 vec![
-                    self.off("Margin &Blank", "空白边栏", "Alt+T, Alt+B")
+                    self.off("Margin &Blank", "空白边栏", "")
                         .choice(true)
                         .into(),
                     item(l.pick("Margin &Number", "行号边栏"), "", ToggleNumbers)
-                        .room("Alt+T, Alt+N")
                         .choice(self.docks.numbers)
                         .into(),
-                    self.off("Margin &Fold", "折叠边栏", "Alt+T, Alt+F")
-                        .choice(true)
-                        .into(),
-                    self.off("Margin &Symbol", "符号边栏", "Alt+T, Alt+S")
-                        .into(),
+                    self.off("Margin &Fold", "折叠边栏", "").choice(true).into(),
+                    self.off("Margin &Symbol", "符号边栏", "").into(),
                     item(l.pick("Margin &Timestamp", "时间戳边栏"), "", ToggleTime)
-                        .room("Alt+T, Alt+T")
                         .choice(self.docks.timestamp)
                         .into(),
                 ],
@@ -612,15 +584,15 @@ impl TerminalApp {
             submenu(
                 l.pick("&Symbols", "符号"),
                 vec![
-                    self.off("Line &Endings", "行尾符", "Alt+T, Alt+E")
+                    self.off("Line &Endings", "行尾符", "")
                         .icon()
                         .check(false)
                         .into(),
                     Row::Rule,
-                    self.off("&Column Marker", "列标记", "Alt+T, Alt+L")
+                    self.off("&Column Marker", "列标记", "")
                         .choice(!interface.columns.is_empty())
                         .into(),
-                    self.off("&Indent Guides", "缩进参考线", "Alt+T, Alt+I")
+                    self.off("&Indent Guides", "缩进参考线", "")
                         .check(false)
                         .into(),
                     self.wrap_symbols(),
@@ -671,9 +643,8 @@ impl TerminalApp {
     }
 
     fn wrap_symbols(&self) -> Row<Command> {
-        item(
+        self.action(
             self.cfg.language.pick("&Wrap Symbols", "换行符号"),
-            "",
             Command::ToggleWrapSymbols,
         )
         .room("Alt+T, Alt+W")
@@ -684,10 +655,11 @@ impl TerminalApp {
     fn zoom_rows(&self) -> Rows {
         let l = self.cfg.language;
         vec![
-            item(l.pick("Zoom &In", "放大"), "Meta+=", Command::Zoom(1))
+            self.action(l.pick("Zoom &In", "放大"), Command::Zoom(1))
                 .icon()
                 .into(),
-            item(l.pick("Zoom &Out", "缩小"), "Meta+-", Command::Zoom(-1)).into(),
+            self.action(l.pick("Zoom &Out", "缩小"), Command::Zoom(-1))
+                .into(),
         ]
     }
 
@@ -698,19 +670,17 @@ impl TerminalApp {
             self.off("&Remote Mode", "远程模式", "")
                 .choice(self.target_id().is_some())
                 .into(),
-            self.off("&Local Mode", "本地模式", "Ctrl+Return").into(),
+            self.off("&Local Mode", "本地模式", "").into(),
             Row::Rule,
-            self.off("&Hex Edit", "十六进制编辑", "Alt+M, Alt+H").into(),
+            self.off("&Hex Edit", "十六进制编辑", "").into(),
             Row::Rule,
-            self.off("&Word Wrap", "自动换行", "Alt+M, Alt+W")
-                .check(true)
-                .into(),
+            self.off("&Word Wrap", "自动换行", "").check(true).into(),
             self.off("&Virtual Space", "虚拟空格", "")
                 .check(false)
                 .into(),
             self.off("&Multiple Caret", "多光标", "").into(),
             Row::Rule,
-            item(l.pick("&Focus Mode", "专注模式"), "Meta+Shift+F", FocusMode)
+            item(l.pick("&Focus Mode", "专注模式"), "", FocusMode)
                 .icon()
                 .into(),
             item(
@@ -725,7 +695,7 @@ impl TerminalApp {
                 .choice(self.on_top)
                 .into(),
             Row::Rule,
-            self.off("&Lock Screen", "锁屏", "Meta+Alt+L").into(),
+            self.off("&Lock Screen", "锁屏", "").into(),
             Row::Rule,
             self.off("&Debug Mode", "调试模式", "").into(),
         ]
@@ -754,8 +724,8 @@ impl TerminalApp {
         rows
     }
 
-    fn binary_rows(&self, keys: &'static str) -> Rows {
-        let mut binary = self.all_off(&[
+    fn binary_rows(&self) -> Rows {
+        self.all_off(&[
             ("Send &XModem...", "发送 XModem…"),
             ("Send &YModem...", "发送 YModem…"),
             ("Send &ZModem...", "发送 ZModem…"),
@@ -763,28 +733,21 @@ impl TerminalApp {
             ("Receive &XModem...", "接收 XModem…"),
             ("Receive &YModem...", "接收 YModem…"),
             ("Receive &ZModem...", "接收 ZModem…"),
-        ]);
-        binary.extend([Row::Rule, self.off("&Cancel", "取消", keys).into()]);
-        binary
+            ("-", ""),
+            ("&Cancel", "取消"),
+        ])
     }
 
     fn tool_rows(&self) -> Rows {
         let l = self.cfg.language;
         vec![
-            self.off("&Sync Input...", "同步输入…", "Meta+Shift+M")
-                .icon()
-                .into(),
+            self.off("&Sync Input...", "同步输入…", "").icon().into(),
             Row::Rule,
-            self.off("&OneKeys...", "一键登录…", "Meta+T, Meta+K")
-                .into(),
-            self.off("T&riggers...", "触发器…", "Meta+T, Meta+T").into(),
+            self.off("&OneKeys...", "一键登录…", "").into(),
+            self.off("T&riggers...", "触发器…", "").into(),
             item(l.pick("T&unnels...", "隧道…"), "", Command::Connect).into(),
             Row::Rule,
-            submenu(
-                l.pick("&Transfer Binary", "二进制传输"),
-                self.binary_rows("Meta+C"),
-            )
-            .into(),
+            submenu(l.pick("&Transfer Binary", "二进制传输"), self.binary_rows()).into(),
         ]
     }
 
@@ -792,18 +755,10 @@ impl TerminalApp {
         // Named after the direction in which the views are laid out.
         let l = self.cfg.language;
         [
-            (
-                l.pick("Split View &Horizontally", "左右分屏"),
-                "Meta+D",
-                Axis::Across,
-            ),
-            (
-                l.pick("Split View &Vertically", "上下分屏"),
-                "Meta+Shift+D",
-                Axis::Down,
-            ),
+            (l.pick("Split View &Horizontally", "左右分屏"), Axis::Across),
+            (l.pick("Split View &Vertically", "上下分屏"), Axis::Down),
         ]
-        .map(|(label, keys, axis)| item(label, keys, id.map(|_| Command::Split(axis))).into())
+        .map(|(label, axis)| self.action(label, id.map(|_| Command::Split(axis))).into())
     }
 
     fn window_rows(&self) -> Rows {
@@ -824,11 +779,11 @@ impl TerminalApp {
             )
             .dynamic()
             .into(),
-            self.off("Close Group", "关闭分组", "Alt+W, Alt+G").into(),
+            self.off("Close Group", "关闭分组", "").into(),
             Row::Rule,
             item(
                 l.pick("Activate &Next View", "激活下一个标签页"),
-                "Ctrl+Tab",
+                "",
                 Cycle(1),
             )
             .into(),
@@ -837,8 +792,6 @@ impl TerminalApp {
                 "",
                 Cycle(-1),
             )
-            // The working chord, Ctrl+Shift+Tab, would widen the menu.
-            .room("Alt+[")
             .into(),
             Row::Rule,
             self.off("Windows &Manager...", "窗口管理器…", "").into(),
@@ -852,7 +805,12 @@ impl TerminalApp {
     fn help_rows(&self) -> Rows {
         let l = self.cfg.language;
         vec![
-            item(l.pick("&Help", "帮助"), "", Command::Help).into(),
+            item(
+                l.pick("&Keyboard Shortcuts", "键盘快捷键"),
+                "",
+                Command::Help,
+            )
+            .into(),
             self.off(
                 concat!("&About WindTermPlus ", env!("CARGO_PKG_VERSION"), "..."),
                 concat!("关于 WindTermPlus ", env!("CARGO_PKG_VERSION"), "…"),
@@ -867,15 +825,15 @@ impl TerminalApp {
         let l = self.cfg.language;
         let layout = self.docks.layout;
         [
-            item(l.pick("&Menu Bar", "菜单栏"), "", ToggleMenu)
+            self.action(l.pick("&Menu Bar", "菜单栏"), ToggleMenu)
                 .room("Alt+W, Alt+M")
                 .choice(layout.menu)
                 .into(),
-            item(l.pick("&Status Bar", "状态栏"), "", ToggleStatus)
+            self.action(l.pick("&Status Bar", "状态栏"), ToggleStatus)
                 .room("Alt+W, Alt+U")
                 .choice(layout.status)
                 .into(),
-            item(l.pick("&Quick Bar", "快捷栏"), "", ToggleQuick)
+            self.action(l.pick("&Quick Bar", "快捷栏"), ToggleQuick)
                 .room("Alt+W, Alt+Q")
                 .choice(layout.quick)
                 .into(),
@@ -910,7 +868,7 @@ impl TerminalApp {
         use Command::*;
         let l = self.cfg.language;
         let pane = |label: &str, command: Command| {
-            item(label, "", command)
+            self.action(label, command)
                 .icon()
                 .choice(own.contains(&command))
                 .into()
@@ -956,7 +914,7 @@ impl TerminalApp {
             saved
         };
         let mut rows = vec![
-            item(l.pick("New Session", "新建会话"), "", Connect)
+            self.action(l.pick("New Session", "新建会话"), Connect)
                 .icon()
                 .into(),
             submenu(l.pick("&All Sessions", "所有会话"), saved).into(),
@@ -985,10 +943,8 @@ impl TerminalApp {
         let l = self.cfg.language;
         let on = |command| id.map(|_| command);
         let mut rows = vec![
-            item(l.pick("&Copy", "复制"), "Shift+Del", on(Copy))
-                .icon()
-                .into(),
-            item(l.pick("&Paste", "粘贴"), "Shift+Ins", on(Paste)).into(),
+            self.action(l.pick("&Copy", "复制"), on(Copy)).icon().into(),
+            self.action(l.pick("&Paste", "粘贴"), on(Paste)).into(),
         ];
         if id.is_some() {
             rows.push(self.paste_selected());
@@ -1009,7 +965,10 @@ impl TerminalApp {
         rows.extend(self.zoom_rows());
         rows.push(Row::Rule);
         rows.extend(self.split_rows(id));
-        rows.push(item(l.pick("&Full Screen", "全屏"), "", Fullscreen).into());
+        rows.push(
+            self.action(l.pick("&Full Screen", "全屏"), Fullscreen)
+                .into(),
+        );
         rows.extend(self.transfer_rows(id));
         rows
     }
@@ -1022,12 +981,14 @@ impl TerminalApp {
         match id.map(|id| &self.desk.panes[&id].target) {
             Some(target) if target.sftp_source().is_some() => {
                 rows.push(Row::Rule);
-                rows.push(item(l.pick("Open SFTP", "打开 SFTP"), "", Sftp).into());
+                rows.push(self.action(l.pick("Open SFTP", "打开 SFTP"), Sftp).into());
             }
             Some(Target::Remote(Protocol::Sftp, _)) => rows.extend([
                 Row::Rule,
-                item(l.pick("Upload File...", "上传文件…"), "", Upload).into(),
-                item(l.pick("Download File...", "下载文件…"), "", Download).into(),
+                self.action(l.pick("Upload File...", "上传文件…"), Upload)
+                    .into(),
+                self.action(l.pick("Download File...", "下载文件…"), Download)
+                    .into(),
             ]),
             _ => (),
         }
@@ -1088,7 +1049,8 @@ impl TerminalApp {
                 .into(),
             self.off("&Move To Group", "移动到分组", "").parent().into(),
             Row::Rule,
-            item(l.pick("&Close View", "关闭标签页"), "", Close(id, whole)).into(),
+            self.action(l.pick("&Close View", "关闭标签页"), Close(id, whole))
+                .into(),
             item(
                 l.pick("Close &All Views", "关闭所有标签页"),
                 "",
@@ -1131,15 +1093,10 @@ impl TerminalApp {
         let mut rows = Vec::from(self.split_rows(id));
         rows.extend([
             Row::Rule,
-            item(
-                l.pick("Next Pane", "下一个窗格"),
-                "Meta+]",
-                id.map(|_| NextPane),
-            )
-            .into(),
-            item(
+            self.action(l.pick("Next Pane", "下一个窗格"), id.map(|_| NextPane))
+                .into(),
+            self.action(
                 l.pick("Maximize or Restore Pane", "最大化或还原窗格"),
-                "",
                 id.map(|_| Maximize),
             )
             .into(),
@@ -1215,11 +1172,7 @@ impl TerminalApp {
             Row::Rule,
             self.off("Session &Triggers...", "会话触发器…", "").into(),
             Row::Rule,
-            submenu(
-                l.pick("&Transfer Binary", "二进制传输"),
-                self.binary_rows(""),
-            )
-            .into(),
+            submenu(l.pick("&Transfer Binary", "二进制传输"), self.binary_rows()).into(),
             Row::Rule,
             submenu(l.pick("&Log", "日志"), self.log_rows(log)).into(),
             Row::Rule,

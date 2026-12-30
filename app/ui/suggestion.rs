@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     ai::{
-        Job, Shortcut, blocking,
+        Job, blocking,
         context::{self, Shared},
         history,
         prediction::{Edit, Predictor, SETTLE},
@@ -255,17 +255,10 @@ impl TerminalApp {
         }
     }
 
-    /// Use a key for the visible suggestion. Every other key belongs to the shell.
-    pub(super) fn suggestion_key(&mut self, key: Key, modifiers: egui::Modifiers) -> bool {
-        let cfg = &self.cfg.ai;
-        if !cfg.enabled {
-            return false;
-        }
-        let bound = |text: &str| Shortcut::parse(text).is_some_and(|s| s.matches(key, modifiers));
-        let (next, previous) = (bound(&cfg.next_key), bound(&cfg.previous_key));
-        let accept = modifiers.is_none() && matches!(key, Key::Tab | Key::ArrowRight);
-        let dismiss = modifiers.is_none() && key == Key::Escape;
-        if !(next || previous || accept || dismiss) {
+    /// Return false when the original key still belongs to the shell.
+    pub(super) fn use_prediction(&mut self, action: shortcuts::Prediction) -> bool {
+        use shortcuts::Prediction;
+        if !self.cfg.ai.enabled {
             return false;
         }
         let Some(session) = self
@@ -287,15 +280,15 @@ impl TerminalApp {
         {
             return false;
         }
-        if accept {
+        if action == Prediction::Accept {
             session.input(suffix.clone().into_bytes());
             predictor.typed(Edit::Text(&suffix), Instant::now());
             predictor.inputs = session.inputs.get();
             self.blink_start = Instant::now();
-        } else if dismiss {
+        } else if action == Prediction::Dismiss {
             predictor.dismiss();
         } else if predictor.position().1 > 1 {
-            predictor.cycle(if next { 1 } else { -1 });
+            predictor.cycle(if action == Prediction::Next { 1 } else { -1 });
         } else {
             return false;
         }

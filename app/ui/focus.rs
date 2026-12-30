@@ -102,7 +102,7 @@ impl Default for Profile {
 }
 
 impl Profile {
-    pub fn editor(&mut self, ui: &mut Ui, p: Palette) -> bool {
+    pub fn editor(&mut self, ui: &mut Ui, p: Palette, cfg: &Settings) -> bool {
         let lang = crate::Language::current(ui.ctx());
         let height = (ui.ctx().content_rect().height() - 128.).max(150.);
         ScrollArea::vertical().max_height(height).show(ui, |ui| {
@@ -134,10 +134,19 @@ impl Profile {
                 self.shell.row(ui, p, "Shell", None, false);
             });
         });
-        ui.label(command::keys(lang.pick(
-            "Press ⇧⌘F to exit Focus Mode and restore your layout.",
-            "按 ⇧⌘F 退出专注模式并恢复布局。",
-        )));
+        if let Some(chord) = cfg.binding(Command::FocusMode) {
+            ui.label(crate::language::local_format!(
+                lang,
+                "Press {} to exit Focus Mode and restore your layout.",
+                "按 {} 退出专注模式并恢复布局。",
+                chord.label()
+            ));
+        } else {
+            ui.label(lang.pick(
+                "Choose Focus Mode again to restore your layout.",
+                "再次选择专注模式可恢复布局。",
+            ));
+        }
         ui.horizontal(|ui| {
             ui.checkbox(
                 &mut self.ask,

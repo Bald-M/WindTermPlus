@@ -46,6 +46,7 @@ pub(in crate::ui) enum Page {
     QuickBar,
     Assistant,
     Mcp,
+    Shortcuts,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,6 +270,15 @@ fn columns(
     ui.painter().rect_filled(inner, 0., p.canvas);
     let tree = &mut sub_ui(ui, left.shrink(1.), "navigation");
     tree.spacing_mut().item_spacing.y = 0.;
+    // Help can open the last page directly. Reveal the selection once on
+    // entry or a page change, without fighting subsequent manual scrolling.
+    let key = tree.make_persistent_id("visible-page");
+    let frame = tree.ctx().cumulative_frame_nr();
+    let reveal = tree.data_mut(|data| {
+        let previous = data.get_temp::<(Page, u64)>(key);
+        data.insert_temp(key, (*page, frame));
+        !previous.is_some_and(|(id, last)| id == *page && frame.saturating_sub(last) <= 1)
+    });
     ScrollArea::vertical()
         .id_salt(("pages", lang))
         .show(tree, |ui| {
@@ -291,12 +301,16 @@ fn columns(
                             | Page::SearchEngines
                             | Page::Mcp
                             | Page::Assistant
+                            | Page::Shortcuts
                     );
                 if !root && collapsed {
                     continue;
                 }
                 let selected = id == *page || (id == Page::General && *page == Page::LocalDefaults);
                 let item = tree_row(ui, tree_colors, label, selected);
+                if selected && reveal {
+                    item.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                }
                 if root {
                     collapsed = false;
                 }
@@ -340,6 +354,11 @@ fn columns(
         });
     let body = &mut sub_ui(ui, right, ("fields", *page as usize));
     body.spacing_mut().item_spacing.y = 6.;
+    if *page == Page::Shortcuts {
+        // Keep the filter and file actions accessible while only the list scrolls.
+        contents(body, *page);
+        return;
+    }
     ScrollArea::vertical()
         .auto_shrink([false, true])
         .show(body, |ui| {
