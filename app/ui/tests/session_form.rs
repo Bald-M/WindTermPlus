@@ -297,6 +297,48 @@ fn default_session_sheet_saves_only_reusable_options_and_preserves_the_draft() {
 }
 
 #[test]
+fn connecting_saves_a_new_session_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = desk_in(
+        "/bin/cat",
+        &[],
+        temp.path().into(),
+        crate::Language::English,
+    );
+    let path = temp.path().join("settings.json");
+    app.path = Some(path.clone());
+    let connect = |app: &mut TerminalApp| {
+        app.run(&ctx, Command::Connect);
+        let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+            panic!("expected a new session");
+        };
+        draft.host = "host.invalid".into();
+        draft.name = "pi".into();
+        for _ in 0..3 {
+            window_frame(&ctx, app, vec![]);
+        }
+        click_label(&ctx, app, "Connect");
+        assert!(app.dialog.is_none());
+    };
+    for tabs in [2, 3] {
+        connect(&mut app);
+        assert_eq!(app.desk.tabs.len(), tabs);
+        assert_eq!(app.cfg.servers.len(), 1);
+        assert_eq!(app.cfg.servers[0].name, "pi");
+        assert_eq!(Settings::read(&path).unwrap().servers, app.cfg.servers);
+    }
+
+    // A settings file that cannot be updated must not block the connection.
+    std::fs::write(&path, "broken").unwrap();
+    app.cfg.servers.clear();
+    connect(&mut app);
+    assert_eq!(app.desk.tabs.len(), 4);
+    assert!(app.cfg.servers.is_empty());
+    assert!(app.notice.is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
+}
+
+#[test]
 fn sysmon_switch_in_shell_defaults_does_not_change_ssh_settings() {
     let temp = tempfile::tempdir().unwrap();
     let (ctx, mut app) = desk_in(
