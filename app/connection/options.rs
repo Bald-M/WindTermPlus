@@ -32,11 +32,14 @@ pub enum KeyAction {
 /// Stable row-major index in the session icon picker. The first 100 entries
 /// are color/shape pairs, followed by the original 18 presets and additional technology icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8")]
-pub struct SessionIcon(u8);
+#[serde(try_from = "u16")]
+pub struct SessionIcon(u16);
 
 impl SessionIcon {
-    pub const COUNT: u8 = 190;
+    pub const COUNT: u16 = 320;
+    // Custom IDs must never move when built-in icons are appended.
+    pub(crate) const CUSTOM: u16 = 0x8000;
+    pub(crate) const CUSTOM_LIMIT: u16 = 128;
     pub const DEFAULT: Self = Self(40);
 
     pub const fn index(self) -> usize {
@@ -44,10 +47,11 @@ impl SessionIcon {
     }
 }
 
-impl TryFrom<u8> for SessionIcon {
+impl TryFrom<u16> for SessionIcon {
     type Error = &'static str;
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        if value < Self::COUNT {
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value < Self::COUNT || (Self::CUSTOM..Self::CUSTOM + Self::CUSTOM_LIMIT).contains(&value)
+        {
             Ok(Self(value))
         } else {
             Err("invalid session icon")

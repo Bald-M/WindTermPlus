@@ -586,7 +586,7 @@ fn session_icon_palette_commits_only_the_chosen_session_on_save() {
             window_frame(&ctx, &mut app, vec![]);
         }
         // Blue star, fourth row and fourth column.
-        window_click(&ctx, &mut app, egui::pos2(829., 323.));
+        window_click(&ctx, &mut app, egui::pos2(884., 363.));
         assert!(matches!(&app.dialog, Some(Dialog::Server{draft,..}) if *draft != old));
         assert_eq!(app.cfg.servers[0], old);
         click_label(&ctx, &mut app, if save { "Save" } else { "Cancel" });
@@ -1639,14 +1639,14 @@ fn compact_session_icon_picker_scrolls_to_the_last_technology_icon() {
             Event::PointerMoved(egui::pos2(325., 220.)),
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0., -240.),
+                delta: vec2(0., -1400.),
                 modifiers: Modifiers::NONE,
             },
         ]);
         for _ in 0..8 {
             frame(vec![]);
         }
-        frame(click_and_type(egui::pos2(458., 418.), vec![]));
+        frame(click_and_type(egui::pos2(520., 394.), vec![]));
         assert_eq!(
             selected.unwrap().index(),
             usize::from(crate::SessionIcon::COUNT) - 1

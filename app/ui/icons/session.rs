@@ -1,6 +1,8 @@
 //! The properties sheet, explorer, session tree and tab strip share a session's
 //! marker. At 1x the lists draw it with their own strike. Its saved value is
 //! independent of SSH.
+mod library;
+mod picker;
 use super::{Symbol, devicon, draw, presets, toolbar::Origin};
 use crate::{
     Language, SessionIcon, Shell,
@@ -10,6 +12,7 @@ use crate::{
     },
 };
 use eframe::egui::{self, ColorImage, Frame, Pos2, Rect, Sense, Ui, vec2};
+pub(in crate::ui) use library::install;
 use std::sync::LazyLock;
 
 const COLORS: [(u32, &str, &str); 10] = [
@@ -93,7 +96,9 @@ pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
 
 fn marker(ui: &Ui, center: Pos2, icon: SessionIcon) {
     let n = icon.index();
-    if n >= DEVICON_START {
+    if n >= usize::from(SessionIcon::CUSTOM) {
+        library::paint(ui, center, icon);
+    } else if n >= DEVICON_START {
         devicon::paint(ui, center, n - DEVICON_START);
     } else if n >= PRESET_START {
         presets::paint(ui, center, n - PRESET_START);
@@ -120,7 +125,7 @@ pub(in crate::ui) fn for_shell(label: &str) -> SessionIcon {
         "ksh" => knot(8),
         _ => knot(9),
     };
-    SessionIcon::try_from(index as u8).unwrap()
+    SessionIcon::try_from(index as u16).unwrap()
 }
 
 /// Paint a marker in the session tree, explorer or tab strip. At 1x these
@@ -157,7 +162,8 @@ pub(in crate::ui) fn picker(
     let lang = Language::current(ui.ctx());
     let hint = lang.pick("Select session icon", "选择会话图标");
     let button = hit(ui, Rect::from_center_size(at, vec2(28., 22.)), hint);
-    let popup = egui::Popup::menu(&button);
+    let popup =
+        egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     if button.hovered() || popup.is_open() {
         raise_side_button(ui, p, button.rect);
     }
@@ -170,15 +176,14 @@ pub(in crate::ui) fn picker(
         paint(ui, at, SessionIcon::DEFAULT);
     }
     let bounds = ui.ctx().content_rect();
-    let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
-    let grid_height = rows as f32 * 29.;
+
     // Keep the first rows anchored below the button as the library grows.
     // On compact screens allow the original twelve-row picker to move up.
     let anchor_y = at.y + 11.;
     let available = (bounds.bottom() - anchor_y)
         .max(12. * 29. + 23.)
         .min(bounds.height());
-    let size = vec2(318., (grid_height + 23.).min(available));
+    let size = vec2(448_f32.min(bounds.width()), 512_f32.min(available));
     let left =
         (at.x - size.x / 2.).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
     let top = anchor_y.min(bounds.bottom() - size.y).max(bounds.top());
@@ -209,34 +214,7 @@ pub(in crate::ui) fn picker(
             for row in pointer_rows(arrow) {
                 ui.painter().rect_filled(row, 0., p.field);
             }
-            let viewport = body.shrink2(vec2(1., 7.));
-            let mut grid = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(&mut grid, |ui| {
-                    let (area, _) = ui.allocate_exact_size(vec2(306., grid_height), Sense::hover());
-                    for index in 0..SessionIcon::COUNT {
-                        let marker = SessionIcon::try_from(index).unwrap();
-                        let center = area.min
-                            + vec2(
-                                21. + (usize::from(index) % COLUMNS) as f32 * 30.,
-                                14. + (usize::from(index) / COLUMNS) as f32 * 29.,
-                            );
-                        let region = Rect::from_center_size(center, vec2(30., 29.));
-                        let name = label(lang, marker);
-                        let item = hit(ui, region, &name).on_hover_text(name);
-                        if item.hovered() || item.has_focus() {
-                            ui.painter().rect_filled(region, 0., p.selected);
-                        }
-                        if ui.is_rect_visible(region) {
-                            paint(ui, center, marker);
-                        }
-                        if item.clicked() {
-                            *icon = Some(marker);
-                            ui.close();
-                        }
-                    }
-                });
+            picker::show(ui, p, body.shrink(1.), icon);
         });
 }
 
@@ -292,7 +270,7 @@ fn palette_has_labels_for_every_stored_value() {
 #[test]
 fn one_x_sheets_cover_the_original_markers_in_palette_order() {
     for sheet in [&*ROWS, &*REDUCED] {
-        for index in 0..DEVICON_START as u8 {
+        for index in 0..DEVICON_START as u16 {
             let icon = tile(sheet, SessionIcon::try_from(index).unwrap());
             assert_eq!(icon.size, [16, 16]);
             assert!(icon.pixels.iter().any(|p| p.a() > 130), "marker {index}");

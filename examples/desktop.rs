@@ -788,7 +788,7 @@ impl Smoke {
                 Some("icon-picker")
             }
             ("edit", 3) => {
-                click(events, 829., 323.);
+                click(events, 884., 363.);
                 Some("icon-selected")
             }
             ("edit", 4 | 9) => {
@@ -1497,6 +1497,12 @@ fn main() -> eframe::Result {
         });
     }
     if scenario == "edit" {
+        if env::var("DESKTOP_LANG").is_ok_and(|v| v == "zh") {
+            cfg.language = windterm_plus::Language::SimplifiedChinese;
+        }
+        if env::var("DESKTOP_THEME").is_ok_and(|v| v == "light") {
+            cfg.theme = Theme::Light;
+        }
         cfg.servers.push(Server {
             name: "Example".into(),
             host: "node.example.test".into(),
