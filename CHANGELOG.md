@@ -15,11 +15,13 @@ These changes will ship in the first release, 0.1.0.
 - Edit commands locally in the bottom command bar. Each pane keeps its own draft, and history is managed per target.
 - Coloring for prompts, options, paths, and keywords.
 - Drag tabs to reorder them, and reopen closed tabs. When a session disconnects, a notice appears and `Enter` reconnects.
+- Mistyped commands and common subcommands get a wavy underline and a suggested fix in integrated zsh and Bash sessions. Click the suggestion, or press `Tab` when **Tab to fix** appears. Checks run locally, and fixes never run the command.
 
 **SSH and files**
 
 - Connect and authenticate through system OpenSSH, and organize saved sessions in groups.
 - Upload and download files in SFTP sessions. On macOS and Linux, Filer can browse remote directories over an SSH connection you already authenticated.
+- Right-click in the remote file list to create, upload, download, rename, move, or delete items, and to change permissions, all over the current SSH connection. Directories can be downloaded whole. Available on macOS and Linux.
 - View CPU, memory, network traffic, and processes on Linux servers over SSH. Available on macOS and Linux.
 - Optional session output logs, SSH startup commands, and X11 options. Logging is off by default.
 
@@ -29,6 +31,7 @@ These changes will ship in the first release, 0.1.0.
 - Suggestions appear after the cursor, with local history matched first. Local and cloud model predictions are off by default.
 - Support for Ollama, LM Studio, OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, Zhipu AI, and other services compatible with OpenAI Chat Completions.
 - Load and select models in settings. API keys are stored in the system keychain or credential service.
+- Optional AI review of the current command line, with a preview of the change before you replace it. This is off by default.
 
 **MCP connector**
 
@@ -39,6 +42,9 @@ These changes will ship in the first release, 0.1.0.
 
 - Workspace, menus, session settings, and preferences modeled on WindTerm 2.7, with light and dark themes.
 - English and Simplified Chinese interfaces. English is the default.
+- Custom keyboard shortcuts. Search, reassign, disable, or reset them, with conflict warnings and JSON import and export.
+- A library of 320 session icons with categories, search, favorites, and recently used icons. You can also import PNG and static SVG files.
+- Four more built-in terminal fonts: JetBrains Mono, IBM Plex Mono, Source Code Pro, and Space Mono.
 - Add, remove, reorder, and edit search engines, or restore the default settings.
 
 **Platforms and packages**
