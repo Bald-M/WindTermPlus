@@ -17,6 +17,10 @@ pub(crate) struct Input {
     pub at_end: bool,
     /// The shell reported this prompt, so it is more than a familiar looking line.
     pub confirmed: bool,
+    /// Byte offset in the full buffer, only for a supported integration.
+    pub edit_cursor: Option<usize>,
+    /// Custom shell widgets keep their Tab even when a click can fix a typo.
+    pub tab: marks::Tab,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +142,19 @@ impl Session {
                     text: report.text.clone(),
                     at_end: report.at_end,
                     confirmed: true,
+                    tab: marks.tab,
+                    edit_cursor: if marks.editor != Some(marks::Editor::Zsh) {
+                        None
+                    } else if report.at_end {
+                        Some(report.text.len())
+                    } else {
+                        report
+                            .cursor
+                            .and_then(|n| report.text.char_indices().nth(n).map(|(i, _)| i))
+                            .filter(|&i| {
+                                from(0).is_some_and(|left| left.ends_with(&report.text[..i]))
+                            })
+                    },
                 }
             }
             None => {
@@ -147,21 +164,86 @@ impl Session {
                     Some(_) => return None,
                     None => input_column(first)?,
                 };
-                let text = from(column)?;
+                let mut text = from(column)?;
                 // Readline replaces the prompt during a history search.
                 if text.contains("i-search)") {
                     return None;
                 }
                 let next = cursor.line + 1i32;
+                let at_end = blank(&row[cursor.column.0..])
+                    && (!wraps(row) || next > term.bottommost_line() || blank(&grid[next][..]));
+                // Readline draws the suffix in the grid. Read it only inside
+                // a marked prompt. The widget still has to match both halves.
+                let edit_cursor = (marks.editor == Some(marks::Editor::Bash)
+                    && marks.column.is_some())
+                .then_some(text.len());
+                if let Some(point) = edit_cursor
+                    && !at_end
+                {
+                    let mut line = cursor.line;
+                    let mut column = cursor.column.0;
+                    loop {
+                        let cells = &grid[line][..];
+                        if !push(&cells[column..], &mut text) {
+                            return None;
+                        }
+                        if !wraps(cells) {
+                            break;
+                        }
+                        if line >= term.bottommost_line() || line - start >= 40 {
+                            return None;
+                        }
+                        column = 0;
+                        line += 1i32;
+                    }
+                    text.truncate(text.trim_end_matches(' ').len().max(point));
+                }
                 Input {
                     text,
-                    at_end: blank(&row[cursor.column.0..])
-                        && (!wraps(row) || next > term.bottommost_line() || blank(&grid[next][..])),
+                    at_end,
+                    edit_cursor,
+                    tab: marks.tab,
                     confirmed: marks.phase != Phase::Unknown,
                 }
             }
         };
         Some(Console::Line(input))
+    }
+
+    pub(crate) fn command_names(&self) -> (Arc<str>, Arc<str>) {
+        self.marks.lock().unwrap().command_names()
+    }
+
+    /// Encode data, not simulated movement, backspaces or a line terminator.
+    /// Both widgets compare the two old halves before assigning the new ones.
+    pub(crate) fn replace_input(&self, old: &Input, new: &str, cursor: usize, tab: bool) -> bool {
+        use std::fmt::Write;
+        let Some(point) = old.edit_cursor else {
+            return false;
+        };
+        if !old.confirmed
+            || !new.is_char_boundary(cursor)
+            || new.chars().any(char::is_control)
+            || !matches!(self.console(), Console::Line(current) if &current == old)
+        {
+            return false;
+        }
+        let mut packet = String::from("\x1b[7337~");
+        for part in [
+            &old.text[..point],
+            &old.text[point..],
+            &new[..cursor],
+            &new[cursor..],
+        ] {
+            for byte in part.bytes() {
+                write!(&mut packet, "\\x{byte:02x}").unwrap();
+            }
+            packet.push(':');
+        }
+        // Leave the actual Tab queued for the shell. Its widget consumes
+        // the key only if no native match was found at the time of the edit.
+        packet.push_str(if tab { "tab.\t" } else { "click." });
+        self.input(packet.into_bytes())
     }
 
     pub(crate) fn directory(&self) -> Option<String> {

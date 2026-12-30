@@ -100,16 +100,41 @@ pub(crate) fn sensitive(text: &str) -> bool {
     // Short options that take a secret, with and without a space.
     static OPTIONS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
-            r"\b(?:mysql|mysqldump|mysqladmin|mariadb)\b.*\s-p\S",
-            r"|\b(?:curl|wget)\b.*\s(?:-u|--user)[\s=]*[^\s:]+:\S",
-            r"|\b(?:redis-cli)\b.*\s-a\s*\S|\bopenssl\b.*\spass:\S",
+            r"\s(?:-u|--user)[\s=]*[^\s:]+:\S",
+            r"|\spass:\S",
             r"|(?i:\b(?:password|identified\s+by)\s+['\x22])|\|\s*sudo\s.*-S\b|\bhtpasswd\s+-\w*b",
-            r"|\bzip\b.*\s-P\s*\S|\bsmbclient\b.*\s-U\s*\S+%\S",
-            r"|\b(?:docker|podman|helm|npm|az|aws)\b.*\blogin\b.*\s-p\s*\S",
+            r"|\s-U\s*\S+%\S",
         ))
         .unwrap()
     });
-    PATTERNS.is_match(text) || OPTIONS.is_match(text)
+    if PATTERNS.is_match(text) || OPTIONS.is_match(text) {
+        return true;
+    }
+    // A typo in the executable or subcommand must not defeat filtering for
+    // either prediction or review. Only compare names for relevant flags.
+    let near = |names: &[&str]| {
+        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .filter(|w| !w.is_empty())
+            .any(|w| {
+                names
+                    .iter()
+                    .any(|name| super::correction::similar_name(w, name))
+            })
+    };
+    let flag = |prefix: &str| text.split_whitespace().any(|arg| arg.starts_with(prefix));
+    (flag("-p")
+        && (near(&["login", "sshpass"])
+            || (text
+                .split_whitespace()
+                .any(|arg| arg.starts_with("-p") && arg.len() > 2)
+                && near(&["mysql", "mysqldump", "mysqladmin", "mariadb"]))))
+        || (flag("-a") && near(&["redis-cli"]))
+        || (flag("-P") && near(&["zip"]))
+        || (text.contains('|') && flag("-S") && near(&["sudo"]))
+        || (text
+            .split_whitespace()
+            .any(|arg| arg.starts_with('-') && arg.contains('b'))
+            && near(&["htpasswd"]))
 }
 
 /// Replace every line that may contain a credential.

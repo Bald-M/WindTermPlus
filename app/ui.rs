@@ -4,6 +4,7 @@ mod command;
 mod command_bar;
 #[cfg(target_os = "macos")]
 mod core_text;
+mod correction;
 mod dialogs;
 mod docks;
 mod files;
@@ -125,6 +126,7 @@ pub struct TerminalApp {
     sender: sender::Sender,
     command_bar: command_bar::Bar,
     suggestions: suggestion::Suggestions,
+    correction: Option<correction::Correction>,
     assistant: assistant::Assistant,
     mcp: mcp::State,
     find: Option<Search>,
@@ -242,6 +244,7 @@ impl TerminalApp {
             sender: Default::default(),
             command_bar: Default::default(),
             suggestions: Default::default(),
+            correction: None,
             assistant: Default::default(),
             mcp: Default::default(),
             dialog: None,
@@ -334,6 +337,7 @@ impl TerminalApp {
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = next.font_size);
         if self.cfg.ai != next.ai {
             self.suggestions.reset();
+            self.correction = None;
         }
         self.cfg = next;
         Ok(())
@@ -708,7 +712,10 @@ impl TerminalApp {
                             self.run(ctx, Command::Reconnect(id));
                         } else if self.assistant_key(ctx, *key, *modifiers) {
                             local_edit = true;
-                        } else if self.preedit.is_empty() && self.suggestion_key(*key, *modifiers) {
+                        } else if self.preedit.is_empty()
+                            && (self.suggestion_key(*key, *modifiers)
+                                || self.correction_key(*key, *modifiers))
+                        {
                             // The suggestion took this key.
                         } else if let Some(s) = self.active() {
                             let scroll = match (*key, modifiers.shift) {
@@ -939,6 +946,7 @@ impl eframe::App for TerminalApp {
         self.poll_mcp(ctx);
         self.update_focus(ctx);
         self.suggest(ctx);
+        self.check_line(ctx);
         let title = self
             .desk
             .current(Group::Main)

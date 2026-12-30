@@ -260,6 +260,10 @@ impl TerminalApp {
                     body,
                     s,
                     screen::Display {
+                        correction: self
+                            .correction
+                            .as_mut()
+                            .filter(|_| self.last_focus == Some(id)),
                         ghost: (self.last_focus == Some(id))
                             .then(|| self.suggestions.ghost(serial))
                             .flatten(),

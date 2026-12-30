@@ -822,6 +822,27 @@ fn a_remote_shell_is_identified_and_kept_apart_from_local_ones() {
     until(&ctx, &mut app, "hooks", |app| {
         app.settled_line().is_some_and(|l| l.confirmed)
     });
+    // The command dictionary belongs to the actual remote shell. A remote
+    // alias suppresses the fix, and removing it enables the integrated widget.
+    run_line(&ctx, &mut app, "PATH=/usr/bin:/bin; alias grap=echo");
+    write(&ctx, &mut app, "grap");
+    until(&ctx, &mut app, "remote alias", |app| {
+        line(app).as_deref() == Some("grap")
+    });
+    std::thread::sleep(Duration::from_millis(450));
+    let output = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&output, "grap → grep").is_none());
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+    run_line(&ctx, &mut app, "unalias grap");
+    write(&ctx, &mut app, "ps aux | grap");
+    wait_label(&ctx, &mut app, "Tab 修复");
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "remote correction", |app| {
+        line(app).as_deref() == Some("ps aux | grep")
+    });
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
     write(&ctx, &mut app, "read -s x");
     until(&ctx, &mut app, "typed", |app| {
         line(app).as_deref() == Some("read -s x")
@@ -892,4 +913,427 @@ fn model_arrow_fetches_and_selects_without_a_second_click() {
             .iter()
             .all(|request| request.version.is_some())
     );
+}
+
+#[test]
+fn correction_tab_repairs_only_the_typo_under_the_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    run_line(&ctx, &mut app, "PATH=/usr/bin:/bin");
+    write(&ctx, &mut app, "ps aux | grap");
+    until(&ctx, &mut app, "echo", |app| {
+        line(app).as_deref() == Some("ps aux | grap")
+    });
+    wait_label(&ctx, &mut app, "Tab 修复");
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "corrected command", |app| {
+        line(app).as_deref() == Some("ps aux | grep")
+    });
+    assert_eq!(
+        app.suggestions.recent(app.active().unwrap().serial).count(),
+        1
+    );
+}
+
+fn click_hint(ctx: &Context, app: &mut TerminalApp, label: &str) {
+    wait_label(ctx, app, label);
+    let out = window_frame(ctx, app, vec![]);
+    let center = label_rect(&out, label).unwrap().center();
+    window_frame(ctx, app, vec![Event::PointerMoved(center)]);
+    window_click(ctx, app, center);
+}
+
+#[test]
+fn correction_leaves_prefix_and_filename_completion_to_zsh() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("unique-file"), "").unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    run_line(&ctx, &mut app, "PATH=/usr/bin:/bin; alias graphdemo=echo");
+    write(&ctx, &mut app, "grap");
+    wait_label(&ctx, &mut app, "grap → grep");
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "native command", |app| {
+        line(app).is_some_and(|l| l.starts_with("graphdemo"))
+    });
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "echo 中文 | grap uni");
+    wait_label(&ctx, &mut app, "grap → grep");
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "native path", |app| {
+        line(app).is_some_and(|l| l.starts_with("echo 中文 | grap unique-file"))
+    });
+    click_hint(&ctx, &mut app, "grap → grep");
+    until(&ctx, &mut app, "only the command changed", |app| {
+        line(app).is_some_and(|l| l.starts_with("echo 中文 | grep unique-file"))
+    });
+}
+
+#[test]
+fn correction_yields_to_global_aliases_hashes_and_programmable_completion() {
+    for (setup, text, hint, completed) in [
+        (
+            "alias -g graphdemo=echo",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | graphdemo",
+        ),
+        (
+            "hash graphdemo=/bin/echo",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | graphdemo",
+        ),
+        (
+            "my_tab() { LBUFFER+=CUSTOM }; zle -N expand-or-complete my_tab",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | grapCUSTOM",
+        ),
+        (
+            "compctl -k '(chekout-demo)' git",
+            "git chekout",
+            "chekout → checkout",
+            "git chekout-demo",
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = zsh(
+            home.path(),
+            AiSettings {
+                correction_delay: 100,
+                ..Default::default()
+            },
+        );
+        run_line(&ctx, &mut app, "PATH=/usr/bin:/bin");
+        run_line(&ctx, &mut app, setup);
+        write(&ctx, &mut app, text);
+        wait_label(&ctx, &mut app, hint);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&out, "Tab 修复").is_none(), "{setup}");
+        hit(&ctx, &mut app, Key::Tab);
+        until(&ctx, &mut app, completed, |app| {
+            line(app).is_some_and(|l| l.starts_with(completed))
+        });
+    }
+}
+
+#[test]
+fn correction_reserves_native_file_matches_even_if_they_appear_after_the_hint() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "Tab 修复");
+    std::fs::write(home.path().join("chekout-demo"), "").unwrap();
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "native completion", |app| {
+        line(app).is_some_and(|l| l.starts_with("git chekout-demo"))
+    });
+    app.active().unwrap().input(vec![21]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "git chekout");
+    click_hint(&ctx, &mut app, "chekout → checkout");
+    until(&ctx, &mut app, "explicit correction", |app| {
+        line(app).as_deref() == Some("git checkout")
+    });
+}
+
+#[test]
+fn correction_hint_survives_a_wrapped_pipeline_at_the_top_of_the_screen() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    let text = format!(
+        "ps aux | grap -v PID | sort -m -k | head -10 file-{}",
+        "x".repeat(180)
+    );
+    window_frame(&ctx, &mut app, vec![Event::Text(text.clone())]);
+    until(&ctx, &mut app, "wrapped input", |app| {
+        line(app) == Some(text.clone())
+    });
+    click_hint(&ctx, &mut app, "grap → grep");
+    until(&ctx, &mut app, "wrapped correction", |app| {
+        line(app) == Some(text.replace("grap", "grep"))
+    });
+}
+
+#[test]
+fn correction_semantic_changes_need_preview_and_explicit_acceptance() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| {
+        Answer::Json(
+            200,
+            content(r#"{"command":"sort -k 3","explanation":"按第三列排序。"}"#),
+        )
+    });
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            semantic_check: true,
+            delay: 100,
+            ..configured(&mock)
+        },
+    );
+    write(&ctx, &mut app, "sort -k");
+    click_hint(&ctx, &mut app, "AI 修改建议");
+    wait_label(&ctx, &mut app, "按第三列排序。");
+    assert_eq!(line(&app).as_deref(), Some("sort -k"));
+    click_hint(&ctx, &mut app, "仅替换");
+    until(&ctx, &mut app, "replacement", |app| {
+        line(app).as_deref() == Some("sort -k 3")
+    });
+    assert_eq!(
+        app.suggestions.recent(app.active().unwrap().serial).count(),
+        0
+    );
+    assert_eq!(mock.count(), 1);
+}
+
+#[test]
+fn correction_preferences_can_turn_off_tab_without_losing_local_hints() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    app.path = Some(home.path().join("settings.json"));
+    app.cfg.start_dir.clear();
+    app.run(&ctx, Command::Settings);
+    if let Some(Dialog::Preferences { page, .. }) = &mut app.dialog {
+        *page = dialogs::Page::Assistant;
+    }
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    let mut output = window_frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(egui::pos2(700., 400.)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., -1800.),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    for _ in 0..20 {
+        output = window_frame(&ctx, &mut app, vec![]);
+    }
+    assert!(label_rect(&output, "用 Tab 修复拼写错误").is_some());
+    click_label(&ctx, &mut app, "用 Tab 修复拼写错误");
+    click_label(&ctx, &mut app, "应用设置");
+    until(&ctx, &mut app, "saved", |app| app.dialog.is_none());
+    assert!(!app.cfg.ai.correction_tab);
+    assert!(!app.cfg.ai.semantic_check);
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "chekout → checkout");
+    assert!(!app.correction_key(Key::Tab, Modifiers::NONE));
+}
+
+#[test]
+fn correction_escape_and_stale_keys_cannot_apply_a_fix() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            correction_delay: 100,
+            ..Default::default()
+        },
+    );
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "Tab 修复");
+    assert!(!app.correction_key(Key::Tab, Modifiers::SHIFT));
+    assert!(!app.correction_key(Key::Tab, Modifiers::CTRL));
+    assert!(!app.correction_key(Key::ArrowRight, Modifiers::NONE));
+    assert!(!app.correction_key(Key::Enter, Modifiers::NONE));
+    let session = app.active().unwrap();
+    let count = session.inputs.get();
+    hit(&ctx, &mut app, Key::Escape);
+    assert_eq!(app.active().unwrap().inputs.get(), count);
+    std::thread::sleep(Duration::from_millis(150));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "Tab 修复").is_none());
+    assert!(!app.correction_key(Key::Tab, Modifiers::NONE));
+    write(&ctx, &mut app, "t");
+    hit(&ctx, &mut app, Key::Backspace);
+    wait_label(&ctx, &mut app, "Tab 修复");
+    app.active().unwrap().input(b"X".to_vec());
+    assert!(!app.correction_key(Key::Tab, Modifiers::NONE));
+    until(&ctx, &mut app, "extra edit intact", |app| {
+        line(app).as_deref() == Some("git chekoutX")
+    });
+}
+
+#[test]
+fn correction_never_takes_tab_from_history_even_after_dismissing_it() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            correction_delay: 100,
+            ..Default::default()
+        },
+    );
+    let pane = app.desk.active().unwrap();
+    app.suggestions.record(
+        app.active().unwrap().serial,
+        &pane.target,
+        "git chekout main",
+    );
+    write(&ctx, &mut app, "git chekout");
+    until(&ctx, &mut app, "ghost wins", |app| {
+        ghost(app).as_deref() == Some(" main")
+    });
+    assert!(!app.correction_key(Key::Tab, Modifiers::NONE));
+    hit(&ctx, &mut app, Key::Escape);
+    std::thread::sleep(Duration::from_millis(180));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "Tab 修复").is_none());
+    assert!(!app.correction_key(Key::Tab, Modifiers::NONE));
+}
+
+#[test]
+fn correction_ignores_private_and_sensitive_input_and_late_responses() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| {
+        Answer::Slow(
+            Duration::from_millis(300),
+            content(r#"{"command":"echo changed"}"#),
+        )
+    });
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            semantic_check: true,
+            delay: 100,
+            correction_delay: 100,
+            ..configured(&mock)
+        },
+    );
+    for (private, text) in [
+        (true, "git chekout"),
+        (false, "echo --token sample-value"),
+        (false, " echo ignored"),
+    ] {
+        app.cfg.private_commands = private;
+        window_frame(&ctx, &mut app, vec![Event::Text(text.into())]);
+        until(&ctx, &mut app, "echo", |app| {
+            line(app).as_deref() == Some(text)
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let out = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&out, "Tab 修复").is_none());
+        window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+        ready(&ctx, &mut app);
+    }
+    assert_eq!(mock.count(), 0);
+    write(&ctx, &mut app, "echo test");
+    until(&ctx, &mut app, "one request", |_| mock.count() == 1);
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+    std::thread::sleep(Duration::from_millis(400));
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "AI 修改建议").is_none());
+    assert_eq!(line(&app).as_deref(), Some(""));
+}
+
+#[test]
+fn correction_and_prediction_never_send_misspelled_credential_commands() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, content(r#"{"command":null,"commands":[]}"#)));
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            semantic_check: true,
+            cloud_prediction: true,
+            delay: 100,
+            correction_delay: 100,
+            ..configured(&mock)
+        },
+    );
+    for (spell, private, text) in [
+        (true, false, "crul -u demo:sample-value"),
+        (false, false, "dokcer login -p sample-value"),
+        (false, false, "myslq -psample-value"),
+        (true, true, "echo private"),
+    ] {
+        app.cfg.ai.spell_check = spell;
+        app.cfg.private_commands = private;
+        window_frame(&ctx, &mut app, vec![Event::Text(text.into())]);
+        until(&ctx, &mut app, "input", |app| {
+            app.settled_line().is_some_and(|l| l.text == text)
+        });
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(20));
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(mock.count(), 0, "{text}");
+        window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+        ready(&ctx, &mut app);
+    }
+    app.cfg.private_commands = false;
+    window_frame(&ctx, &mut app, vec![Event::Text("echo public".into())]);
+    until(&ctx, &mut app, "prediction and review", |_| {
+        mock.count() == 2
+    });
+}
+
+#[test]
+fn correction_enter_submits_the_original_line_and_tab_fixes_a_middle_token() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            correction_delay: 100,
+            ..Default::default()
+        },
+    );
+    write(&ctx, &mut app, "git chekout main");
+    app.active().unwrap().input(b"\x1b[D".repeat(5));
+    wait_label(&ctx, &mut app, "Tab 修复");
+    hit(&ctx, &mut app, Key::Tab);
+    until(
+        &ctx,
+        &mut app,
+        "cursor on subcommand",
+        |app| matches!(app.active().unwrap().console(),Console::Line(i) if i.text == "git checkout main" && i.edit_cursor == Some(12)),
+    );
+    app.active().unwrap().input(vec![5, 21]);
+    ready(&ctx, &mut app);
+    run_line(&ctx, &mut app, "PATH=/usr/bin:/bin");
+    write(&ctx, &mut app, "grap");
+    wait_label(&ctx, &mut app, "Tab 修复");
+    hit(&ctx, &mut app, Key::Enter);
+    ready(&ctx, &mut app);
+    assert!(
+        app.active()
+            .unwrap()
+            .text()
+            .contains("command not found: grap")
+    );
+}
+
+#[test]
+fn correction_honors_custom_tab_widgets_and_keeps_the_click_action() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            correction_delay: 100,
+            ..Default::default()
+        },
+    );
+    run_line(&ctx, &mut app, "bindkey -s '^I' 'USER-TAB'");
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "chekout → checkout");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "Tab 修复").is_none());
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "custom binding", |app| {
+        line(app).as_deref() == Some("git chekoutUSER-TAB")
+    });
+    app.active().unwrap().input(vec![21]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "git chekout");
+    click_hint(&ctx, &mut app, "chekout → checkout");
+    until(&ctx, &mut app, "clicked replacement", |app| {
+        line(app).as_deref() == Some("git checkout")
+    });
 }

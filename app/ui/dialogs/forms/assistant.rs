@@ -10,7 +10,7 @@ use crate::{
 };
 use controls::Sheet;
 
-pub(super) const HEIGHT: f32 = 1036.;
+pub(super) const HEIGHT: f32 = 1412.;
 
 /// State of the assistant page that is not a setting. The typed key stays here
 /// until it is applied, and is never part of `Settings`.
@@ -213,6 +213,7 @@ impl AssistantForm {
         prediction(s, cfg, left);
         shortcuts(s, cfg, left);
         integration(s, cfg);
+        correction(s, cfg, left);
     }
 
     fn service(&mut self, s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
@@ -562,4 +563,74 @@ fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {
                 .copy_text(crate::session::integration::script(shell).into());
         }
     }
+}
+
+fn correction(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
+    let l = s.lang;
+    s.group_box(l.pick("Command Correction", "实时命令纠错"), 1040., 1403.);
+    s.pref_check(
+        1071.,
+        l.pick("Check command spelling locally", "本地检查命令拼写"),
+        &mut cfg.spell_check,
+    );
+    s.pref_check(
+        1097.,
+        l.pick("Underline possible errors", "用波浪线标记疑似错误"),
+        &mut cfg.underline_errors,
+    );
+    s.pref_check(
+        1123.,
+        l.pick("Use Tab to fix spelling", "用 Tab 修复拼写错误"),
+        &mut cfg.correction_tab,
+    );
+    s.pref_check(
+        1149.,
+        l.pick("Check subcommands", "检查子命令"),
+        &mut cfg.check_subcommands,
+    );
+    s.pref_check(
+        1175.,
+        l.pick("Check common options", "检查常用参数"),
+        &mut cfg.check_options,
+    );
+    s.caption(12., 1216.5, l.pick("Check delay:", "检测延迟:"));
+    s.spin(
+        s.pref(left, 1205.),
+        &mut cfg.correction_delay,
+        100..=5000,
+        l.pick(" ms", " 毫秒"),
+    );
+    s.caption(12., 1246.5, l.pick("Sensitivity:", "灵敏度:"));
+    let levels = [
+        l.pick("Low", "低"),
+        l.pick("Standard", "标准"),
+        l.pick("High", "高"),
+    ];
+    if let Some(i) = s.combo(
+        s.pref(left, 1235.),
+        &levels,
+        cfg.correction_sensitivity.into(),
+    ) {
+        cfg.correction_sensitivity = i as u8;
+    }
+    s.caption(12., 1276.5, l.pick("Ignore:", "忽略词典:"));
+    s.edit(
+        s.pref(left, 1265.),
+        &mut cfg.ignored_commands,
+        l.pick("Separate names with commas", "用逗号分隔命令名"),
+        false,
+    );
+    s.pref_check(
+        1295.,
+        l.pick(
+            "Review commands with the service above",
+            "使用上方服务进行 AI 语义纠错",
+        ),
+        &mut cfg.semantic_check,
+    );
+    let area = Rect::from_min_max(s.at(42., 1321.), s.at(s.width() - 12., 1398.));
+    caption_in(s, area, l.pick(
+        "Sends the current line to the model after a pause, even when prediction is off. Skips likely secrets. Review the changes before replacing the line.",
+        "开启后，输入停顿时会向模型发送当前命令行，即使已关闭实时预测。跳过疑似凭据。预览并确认后才会替换，不会执行。",
+    ));
 }

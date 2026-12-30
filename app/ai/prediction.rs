@@ -166,6 +166,12 @@ impl Predictor {
         self.cache.clear();
     }
 
+    /// Escape dismisses all suggestions for this echo. A correction must
+    /// not take the next Tab while waiting for the shell or after dismissal.
+    pub fn allows_correction(&self) -> bool {
+        !self.dismissed && self.suffix().is_none()
+    }
+
     /// The part of the suggestion that has not been typed.
     pub fn suffix(&self) -> Option<&str> {
         if self.dismissed || self.echo != Echo::Settled {
