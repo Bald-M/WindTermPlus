@@ -492,6 +492,53 @@ src/main.rs:12: 中文名.txt, run.sh*";
 }
 
 #[test]
+fn removed_names_are_read_from_the_terminal() {
+    let gone = |output: &str, name: &str| {
+        super::removed::Removed::new(output, std::iter::empty()).contains(name)
+    };
+    let list = "-rw-r--r-- 1 root root 0 Dec 30 19:38 aadc\n";
+    for end in [
+        "[root@host ~]# rm -rf aadc",
+        "[root@host ~]# sudo rm ./aadc other",
+        "[root@host ~]# rm -rf aa*",
+        "$ rm 'aadc'\n$ cat aadc\ncat: aadc: No such file or directory",
+        "$ rm aadc\nrm: remove regular empty file ‘aadc’? y",
+        "$ x\nls: cannot access 'aadc': No such file or directory",
+        "% x\ncat: aadc: 没有那个文件或目录",
+        "% cd aadc\ncd: no such file or directory: aadc",
+        "$ mv aadc new",
+    ] {
+        assert!(gone(&format!("{list}{end}"), "aadc"), "{end}");
+    }
+    for end in [
+        "$ ls",
+        "$ rm -rf aabc",
+        "$ rm -rf aadc\n$ touch aadc",
+        "$ rm -rf aadc && make",
+        "$ rm aadc\nrm: cannot remove 'aadc': Permission denied",
+        "$ rm aadc\nrm: remove regular empty file 'aadc'? n",
+        "$ mv old aadc",
+    ] {
+        assert!(!gone(&format!("{list}{end}"), "aadc"), "{end}");
+    }
+    assert!(gone("$ rm -r logs/", "logs/today.txt"));
+    // A listing after the removal is newer than the history.
+    let removed = super::removed::Removed::new(list, ["rm aadc", "rm aabc"].into_iter());
+    assert!(!removed.stale("rm aadc"));
+    for (command, stale) in [
+        ("rm -rf aabc", true),
+        ("cat ./aabc", true),
+        ("mv aabc new", true),
+        ("mv new aabc", false),
+        ("touch aabc", false),
+        ("vim aabc", false),
+        ("rm aabc; make", false),
+    ] {
+        assert_eq!(removed.stale(command), stale, "{command}");
+    }
+}
+
+#[test]
 fn searching_a_large_history_stays_within_the_latency_budget() {
     let commands: Vec<String> = (0..50_000)
         .map(|i| format!("git commit -m 'change number {i}' --author me"))
