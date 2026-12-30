@@ -109,13 +109,13 @@ fn a_code_suggestion_follows_typing_and_tab_accepts_it() {
         assert!(requests[0].body.contains("a.py"));
         assert!(!requests[0].body.contains("/srv") && !requests[0].body.contains("hunter2"));
     }
-    type_text(&ctx, &mut app, "ef");
+    let frame = window_frame(&ctx, &mut app, vec![Event::Text("ef".into())]);
+    let top = |label| label_rect(&frame, label).unwrap().top();
+    // The rows below make room in the same frame.
+    assert!(top("2") > top("    return a + b"));
     let (now, ghost) = state(&app);
     assert_eq!(now, "def\nPASSWORD = 'hunter2'\n");
     assert_eq!(ghost.as_deref(), Some(" add(a, b):\n    return a + b"));
-    // The rows below make room in the same frame.
-    let frame = window_frame(&ctx, &mut app, vec![]);
-    assert!(label_rect(&frame, "    return a + b").is_some());
     hit(&ctx, &mut app, Key::Tab);
     let accepted = "def add(a, b):\n    return a + b\nPASSWORD = 'hunter2'\n";
     assert_eq!(state(&app), (accepted.into(), None));
@@ -132,11 +132,13 @@ fn escape_dismisses_a_suggestion_before_it_closes_the_window() {
     until(&ctx, &mut app, |app| state(app).1.is_some());
     hit(&ctx, &mut app, Key::Escape);
     assert_eq!(state(&app), ("value".into(), None));
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, "更改尚未保存。").is_none());
     // The editor keeps the keyboard, and Tab indents again.
     hit(&ctx, &mut app, Key::Tab);
     assert_eq!(state(&app).0, "value\t");
     hit(&ctx, &mut app, Key::Escape);
-    assert!(app.dialog.is_some(), "unsaved changes need an answer");
+    wait_label(&ctx, &mut app, "更改尚未保存。");
 }
 
 #[test]
@@ -160,6 +162,10 @@ fn suggestions_stay_off_where_they_are_not_wanted() {
     rest(&ctx, &mut app);
     let (ctx, mut app) = open(&mock, "/srv/a.py", "");
     app.cfg.ai.editor_prediction = false;
+    type_text(&ctx, &mut app, "x = 1");
+    rest(&ctx, &mut app);
+    let (ctx, mut app) = open(&mock, "/srv/a.py", "");
+    app.cfg.private_commands = true;
     type_text(&ctx, &mut app, "x = 1");
     rest(&ctx, &mut app);
     assert_eq!(mock.count(), 0);
@@ -231,4 +237,16 @@ fn a_selected_credential_is_never_sent() {
     click_label(&ctx, &mut app, "修复问题");
     wait_label(&ctx, &mut app, "未发送：所选内容疑似含有密码或密钥 · L2");
     assert_eq!(mock.count(), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_native_menu_passes_its_shortcut_to_the_editor() {
+    let mock = Mock::start(|_| Answer::Json(200, text("x")));
+    let (ctx, mut app) = open(&mock, "/srv/a.py", "a = 1");
+    app.dispatch_menu(&ctx, Command::New);
+    let frame = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&frame, "生成").is_none());
+    app.dispatch_menu(&ctx, Command::Clear);
+    wait_label(&ctx, &mut app, "生成");
 }

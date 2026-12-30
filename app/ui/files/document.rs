@@ -410,6 +410,12 @@ impl Document {
                     p,
                     lang.pick("Choose a model in Preferences", "请先在偏好设置中选择模型"),
                 );
+            } else if app.cfg.private_commands {
+                caption(
+                    ui,
+                    p,
+                    lang.pick("Paused in private mode", "隐私模式下已暂停"),
+                );
             } else if crate::ai::code::private(&self.path) {
                 caption(
                     ui,
@@ -443,6 +449,7 @@ impl Document {
         let predict = assist
             && app.cfg.ai.editor_prediction
             && app.cfg.ai.configured()
+            && !app.cfg.private_commands
             && !crate::ai::code::private(&self.path);
         if let Some(rewrite) = &mut self.rewrite {
             rewrite.poll(ui.ctx(), lang, &self.content);

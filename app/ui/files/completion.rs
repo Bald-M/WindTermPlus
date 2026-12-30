@@ -4,9 +4,6 @@ use crate::ai::{Job, blocking, code, provider::connect};
 use egui::{Galley, text::CCursor, text_edit::TextEditOutput};
 use std::sync::Arc;
 
-/// After a failure, typing does not contact the service for a while.
-const RETRY: Duration = Duration::from_secs(30);
-
 #[derive(Default)]
 pub(super) struct Completion {
     /// The cursor in characters and the size of the text, when last seen.
@@ -118,7 +115,7 @@ impl Completion {
             }
             Err(e) => {
                 self.error = Some(e);
-                self.paused = Some(Instant::now() + RETRY);
+                self.paused = Some(Instant::now() + suggestion::RETRY);
             }
         }
     }
