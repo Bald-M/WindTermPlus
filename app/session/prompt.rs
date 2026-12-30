@@ -61,7 +61,7 @@ impl Foreground {
     }
 }
 
-fn push(cells: &[Cell], text: &mut String) -> bool {
+pub(super) fn push(cells: &[Cell], text: &mut String) -> bool {
     for cell in cells {
         if cell.flags.contains(Flags::HIDDEN) {
             return false;

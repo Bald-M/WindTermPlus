@@ -1,8 +1,7 @@
 //! Answer the password prompt of the system OpenSSH client once. The password
 //! stays in memory. It never enters arguments, the environment, or a file.
-use super::{lines::wraps, *};
+use super::{lines::wraps, prompt::push, *};
 use crate::connection::Server;
-use alacritty_terminal::term::cell::Flags;
 use std::{process::Stdio, time::Duration};
 
 /// Long enough to check a new host key first.
@@ -67,15 +66,28 @@ fn resolve(args: &[String]) -> Option<String> {
         .output()
         .ok()?;
     let config = String::from_utf8(output.stdout).ok()?;
-    let value = |key| config.lines().find_map(|line| line.strip_prefix(key));
+    prompt_host(&config)
+}
+
+/// The host that OpenSSH names in its prompts, from the output of `ssh -G`.
+/// None behind a jump host or proxy, which could imitate the prompt of the target.
+fn prompt_host(config: &str) -> Option<String> {
+    let value = |key| {
+        config
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .filter(|value| *value != "none")
+    };
+    if value("proxyjump ").is_some() || value("proxycommand ").is_some() {
+        return None;
+    }
     value("hostkeyalias ")
-        .filter(|name| *name != "none")
         .or_else(|| value("hostname "))
         .map(str::to_owned)
 }
 
-/// Whether OpenSSH asks for the password of exactly this account. A jump host
-/// names itself in its prompt. One-time codes and password changes differ too.
+/// Whether OpenSSH asks for the password of exactly this account, not for a
+/// one-time code or a new password.
 fn asks(line: &str, user: &str, host: &str) -> bool {
     let line = line.trim_end();
     if line == format!("{user}@{host}'s password:") {
@@ -147,15 +159,9 @@ impl Session {
             } else {
                 cells.len()
             };
-            text.extend(
-                cells[..end]
-                    .iter()
-                    .filter(|c| {
-                        !c.flags
-                            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                    })
-                    .map(|c| c.c),
-            );
+            if !push(&cells[..end], &mut text) {
+                return String::new();
+            }
             line += 1i32;
         }
         text
@@ -191,6 +197,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_jump_host_or_proxy_turns_automatic_sign_in_off() {
+        let direct = "user pi\nhostname node.test\n";
+        assert_eq!(prompt_host(direct).as_deref(), Some("node.test"));
+        let alias = format!("{direct}hostkeyalias pinned\nproxycommand none\n");
+        assert_eq!(prompt_host(&alias).as_deref(), Some("pinned"));
+        for proxy in ["proxyjump gate.test", "proxycommand nc %h %p"] {
+            assert_eq!(prompt_host(&format!("{direct}{proxy}\n")), None);
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn openssh_reports_the_jump_host_of_a_session() {
+        let mut args = vec!["-F".into(), "/dev/null".into(), "node.test".into()];
+        assert_eq!(resolve(&args).as_deref(), Some("node.test"));
+        args.splice(0..0, ["-J".into(), "gate.test".into()]);
+        assert_eq!(resolve(&args), None);
+    }
+
     #[cfg(unix)]
     fn answered(script: &str) -> (Session, bool) {
         let ctx = egui::Context::default();
@@ -215,10 +241,11 @@ mod tests {
             expires: Instant::now() + LIFETIME,
         });
         let start = Instant::now();
-        while !session.text().contains("done") && start.elapsed() < Duration::from_secs(3) {
+        while !session.text().contains("done") && start.elapsed() < Duration::from_secs(10) {
             session.update_test();
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!(session.text().contains("done"), "{}", session.text());
         let sent = session.login.is_none();
         (session, sent)
     }
