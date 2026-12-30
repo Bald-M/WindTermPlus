@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::correction::{Correction, Review};
+use crate::ui::correction::{Accept, Correction, Review};
 use egui::{Align2, RichText};
 
 // Walk from the caret to the token using terminal cell widths. Check against
@@ -77,7 +77,10 @@ pub(super) fn draw(
         let label = match &issue.replacement {
             Some(fix) => {
                 clickable = check.source.edit_cursor.is_some();
-                tab = clickable && check.source.standard_tab && issue.tab && !check.preview;
+                tab = clickable
+                    && check.source.tab.allows(issue.subcommand)
+                    && issue.tab
+                    && !check.preview;
                 tooltip = if !clickable {
                     lang.pick(
                         "Update shell integration to apply edits",
@@ -146,10 +149,11 @@ pub(super) fn draw(
     let x = anchor
         .left()
         .clamp(clip.left() + 1., clip.right() - width - 1.);
-    let y = if anchor.bottom() + height + 4. <= clip.bottom() && anchor.top() >= s.caret.top() {
-        anchor.bottom() + 3.
+    let input = anchor.union(s.caret);
+    let y = if input.bottom() + height + 4. <= clip.bottom() {
+        input.bottom() + 3.
     } else {
-        anchor.top() - height - 3.
+        input.top() - height - 3.
     };
     let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
     if !clip.contains_rect(rect) {
@@ -203,7 +207,7 @@ pub(super) fn draw(
         x = part.right();
     }
     if accept {
-        check.apply(s, false);
+        check.apply(s, Accept::Click);
     } else if check.preview
         && let Review::Ready(step) = &check.review
     {
@@ -257,7 +261,7 @@ pub(super) fn draw(
                     });
             });
         if replace {
-            check.apply(s, true);
+            check.apply(s, Accept::Preview);
         }
     }
 }

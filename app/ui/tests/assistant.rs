@@ -970,6 +970,93 @@ fn correction_leaves_prefix_and_filename_completion_to_zsh() {
 }
 
 #[test]
+fn correction_yields_to_global_aliases_hashes_and_programmable_completion() {
+    for (setup, text, hint, completed) in [
+        (
+            "alias -g graphdemo=echo",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | graphdemo",
+        ),
+        (
+            "hash graphdemo=/bin/echo",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | graphdemo",
+        ),
+        (
+            "my_tab() { LBUFFER+=CUSTOM }; zle -N expand-or-complete my_tab",
+            "ps aux | grap",
+            "grap → grep",
+            "ps aux | grapCUSTOM",
+        ),
+        (
+            "compctl -k '(chekout-demo)' git",
+            "git chekout",
+            "chekout → checkout",
+            "git chekout-demo",
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = zsh(
+            home.path(),
+            AiSettings {
+                correction_delay: 100,
+                ..Default::default()
+            },
+        );
+        run_line(&ctx, &mut app, "PATH=/usr/bin:/bin");
+        run_line(&ctx, &mut app, setup);
+        write(&ctx, &mut app, text);
+        wait_label(&ctx, &mut app, hint);
+        let out = window_frame(&ctx, &mut app, vec![]);
+        assert!(label_rect(&out, "Tab 修复").is_none(), "{setup}");
+        hit(&ctx, &mut app, Key::Tab);
+        until(&ctx, &mut app, completed, |app| {
+            line(app).is_some_and(|l| l.starts_with(completed))
+        });
+    }
+}
+
+#[test]
+fn correction_reserves_native_file_matches_even_if_they_appear_after_the_hint() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "Tab 修复");
+    std::fs::write(home.path().join("chekout-demo"), "").unwrap();
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "native completion", |app| {
+        line(app).is_some_and(|l| l.starts_with("git chekout-demo"))
+    });
+    app.active().unwrap().input(vec![21]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "git chekout");
+    click_hint(&ctx, &mut app, "chekout → checkout");
+    until(&ctx, &mut app, "explicit correction", |app| {
+        line(app).as_deref() == Some("git checkout")
+    });
+}
+
+#[test]
+fn correction_hint_survives_a_wrapped_pipeline_at_the_top_of_the_screen() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    let text = format!(
+        "ps aux | grap -v PID | sort -m -k | head -10 file-{}",
+        "x".repeat(180)
+    );
+    window_frame(&ctx, &mut app, vec![Event::Text(text.clone())]);
+    until(&ctx, &mut app, "wrapped input", |app| {
+        line(app) == Some(text.clone())
+    });
+    click_hint(&ctx, &mut app, "grap → grep");
+    until(&ctx, &mut app, "wrapped correction", |app| {
+        line(app) == Some(text.replace("grap", "grep"))
+    });
+}
+
+#[test]
 fn correction_semantic_changes_need_preview_and_explicit_acceptance() {
     let home = tempfile::tempdir().unwrap();
     let mock = Mock::start(|_| {
@@ -1145,6 +1232,47 @@ fn correction_ignores_private_and_sensitive_input_and_late_responses() {
     let out = window_frame(&ctx, &mut app, vec![]);
     assert!(label_rect(&out, "AI 修改建议").is_none());
     assert_eq!(line(&app).as_deref(), Some(""));
+}
+
+#[test]
+fn correction_and_prediction_never_send_misspelled_credential_commands() {
+    let home = tempfile::tempdir().unwrap();
+    let mock = Mock::start(|_| Answer::Json(200, content(r#"{"command":null,"commands":[]}"#)));
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            semantic_check: true,
+            cloud_prediction: true,
+            delay: 100,
+            correction_delay: 100,
+            ..configured(&mock)
+        },
+    );
+    for (spell, private, text) in [
+        (true, false, "crul -u demo:sample-value"),
+        (false, false, "dokcer login -p sample-value"),
+        (false, false, "myslq -psample-value"),
+        (true, true, "echo private"),
+    ] {
+        app.cfg.ai.spell_check = spell;
+        app.cfg.private_commands = private;
+        window_frame(&ctx, &mut app, vec![Event::Text(text.into())]);
+        until(&ctx, &mut app, "input", |app| {
+            app.settled_line().is_some_and(|l| l.text == text)
+        });
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(20));
+            window_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(mock.count(), 0, "{text}");
+        window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+        ready(&ctx, &mut app);
+    }
+    app.cfg.private_commands = false;
+    window_frame(&ctx, &mut app, vec![Event::Text("echo public".into())]);
+    until(&ctx, &mut app, "prediction and review", |_| {
+        mock.count() == 2
+    });
 }
 
 #[test]

@@ -168,8 +168,8 @@ impl Predictor {
 
     /// Escape dismisses all suggestions for this echo. A correction must
     /// not take the next Tab while waiting for the shell or after dismissal.
-    pub fn allows_correction(&self, text: &str) -> bool {
-        !self.dismissed && self.suffix().is_none() && self.settled(text, Instant::now())
+    pub fn allows_correction(&self) -> bool {
+        !self.dismissed && self.suffix().is_none()
     }
 
     /// The part of the suggestion that has not been typed.

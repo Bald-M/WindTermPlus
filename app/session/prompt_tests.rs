@@ -209,7 +209,7 @@ fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
             at_end: true,
             confirmed: false,
             edit_cursor: None,
-            standard_tab: false,
+            tab: marks::Tab::Native,
         })
     );
     // A grey suggestion drawn by the remote shell takes precedence over ours.
@@ -318,16 +318,47 @@ fn correction_widget_checks_the_echo_and_preserves_the_cursor() {
     let Console::Line(old) = s.console() else {
         unreachable!()
     };
-    assert!(s.replace_input(&old, "echo 中文 | grep -v PID", "echo 中文 | grep".len()));
+    assert!(s.replace_input(
+        &old,
+        "echo 中文 | grep -v PID",
+        "echo 中文 | grep".len(),
+        true
+    ));
     wait(
         &mut s,
         "preserved suffix",
         |s| matches!(s.console(), Console::Line(i) if i.text == "echo 中文 | grep -v PID" && i.edit_cursor == Some("echo 中文 | grep".len())),
     );
-    assert!(!s.replace_input(&old, "stale", 5));
+    assert!(!s.replace_input(&old, "stale", 5, false));
     s.input(b"X".to_vec());
     s.input(vec![5]);
     wait(&mut s, "cursor", line("echo 中文 | grepX -v PID"));
+}
+
+#[test]
+fn correction_restores_the_parent_dictionary_after_a_nested_shell_exits() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".zshrc"),
+        "PROMPT='%% '\nalias -g grap=echo\n",
+    )
+    .unwrap();
+    let mut s = open("zsh", home.path(), true);
+    wait(&mut s, "parent", line(""));
+    let has = |s: &Session, name: &str| s.command_names().1.split_whitespace().any(|w| w == name);
+    assert!(has(&s, "grap"));
+    s.input(b"/bin/zsh -dfi\r".to_vec());
+    wait(&mut s, "child ready", |s| {
+        s.text().contains("zsh -dfi") && s.text().lines().count() >= 2
+    });
+    s.input(b"alias childonly=echo; source integration/zsh/windterm.zsh\r".to_vec());
+    wait(&mut s, "child dictionary", |s| has(s, "childonly"));
+    assert!(!has(&s, "grap"));
+    s.input(b"exit\r".to_vec());
+    wait(&mut s, "parent dictionary", |s| {
+        line("")(s) && has(s, "grap")
+    });
+    assert!(!has(&s, "childonly"));
 }
 
 #[test]
@@ -354,24 +385,28 @@ fn bash_correction_uses_readline_only_when_it_can_verify_the_buffer() {
     wait(&mut s, "version", |s| {
         s.text().contains("release") && line("")(s)
     });
-    s.input("echo 中文 | grap -v PID".into());
-    wait(&mut s, "typed", line("echo 中文 | grap -v PID"));
+    s.input("echo 中文 | haed -v PDI".into());
+    wait(&mut s, "typed", line("echo 中文 | haed -v PDI"));
     let Console::Line(old) = s.console() else {
         unreachable!()
     };
-    let new = "echo 中文 | grep -v PID";
+    let new = "echo 中文 | haed -v PID";
     if s.text().contains("\n3.") {
         assert_eq!(old.edit_cursor, None);
-        assert!(!s.replace_input(&old, new, new.len()));
+        assert!(!s.replace_input(&old, new, new.len(), false));
     } else {
-        assert!(s.replace_input(&old, new, new.len()));
+        assert!(s.replace_input(&old, new, new.len(), false));
         wait(&mut s, "Readline replacement", line(new));
-        s.input(b"X".to_vec());
-        wait(&mut s, "preserved cursor", line("echo 中文 | grep -v PIDX"));
-        s.input(b"\x1b[D".repeat(8));
+        s.input(b"X ".to_vec());
+        wait(
+            &mut s,
+            "preserved cursor",
+            line("echo 中文 | haed -v PIDX "),
+        );
+        s.input(b"\x1b[D".repeat(9));
         wait(&mut s, "Readline in the middle", |s| {
             matches!(s.console(), Console::Line(i)
-            if i.edit_cursor == Some("echo 中文 | grep".len()) && i.text == "echo 中文 | grep -v PIDX")
+            if i.edit_cursor == Some("echo 中文 | haed".len()) && i.text == "echo 中文 | haed -v PIDX")
         });
         let Console::Line(original) = s.console() else {
             unreachable!()
@@ -379,14 +414,42 @@ fn bash_correction_uses_readline_only_when_it_can_verify_the_buffer() {
         assert!(s.replace_input(
             &original,
             "echo 中文 | head -v PIDX",
-            "echo 中文 | head".len()
+            "echo 中文 | head".len(),
+            true
         ));
         s.input(b"Y".to_vec());
         s.input(vec![5]);
         wait(
             &mut s,
             "Readline suffix preserved",
-            line("echo 中文 | headY -v PIDX"),
+            line("echo 中文 | headY -v PIDX "),
         );
+        s.input(vec![21]);
+        wait(&mut s, "clear", line(""));
+        s.input(b"ps aux | grap".to_vec());
+        wait(&mut s, "candidate", line("ps aux | grap"));
+        let Console::Line(candidate) = s.console() else {
+            unreachable!()
+        };
+        assert!(candidate.tab.allows(false));
+        fs::create_dir(home.path().join("graphdemo")).unwrap();
+        assert!(s.replace_input(&candidate, "ps aux | grep", "ps aux | grep".len(), true));
+        wait(&mut s, "directory wins", line("ps aux | graphdemo/"));
+        s.input(b"\x15complete -W chekout-demo git\r".to_vec());
+        wait(
+            &mut s,
+            "custom completer",
+            |s| matches!(s.console(), Console::Line(i) if i.text.is_empty() && !i.tab.allows(true)),
+        );
+        s.input(b"git chekout\t".to_vec());
+        wait(&mut s, "custom candidate", line("git chekout-demo "));
+        s.input(b"\x15bind '\"\\C-i\":\"CUSTOM\"'\r".to_vec());
+        wait(
+            &mut s,
+            "bound Tab",
+            |s| matches!(s.console(), Console::Line(i) if i.text.is_empty() && !i.tab.allows(false) && i.edit_cursor.is_some()),
+        );
+        s.input(b"grap\t".to_vec());
+        wait(&mut s, "custom binding", line("grapCUSTOM"));
     }
 }

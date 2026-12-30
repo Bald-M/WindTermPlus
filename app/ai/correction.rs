@@ -8,6 +8,7 @@ pub(crate) struct Issue {
     pub range: Range<usize>,
     pub replacement: Option<String>,
     pub tab: bool,
+    pub subcommand: bool,
     pub option: bool,
 }
 
@@ -70,6 +71,12 @@ fn distance(a: &str, b: &str) -> usize {
         last = row;
     }
     last[b.len()]
+}
+
+// Credential checks must work even when interactive corrections are disabled.
+pub(super) fn similar_name(word: &str, name: &str) -> bool {
+    let limit = if word.len() >= 6 { 2 } else { 1 };
+    name.len() <= 32 && word.len().abs_diff(name.len()) <= limit && distance(word, name) <= limit
 }
 
 fn literal(name: &str) -> bool {
@@ -255,6 +262,7 @@ fn option_issue(line: &str, command: &str, args: &[Range<usize>]) -> Option<Issu
             range: range.clone(),
             replacement,
             tab: false,
+            subcommand: false,
             option: true,
         });
     }
@@ -304,6 +312,7 @@ pub(crate) fn find(line: &str, cursor: usize, names: [&str; 2], cfg: &AiSettings
                     range: range.clone(),
                     replacement: Some(right.into()),
                     tab: tab && cursor == range.end,
+                    subcommand: parent.is_some(),
                     option: false,
                 };
                 if cursor == range.end {
@@ -321,7 +330,7 @@ pub(crate) fn find(line: &str, cursor: usize, names: [&str; 2], cfg: &AiSettings
 
 fn safe(issue: Issue, line: &str) -> Option<Issue> {
     if let Some((new, _)) = issue.apply(line, line.len())
-        && !safety::risks(&new).is_empty()
+        && (safety::sensitive(&new) || !safety::risks(&new).is_empty())
     {
         return None;
     }

@@ -26,6 +26,12 @@ pub(super) struct Correction {
     pub tab_visible: bool,
 }
 
+pub(super) enum Accept {
+    Tab,
+    Click,
+    Preview,
+}
+
 pub(super) enum Review {
     Idle,
     Loading(Job<Option<Step>>),
@@ -54,14 +60,14 @@ impl Correction {
         self.tab_visible = false;
     }
 
-    pub fn apply(&mut self, session: &Session, semantic: bool) -> bool {
+    pub fn apply(&mut self, session: &Session, accept: Accept) -> bool {
         if !self.current(session) {
             return false;
         }
         let Some(point) = self.source.edit_cursor else {
             return false;
         };
-        let change = if semantic {
+        let change = if matches!(accept, Accept::Preview) {
             match &self.review {
                 Review::Ready(step) if self.preview => {
                     Some((step.command.clone(), step.command.len()))
@@ -73,8 +79,9 @@ impl Correction {
                 .as_ref()
                 .and_then(|i| i.apply(&self.source.text, point))
         };
-        let sent =
-            change.is_some_and(|(new, cursor)| session.replace_input(&self.source, &new, cursor));
+        let sent = change.is_some_and(|(new, cursor)| {
+            session.replace_input(&self.source, &new, cursor, matches!(accept, Accept::Tab))
+        });
         self.dismiss();
         sent
     }
@@ -102,10 +109,9 @@ impl TerminalApp {
                 && (input.at_end || input.edit_cursor.is_some())
                 && self
                     .suggestions
-                    .allows_correction(session.serial, &input.text)
-                && input.text.len() >= 3
-                && history::keep(&input.text))
-            .then_some((id, session, input))
+                    .allows_correction(ctx, session.serial, &input.text)
+                && input.text.len() >= 3)
+                .then_some((id, session, input))
         });
         let Some((id, session, source)) = focused else {
             self.correction = None;
@@ -119,6 +125,10 @@ impl TerminalApp {
             .as_ref()
             .is_some_and(|c| c.serial == serial && c.inputs == inputs && c.source == source)
         {
+            if !history::keep(&source.text) {
+                self.correction = None;
+                return;
+            }
             self.correction = Some(Correction {
                 serial,
                 inputs,
@@ -229,7 +239,7 @@ impl TerminalApp {
             check.tab_visible
                 && self.cfg.ai.spell_check
                 && self.cfg.ai.correction_tab
-                && check.apply(session, false)
+                && check.apply(session, Accept::Tab)
         }
     }
 }

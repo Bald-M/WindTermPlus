@@ -20,7 +20,7 @@ pub(crate) struct Input {
     /// Byte offset in the full buffer, only for a supported integration.
     pub edit_cursor: Option<usize>,
     /// Custom shell widgets keep their Tab even when a click can fix a typo.
-    pub standard_tab: bool,
+    pub tab: marks::Tab,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,7 +142,7 @@ impl Session {
                     text: report.text.clone(),
                     at_end: report.at_end,
                     confirmed: true,
-                    standard_tab: marks.standard_tab,
+                    tab: marks.tab,
                     edit_cursor: if marks.editor != Some(marks::Editor::Zsh) {
                         None
                     } else if report.at_end {
@@ -202,7 +202,7 @@ impl Session {
                     text,
                     at_end,
                     edit_cursor,
-                    standard_tab: marks.standard_tab,
+                    tab: marks.tab,
                     confirmed: marks.phase != Phase::Unknown,
                 }
             }
@@ -211,13 +211,12 @@ impl Session {
     }
 
     pub(crate) fn command_names(&self) -> (Arc<str>, Arc<str>) {
-        let marks = self.marks.lock().unwrap();
-        (marks.commands.clone(), marks.locals.clone())
+        self.marks.lock().unwrap().command_names()
     }
 
     /// Encode data, not simulated movement, backspaces or a line terminator.
     /// Both widgets compare the two old halves before assigning the new ones.
-    pub(crate) fn replace_input(&self, old: &Input, new: &str, cursor: usize) -> bool {
+    pub(crate) fn replace_input(&self, old: &Input, new: &str, cursor: usize, tab: bool) -> bool {
         use std::fmt::Write;
         let Some(point) = old.edit_cursor else {
             return false;
@@ -241,8 +240,9 @@ impl Session {
             }
             packet.push(':');
         }
-        packet.pop();
-        packet.push('.');
+        // Leave the actual Tab queued for the shell. Its widget consumes
+        // the key only if no native match was found at the time of the edit.
+        packet.push_str(if tab { "tab.\t" } else { "click." });
         self.input(packet.into_bytes())
     }
 

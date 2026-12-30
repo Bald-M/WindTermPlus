@@ -40,10 +40,17 @@ impl Suggestions {
         self.paused = None;
     }
 
-    pub fn allows_correction(&self, serial: u64, text: &str) -> bool {
-        self.predictors
-            .get(&serial)
-            .is_some_and(|p| p.allows_correction(text))
+    pub fn allows_correction(&self, ctx: &Context, serial: u64, text: &str) -> bool {
+        let Some(predictor) = self.predictors.get(&serial) else {
+            return false;
+        };
+        // Moving into a line drops the prediction. Keep the echo timer alive
+        // even when the cursor does not blink and there is no further output.
+        if !predictor.settled(text, Instant::now()) {
+            ctx.request_repaint_after(SETTLE);
+            return false;
+        }
+        predictor.allows_correction()
     }
 
     pub fn ghost(&self, serial: u64) -> Option<screen::Ghost<'_>> {
@@ -194,7 +201,7 @@ impl TerminalApp {
         if std::mem::take(&mut predictor.failed) {
             *paused = Some(now + RETRY);
         }
-        if paused.is_some_and(|until| now < until) {
+        if self.cfg.private_commands || paused.is_some_and(|until| now < until) {
             return;
         }
         // A model only sees a line that the shell itself reported.

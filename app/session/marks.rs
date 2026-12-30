@@ -51,9 +51,32 @@ enum Mark {
     Done(Option<i32>),
     Directory(String),
     Line(Option<Report>),
-    Editor(Editor, bool),
+    Shell(String),
+    Editor(Editor, Tab),
     Commands(String),
     Locals(String),
+    InvalidNames,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Native,
+    Commands,
+    Standard,
+}
+
+impl Tab {
+    pub fn allows(self, subcommand: bool) -> bool {
+        self == Self::Standard || (self == Self::Commands && !subcommand)
+    }
+}
+
+#[derive(Default)]
+struct Vocabulary {
+    id: String,
+    commands: Option<Arc<str>>,
+    locals: Option<Arc<str>>,
 }
 
 #[derive(Default)]
@@ -68,10 +91,10 @@ pub(crate) struct State {
     pub exit: Option<i32>,
     pub directory: Option<String>,
     pub editor: Option<Editor>,
-    pub standard_tab: bool,
-    // Per PTY, including for SSH. Never share these with a reconnected pane.
-    pub commands: Arc<str>,
-    pub locals: Arc<str>,
+    pub tab: Tab,
+    // Nested shells share a PTY, but each reports only changes to its own names.
+    names: Vocabulary,
+    previous: VecDeque<Vocabulary>,
 }
 
 impl State {
@@ -111,11 +134,28 @@ impl State {
                 self.exit = code;
             }
             Mark::Directory(path) => self.directory = Some(path),
-            Mark::Commands(names) => self.commands = names.into(),
-            Mark::Locals(names) => self.locals = names.into(),
-            Mark::Editor(editor, standard_tab) => {
+            Mark::Shell(id) => {
+                self.names = self
+                    .previous
+                    .iter()
+                    .position(|n| n.id == id)
+                    .and_then(|index| self.previous.remove(index))
+                    .unwrap_or_else(|| Vocabulary {
+                        id,
+                        ..Default::default()
+                    });
+            }
+            Mark::Commands(names) => self.names.commands = Some(names.into()),
+            Mark::Locals(names) => self.names.locals = Some(names.into()),
+            Mark::InvalidNames => {
+                self.names = Vocabulary::default();
+                self.tab = Tab::Native;
+            }
+            Mark::Editor(editor, tab) => {
                 self.editor = Some(editor);
-                self.standard_tab = standard_tab;
+                if self.names.commands.is_some() && self.names.locals.is_some() {
+                    self.tab = tab;
+                }
             }
             Mark::Line(report) => {
                 self.phase = Phase::Input;
@@ -124,10 +164,21 @@ impl State {
         }
     }
 
+    pub fn command_names(&self) -> (Arc<str>, Arc<str>) {
+        (
+            self.names.commands.clone().unwrap_or_default(),
+            self.names.locals.clone().unwrap_or_default(),
+        )
+    }
+
     fn enter(&mut self, phase: Phase) {
+        if phase == Phase::Prompt && !self.names.id.is_empty() {
+            self.previous.push_front(std::mem::take(&mut self.names));
+            self.previous.truncate(8);
+        }
         if phase != Phase::Input {
             self.editor = None;
-            self.standard_tab = false;
+            self.tab = Tab::Native;
         }
         self.phase = phase;
         self.column = None;
@@ -175,6 +226,13 @@ fn parse(payload: &[u8]) -> Option<Mark> {
             let value = value.strip_prefix("file://")?;
             Some(Mark::Directory(decode(&value[value.find('/')?..])?))
         }
+        "7337" if value.starts_with("shell;") => {
+            let id = &value[6..];
+            (!id.is_empty()
+                && id.len() <= 48
+                && id.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+            .then(|| Mark::Shell(id.into()))
+        }
         "7337" if value.starts_with("editor;") => {
             let (shell, binding) = value[7..].split_once(';')?;
             let editor = match shell {
@@ -182,7 +240,14 @@ fn parse(payload: &[u8]) -> Option<Mark> {
                 "bash" => Editor::Bash,
                 _ => return None,
             };
-            Some(Mark::Editor(editor, binding == "tab"))
+            Some(Mark::Editor(
+                editor,
+                match binding {
+                    "tab" => Tab::Standard,
+                    "commands" => Tab::Commands,
+                    _ => Tab::Native,
+                },
+            ))
         }
         "7337" if value.starts_with("commands;") => Some(Mark::Commands(value[9..].into())),
         "7337" if value.starts_with("locals;") => Some(Mark::Locals(value[7..].into())),
@@ -233,11 +298,15 @@ impl<R> Tap<R> {
     fn finish(&mut self) -> bool {
         let payload = std::mem::take(&mut self.payload);
         let names = payload.starts_with(b"7337;commands;") || payload.starts_with(b"7337;locals;");
-        let mark = if payload.len() > NAMES_LIMIT || (!names && payload.len() > LIMIT) {
-            payload.starts_with(b"7337;").then_some(Mark::Line(None))
-        } else {
-            parse(&payload)
-        };
+        let mark =
+            if names && (payload.len() > NAMES_LIMIT || std::str::from_utf8(&payload).is_err()) {
+                // A changed prefix list we could not read invalidates the old one.
+                Some(Mark::InvalidNames)
+            } else if !names && payload.len() > LIMIT {
+                payload.starts_with(b"7337;").then_some(Mark::Line(None))
+            } else {
+                parse(&payload)
+            };
         let Some(mark) = mark else { return false };
         self.state.lock().unwrap().queue.push_back(mark);
         true
@@ -462,6 +531,41 @@ mod tests {
                 cursor: None,
             })))
         );
+    }
+
+    #[test]
+    fn incomplete_dictionaries_cannot_enable_tab_from_a_stale_prefix_list() {
+        let mut state = State::default();
+        for payload in [
+            b"133;A".as_slice(),
+            b"7337;shell;1-2",
+            b"7337;commands;grep",
+            b"7337;locals;alias",
+            b"7337;editor;zsh;tab",
+        ] {
+            state.apply(parse(payload).unwrap(), (0, 0));
+        }
+        assert!(state.tab.allows(false));
+        for bad in [
+            [
+                b"\x1b]7337;commands;".as_slice(),
+                &[b'x'; NAMES_LIMIT],
+                b"\x07",
+            ]
+            .concat(),
+            b"\x1b]7337;locals;\xff\x07".to_vec(),
+        ] {
+            let input = [
+                b"\x1b]133;A\x07\x1b]7337;shell;1-2\x07".as_slice(),
+                &bad,
+                b"\x1b]7337;editor;zsh;tab\x07",
+            ]
+            .concat();
+            for mark in drain(&[&input], 4096).1 {
+                state.apply(mark, (0, 0));
+            }
+            assert!(!state.tab.allows(false));
+        }
     }
 
     #[test]
