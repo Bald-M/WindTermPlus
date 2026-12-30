@@ -88,6 +88,7 @@ enum Dialog {
         draft: Transfer,
         error: String,
     },
+    Filer(Box<files::Form>),
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
     CloseTabs(Vec<u64>),
@@ -123,6 +124,7 @@ pub struct TerminalApp {
     docks: docks::Docks,
     focus_mode: focus::Mode,
     files: files::Files,
+    file_job: Option<files::Job>,
     sender: sender::Sender,
     command_bar: command_bar::Bar,
     suggestions: suggestion::Suggestions,
@@ -256,6 +258,7 @@ impl TerminalApp {
             docks: Default::default(),
             focus_mode: Default::default(),
             files,
+            file_job: None,
             sender: Default::default(),
             command_bar: Default::default(),
             suggestions: Default::default(),
@@ -660,7 +663,7 @@ impl TerminalApp {
                 self.enter_down = *pressed;
             }
         }
-        if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
+        if self.dialog.is_some() || self.files.keyboard(ctx, raw) || egui::Popup::is_any_open(ctx) {
             return;
         }
         if self.find.is_some() || Self::editing(ctx) {
@@ -974,7 +977,15 @@ impl eframe::App for TerminalApp {
         self.click_input.clear();
         #[cfg(target_os = "macos")]
         {
-            let menu: Vec<_> = std::iter::from_fn(|| self.menu.as_ref()?.next()).collect();
+            let mut menu = Vec::new();
+            while let Some((command, new_session_key)) =
+                self.menu.as_ref().and_then(menu::Native::next)
+            {
+                if new_session_key && self.dialog.is_none() && self.files.native_new_file(ctx) {
+                    continue;
+                }
+                menu.push(command);
+            }
             self.keyboard_with_menu(ctx, raw, &menu);
         }
         #[cfg(not(target_os = "macos"))]
@@ -1027,6 +1038,7 @@ impl eframe::App for TerminalApp {
             self.notify(log_errors.join(" · "));
         }
         self.poll_mcp(ctx);
+        self.poll_file_job(ctx);
         self.update_focus(ctx);
         self.suggest(ctx);
         self.check_line(ctx);
@@ -1049,6 +1061,9 @@ impl eframe::App for TerminalApp {
         }
         let mut pending = None;
         self.chrome(ctx, p, &mut pending);
+        // A native sidebar toggle may have hidden the Filer after input was
+        // queued. Never replay a stale action when the panel reopens.
+        self.files.discard_shortcut();
 
         let switch = self.command_bar.switch.take();
         if let Some(cmd) = pending {

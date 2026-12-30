@@ -9,7 +9,7 @@ pub(super) struct Native {
     _menu: Menu,
     opacity: Option<f32>,
     pub recording: bool,
-    events: Receiver<Command>,
+    events: Receiver<(Command, bool)>,
 }
 
 // AppKit handles menu equivalents before winit. Keep local editing and
@@ -213,7 +213,25 @@ impl Native {
             if let Ok(i) = event.id.0.parse::<usize>()
                 && let Some(action) = actions.get(i)
             {
-                let _ = tx.send(*action);
+                // AppKit handles Command+N before winit. Keep an explicit
+                // Session → New Session click distinct from the accelerator.
+                let new_session_key = *action == Command::Connect
+                    && objc2::MainThreadMarker::new()
+                        .and_then(|mtm| {
+                            objc2_app_kit::NSApplication::sharedApplication(mtm).currentEvent()
+                        })
+                        .is_some_and(|event| {
+                            use objc2_app_kit::NSEventModifierFlags as Flags;
+                            // New Session may be bound to another chord with N.
+                            let held = event.modifierFlags()
+                                & (Flags::Command | Flags::Shift | Flags::Control | Flags::Option);
+                            event.r#type() == objc2_app_kit::NSEventType::KeyDown
+                                && held == Flags::Command
+                                && event
+                                    .charactersIgnoringModifiers()
+                                    .is_some_and(|s| s.to_string().eq_ignore_ascii_case("n"))
+                        });
+                let _ = tx.send((*action, new_session_key));
                 ctx.request_repaint();
             }
         }));
@@ -226,7 +244,7 @@ impl Native {
         })
     }
 
-    pub fn next(&self) -> Option<Command> {
+    pub fn next(&self) -> Option<(Command, bool)> {
         self.events.try_recv().ok()
     }
 }
