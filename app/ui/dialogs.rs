@@ -2,6 +2,7 @@ mod bevel;
 mod controls;
 mod forms;
 mod keyboard;
+mod login;
 pub(super) use keyboard::Keyboard;
 mod panel;
 use super::{widgets::*, *};
@@ -14,6 +15,7 @@ use egui::{
 };
 use egui_phosphor::regular as ico;
 pub(super) use forms::{AssistantForm, ConnectionForm, Page, reset_engines};
+pub(super) use login::LoginForm;
 pub(super) use panel::PanelSize;
 
 fn heading(ui: &mut Ui, p: Palette, label: &str) {
@@ -305,6 +307,7 @@ impl TerminalApp {
                 Dialog::Mcp(_) => lang.pick("MCP Command Request", "MCP 命令请求"),
                 Dialog::Execute { .. } => lang.pick("Confirm Command", "确认执行命令"),
                 Dialog::Filer(form) => form.title(lang),
+                Dialog::Login(_) => lang.pick("Sign In", "登录"),
                 Dialog::Document(doc) => doc.title(lang),
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
@@ -388,6 +391,13 @@ impl TerminalApp {
                 }) = &mut self.dialog
             {
                 *parent = Some(Box::new(dialog));
+            } else if session && let Some(Dialog::Login(form)) = &mut self.dialog {
+                form.parent = Some(Box::new(dialog));
+            } else if let Dialog::Login(form) = dialog {
+                LoginForm::forget(ctx);
+                if self.dialog.is_none() {
+                    self.dialog = form.parent.map(|parent| *parent);
+                }
             } else if let Dialog::Server {
                 mode:
                     SessionEdit::Defaults {
@@ -506,15 +516,10 @@ impl TerminalApp {
             }
             self.docks.show_sessions();
         } else {
-            if !self.cfg.servers.contains(&server) {
-                let mut cfg = self.cfg.clone();
-                cfg.servers.push(server.clone());
-                // Connect even if the settings cannot be written.
-                if let Err(e) = self.save(ctx, cfg) {
-                    self.notify(e);
-                }
+            match LoginForm::new(&server) {
+                Some(form) => self.dialog = Some(Dialog::Login(Box::new(form))),
+                None => self.connect_new(ctx, server, None),
             }
-            self.open(ctx, Target::Remote(server.protocol, server), None);
         }
         Ok(())
     }
@@ -892,6 +897,7 @@ impl TerminalApp {
                 }
             }
             Dialog::Filer(form) => form.show(ui, p, self),
+            Dialog::Login(form) => form.show(ctx, ui, p, self),
             Dialog::Document(doc) => doc.show(ui, p, self),
             Dialog::Transfer { id, draft, error } => {
                 let Some(pane) = self.desk.panes.get(id) else {
