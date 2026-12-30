@@ -196,7 +196,7 @@ pub(super) fn draw(
 ) -> View {
     let p = display.palette;
     let paint = ui.painter_at(rect);
-    let font = FontId::new(display.font_size, crate::ui::theme::terminal_family());
+    let font = FontId::new(display.font_size, display.preferences.font_face().family());
     let cursor = screen.cursor.point.line.0 + screen.offset as i32;
     let mut cursor_row = cursor;
     let mut wraps = Vec::new();

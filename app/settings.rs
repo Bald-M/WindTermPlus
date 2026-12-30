@@ -3,7 +3,9 @@ mod interface;
 use crate::connection::{Protocol, Server, SessionOptions, Shell, TerminalOptions};
 use crate::language::UiError;
 pub use engines::SearchEngine;
-pub use interface::{Elide, Interface, MarkerStyle, NextTab, RightClick, TabAction, TabNumbers};
+pub use interface::{
+    Elide, Interface, MarkerStyle, NextTab, RightClick, TabAction, TabNumbers, TerminalFont,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,

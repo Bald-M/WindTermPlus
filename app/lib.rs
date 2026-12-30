@@ -21,6 +21,6 @@ pub use connection::{
 pub use mcp::mcp_stdio;
 pub use settings::{
     Cursor, Elide, Interface, MarkerStyle, NextTab, RightClick, SearchEngine, SessionDefaults,
-    Settings, TabAction, TabNumbers, Theme, Unknown,
+    Settings, TabAction, TabNumbers, TerminalFont, Theme, Unknown,
 };
 pub use ui::TerminalApp;

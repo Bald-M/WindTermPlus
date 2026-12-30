@@ -1,4 +1,4 @@
-use crate::settings::Theme;
+use crate::settings::{TerminalFont, Theme};
 use alacritty_terminal::{
     term::color::Colors,
     vte::ansi::{Color, Rgb},
@@ -236,9 +236,37 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
     });
 }
 
-/// Roboto Mono as WindTerm's terminal draws it.
-pub(super) fn terminal_family() -> FontFamily {
-    FontFamily::Name("terminal".into())
+pub(super) const TERMINAL_FONTS: &[(TerminalFont, &str)] = &[
+    (TerminalFont::RobotoMono, "Roboto Mono"),
+    (TerminalFont::JetBrainsMono, "JetBrains Mono"),
+    (TerminalFont::IbmPlexMono, "IBM Plex Mono"),
+    (TerminalFont::SourceCodePro, "Source Code Pro"),
+    (TerminalFont::SpaceMono, "Space Mono"),
+];
+
+impl TerminalFont {
+    pub(super) fn family(self) -> FontFamily {
+        FontFamily::Name(
+            match self {
+                Self::RobotoMono => "terminal",
+                Self::JetBrainsMono => "JetBrains Mono",
+                Self::IbmPlexMono => "IBM Plex Mono",
+                Self::SourceCodePro => "Source Code Pro",
+                Self::SpaceMono => "Space Mono",
+            }
+            .into(),
+        )
+    }
+
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::RobotoMono => include_bytes!("../../assets/fonts/RobotoMono-Terminal.ttf"),
+            Self::JetBrainsMono => include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+            Self::IbmPlexMono => include_bytes!("../../assets/fonts/IBMPlexMono-Regular.ttf"),
+            Self::SourceCodePro => include_bytes!("../../assets/fonts/SourceCodePro-Regular.ttf"),
+            Self::SpaceMono => include_bytes!("../../assets/fonts/SpaceMono-Regular.ttf"),
+        }
+    }
 }
 
 pub fn setup(ctx: &egui::Context, theme: Theme) {
@@ -323,13 +351,19 @@ pub fn setup(ctx: &egui::Context, theme: Theme) {
         let names = fonts.families.entry(family).or_default();
         names.splice(0..0, ["Roboto Mono".into(), "Fira Code".into()]);
     }
-    fonts.font_data.insert(
-        "Roboto Mono Terminal".into(),
-        FontData::from_static(include_bytes!("../../assets/fonts/RobotoMono-Terminal.ttf")).into(),
-    );
     let mut terminal = fonts.families[&Monospace].clone();
     terminal[0] = "Roboto Mono Terminal".into();
-    fonts.families.insert(terminal_family(), terminal);
+    for &(face, name) in TERMINAL_FONTS {
+        let mut fallback = terminal.clone();
+        if face != TerminalFont::RobotoMono {
+            fallback.insert(0, name.into());
+        }
+        fonts.font_data.insert(
+            fallback[0].clone(),
+            FontData::from_static(face.bytes()).into(),
+        );
+        fonts.families.insert(face.family(), fallback);
+    }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);

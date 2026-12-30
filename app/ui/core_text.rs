@@ -109,11 +109,17 @@ impl Face {
         terminal: false,
     };
 
-    fn new(font: &egui::FontId) -> Self {
-        Self {
-            size: font.size,
-            terminal: font.family == super::theme::terminal_family(),
+    fn new(font: &egui::FontId) -> Option<Self> {
+        // Only Roboto Mono has a native atlas. Keep egui's glyphs and
+        // caret positions for other named families.
+        let terminal = font.family == crate::TerminalFont::RobotoMono.family();
+        if !terminal && matches!(font.family, egui::FontFamily::Name(_)) {
+            return None;
         }
+        Some(Self {
+            size: font.size,
+            terminal,
+        })
     }
 
     fn load(self) -> Option<CFRetained<CTFont>> {
@@ -1074,7 +1080,7 @@ impl NativeText {
         self.page.as_ref()?;
         let font = &galley.job.sections.first()?.format.font_id;
         let shaped = font.family == egui::FontFamily::Proportional;
-        let face = Face::new(font);
+        let face = Face::new(font)?;
         let text: Vec<char> = galley.rows[0].glyphs.iter().map(|g| g.chr).collect();
         shape(&text, face, shaped, &mut self.advances).map(|(_, stops)| stops)
     }
@@ -1084,7 +1090,7 @@ impl NativeText {
             return None;
         };
         let format = &section.format;
-        let face = Face::new(&format.font_id);
+        let face = Face::new(&format.font_id)?;
         let size = face.size;
         let px = (size * self.scale).ceil() as usize;
         let phases = phases(size * self.scale);

@@ -47,7 +47,7 @@ Windows 安装包写入 `%LOCALAPPDATA%\Programs\WindTermPlus`，并添加开始
 
 拖动偏好设置窗口的右下角可调整大小。窗口保持居中，两侧栏随宽度调整。主窗口空间充足时，最小尺寸为 576 × 570 点。调整大小不会应用或丢弃草稿，关闭后再次打开会恢复初始尺寸。
 
-默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」调整字号，调整前先取消「首选主题字体」。
+默认使用深色主题、13 pt 终端字体和橙色方块光标。「外观」还可以调整窗口不透明度，在 `dige-black`、`dige-black-and-white`、`dige-white` 和跟随系统之间切换。混合主题保留浅色工具栏和深色终端。展开「文本」，可在「插入符」调整光标形状和闪烁，在「字体」取消「首选主题字体」后可选择终端字体和字号。预览区可对比英文命令、数字和标点。点击「应用」保存选择，重新勾选「首选主题字体」可恢复默认字体和基础字号，保留自选值。
 
 主题和窗口不透明度修改后立即预览，点击 **Apply** 才保存，**Cancel** 恢复原主题。其他设置在应用后生效，都不需要重新启动。
 
@@ -323,7 +323,16 @@ Core Graphics 按字号的 3% 划分像素内的位置。12 到 16.6 设备像�
 
 字体缺少的字符依次由 Fira Code、系统界面字体及其回退列表补全。[FiraCode-Symbols.ttf](../assets/fonts/FiraCode-Symbols.ttf) 由 [symbol_font.py](../tools/symbol_font.py) 从原版附带的 Fira Code Retina 1.205 中提取，只含 Roboto Mono 没有的箭头、数学符号等字符，Windows 和 Linux 也使用，许可见 [FiraCode-OFL.txt](../assets/fonts/FiraCode-OFL.txt)。字母与组合符号先合成为一个字符。阿拉伯文、希伯来文、泰文、天城文和表情按整段交给 Core Text 排版，表情保留彩色，不随文字颜色变化。含有应用图标字体或控制字符的文字仍由 egui 绘制。自动换行的文字和多行编辑框遇到组合符号、复杂文字或表情时同样如此，使光标与文字对齐。
 
-终端和发送窗口使用另一份字体。[RobotoMono-Terminal.ttf](../assets/fonts/RobotoMono-Terminal.ttf) 由 [terminal_font.py](../tools/terminal_font.py) 从原版附带的 RobotoMono Nerd Font（Roboto Mono 3.000，Nerd Fonts 3.3.0）中提取，包含内嵌常规字体的全部字符、框线和方块字符，以及几个常见提示符用到的括号，不含图标。许可见 [NerdFonts-LICENSE.txt](../assets/fonts/NerdFonts-LICENSE.txt)。终端始终按固定列宽定位。
+终端和发送窗口默认使用另一份字体。[RobotoMono-Terminal.ttf](../assets/fonts/RobotoMono-Terminal.ttf) 由 [terminal_font.py](../tools/terminal_font.py) 从原版附带的 RobotoMono Nerd Font（Roboto Mono 3.000，Nerd Fonts 3.3.0）中提取，包含内嵌常规字体的全部字符、框线和方块字符，以及几个常见提示符用到的括号，不含图标。许可见 [NerdFonts-LICENSE.txt](../assets/fonts/NerdFonts-LICENSE.txt)。终端始终按固定列宽定位。
+
+另有四款内置的英文等宽字体，均使用 SIL Open Font License 1.1，无需在系统中安装。切换后，终端和发送窗口使用所选字体，菜单和标签页保持原样。新字体由 egui 绘制，缺字时先回退到默认终端字体，再使用原有的符号和系统字体。
+
+| 字体来源 | 随包许可 |
+|---|---|
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono/tree/v2.304) | [JetBrainsMono-OFL.txt](../assets/fonts/JetBrainsMono-OFL.txt) |
+| [IBM Plex Mono](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/ibmplexmono) | [IBMPlexMono-OFL.txt](../assets/fonts/IBMPlexMono-OFL.txt) |
+| [Source Code Pro](https://github.com/adobe-fonts/source-code-pro/tree/release) | [SourceCodePro-OFL.txt](../assets/fonts/SourceCodePro-OFL.txt) |
+| [Space Mono](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/spacemono) | [SpaceMono-OFL.txt](../assets/fonts/SpaceMono-OFL.txt) |
 
 单行输入框由 [line_edit.rs](../app/ui/line_edit.rs) 按 `QLineEdit` 的规则滚动、绘制选区和光标，编辑、剪贴板和输入法仍由 egui 负责。
 
