@@ -1,6 +1,7 @@
 pub(crate) mod integration;
 pub(crate) mod lines;
 pub(crate) mod log;
+pub(crate) mod login;
 mod marks;
 mod prompt;
 pub(crate) use prompt::{Console, Input};
@@ -124,6 +125,10 @@ pub struct Session {
     pub inputs: std::cell::Cell<u64>,
     marks: Arc<Mutex<marks::State>>,
     foreground: Option<prompt::Foreground>,
+    /// The terminal device of an SSH client.
+    #[cfg(unix)]
+    remote_tty: Option<std::fs::File>,
+    login: Option<login::Login>,
 }
 
 fn cursor_shape(cursor: Cursor) -> CursorShape {
@@ -296,6 +301,11 @@ impl Session {
                 pid: pty.child().id() as i32,
             })
         };
+        #[cfg(unix)]
+        let remote_tty = remote
+            .then(|| pty.file().try_clone())
+            .transpose()
+            .map_err(failed)?;
         let pty = marks::Tapped::new(pty, marks.clone(), log);
         let io = EventLoop::new(grid.clone(), listener, pty, true, false).map_err(|e| {
             UiError::new(
@@ -329,6 +339,9 @@ impl Session {
             inputs: Default::default(),
             marks,
             foreground,
+            #[cfg(unix)]
+            remote_tty,
+            login: None,
         })
     }
 
@@ -359,6 +372,7 @@ impl Session {
                 _ => (),
             }
         }
+        self.answer_login();
         if self.exited() && self.status.is_none() {
             self.status = Some(End::Exit(self.code.get().copied().unwrap_or(Some(0))));
         }

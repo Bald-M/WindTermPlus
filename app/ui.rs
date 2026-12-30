@@ -89,6 +89,7 @@ enum Dialog {
         error: String,
     },
     Filer(Box<files::Form>),
+    Login(Box<dialogs::LoginForm>),
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
     CloseTabs(Vec<u64>),
@@ -364,11 +365,35 @@ impl TerminalApp {
     }
 
     fn open(&mut self, ctx: &Context, target: Target, axis: Option<Axis>) {
+        self.open_with(ctx, target, axis, None);
+    }
+
+    fn open_with(
+        &mut self,
+        ctx: &Context,
+        target: Target,
+        axis: Option<Axis>,
+        password: Option<String>,
+    ) {
         let url = target.url();
         self.recent.retain(|other| other.url() != url);
-        self.desk.open(target, &self.cfg, ctx, axis);
+        self.desk
+            .insert(target, &self.cfg, ctx, axis, Group::Main, password);
         self.reveal_active();
         self.find = None;
+    }
+
+    /// Save a new session and open it. The password is not part of the session.
+    fn connect_new(&mut self, ctx: &Context, server: Server, password: Option<String>) {
+        if !self.cfg.servers.contains(&server) {
+            let mut cfg = self.cfg.clone();
+            cfg.servers.push(server.clone());
+            // Connect even if the settings cannot be written.
+            if let Err(e) = self.save(ctx, cfg) {
+                self.notify(e);
+            }
+        }
+        self.open_with(ctx, Target::Remote(server.protocol, server), None, password);
     }
 
     fn close(&mut self, ctx: &Context, id: u64, whole: bool) {

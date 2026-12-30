@@ -296,32 +296,121 @@ fn default_session_sheet_saves_only_reusable_options_and_preserves_the_draft() {
     assert_eq!(app.desk.panes.len(), 1);
 }
 
-#[test]
-fn connecting_saves_a_new_session_once() {
-    let temp = tempfile::tempdir().unwrap();
-    let (ctx, mut app) = desk_in(
-        "/bin/cat",
-        &[],
-        temp.path().into(),
-        crate::Language::English,
-    );
-    let path = temp.path().join("settings.json");
-    app.path = Some(path.clone());
-    let connect = |app: &mut TerminalApp| {
-        app.run(&ctx, Command::Connect);
-        let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
-            panic!("expected a new session");
-        };
-        draft.host = "host.invalid".into();
-        draft.name = "pi".into();
-        for _ in 0..3 {
-            window_frame(&ctx, app, vec![]);
-        }
-        click_label(&ctx, app, "Connect");
-        assert!(app.dialog.is_none());
+/// Fills in the New Session window and presses Connect.
+fn connect_to(ctx: &Context, app: &mut TerminalApp, user: &str, identity: &str) {
+    app.run(ctx, Command::Connect);
+    let Some(Dialog::Server { draft, .. }) = &mut app.dialog else {
+        panic!("expected a new session");
     };
+    draft.host = "host.invalid".into();
+    draft.name = "pi".into();
+    draft.user = user.into();
+    draft.identity = identity.into();
+    click_label(ctx, app, "Connect");
+    for _ in 0..3 {
+        window_frame(ctx, app, vec![]);
+    }
+}
+
+fn login_desk(dir: &std::path::Path) -> (Context, TerminalApp) {
+    let (ctx, mut app) = desk_in("/bin/cat", &[], dir.into(), crate::Language::English);
+    app.path = Some(dir.join("settings.json"));
+    (ctx, app)
+}
+
+#[test]
+fn connecting_asks_for_the_missing_user_name_and_password() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = login_desk(temp.path());
+    connect_to(&ctx, &mut app, "", "");
+    assert!(matches!(app.dialog, Some(Dialog::Login(_))));
+    assert_eq!(app.desk.tabs.len(), 1);
+    assert!(app.cfg.servers.is_empty());
+
+    // The user name is required, and nothing opens without it.
+    window_frame(&ctx, &mut app, vec![enter()]);
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "Enter a user name.").is_some());
+    assert_eq!(app.desk.tabs.len(), 1);
+
+    click_label(&ctx, &mut app, "Cancel");
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Server { draft, .. }) if draft.host == "host.invalid")
+    );
+    click_label(&ctx, &mut app, "Connect");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("alice".into())]);
+    let tab = Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // Past the two radio buttons.
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![tab.clone()]);
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text("sample-secret".into())]);
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "sample-secret").is_none());
+    assert!(label_rect(&page, &"•".repeat(13)).is_some());
+    window_frame(&ctx, &mut app, vec![enter()]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.desk.tabs.len(), 2);
+    assert_eq!(app.cfg.servers.len(), 1);
+    assert_eq!(app.cfg.servers[0].user, "alice");
+    let saved = std::fs::read_to_string(app.path.as_ref().unwrap()).unwrap();
+    assert!(saved.contains("alice") && !saved.contains("sample-secret"));
+}
+
+#[test]
+fn a_known_user_only_chooses_a_password_or_a_private_key() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = login_desk(temp.path());
+    connect_to(&ctx, &mut app, "alice", "");
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "User name").is_none());
+    click_label(&ctx, &mut app, "Private key");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![enter()]);
+    let page = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&page, "Choose a private key file.").is_some());
+    assert_eq!(app.desk.tabs.len(), 1);
+
+    let key = temp.path().join("key");
+    std::fs::write(&key, "example").unwrap();
+    let key = key.to_str().unwrap();
+    click_label(&ctx, &mut app, "Private key");
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_frame(&ctx, &mut app, vec![Event::Text(key.into())]);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    window_frame(&ctx, &mut app, vec![]);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.cfg.servers[0].identity, key);
+    assert_eq!(app.desk.tabs.len(), 2);
+}
+
+#[test]
+fn connecting_saves_a_complete_session_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = login_desk(temp.path());
+    let path = app.path.clone().unwrap();
+    let key = temp.path().join("key");
+    std::fs::write(&key, "example").unwrap();
+    let key = key.to_str().unwrap();
+    // Nothing is missing, so there is nothing to ask.
     for tabs in [2, 3] {
-        connect(&mut app);
+        connect_to(&ctx, &mut app, "alice", key);
+        assert!(app.dialog.is_none());
         assert_eq!(app.desk.tabs.len(), tabs);
         assert_eq!(app.cfg.servers.len(), 1);
         assert_eq!(app.cfg.servers[0].name, "pi");
@@ -331,7 +420,7 @@ fn connecting_saves_a_new_session_once() {
     // A settings file that cannot be updated must not block the connection.
     std::fs::write(&path, "broken").unwrap();
     app.cfg.servers.clear();
-    connect(&mut app);
+    connect_to(&ctx, &mut app, "alice", key);
     assert_eq!(app.desk.tabs.len(), 4);
     assert!(app.cfg.servers.is_empty());
     assert!(app.notice.is_some());

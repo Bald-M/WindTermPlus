@@ -1,7 +1,7 @@
 use crate::{
     connection::{Shell, Target, expand_home},
     layout::{Axis, Node},
-    session::{Session, log::Writers, size},
+    session::{Session, log::Writers, login::Login, size},
     settings::{NextTab, Settings},
 };
 use eframe::egui;
@@ -30,8 +30,15 @@ impl Pane {
         ctx: &egui::Context,
         integration: Option<&Path>,
         writers: &mut Writers,
+        password: Option<String>,
     ) -> Self {
         let session = target.launch().and_then(|mut cmd| {
+            let login = match (&target, password) {
+                (Target::Remote(_, server), Some(password)) => {
+                    Some(Login::prepare(&mut cmd, server, password, ctx))
+                }
+                _ => None,
+            };
             if let Some(dir) = integration
                 && cfg.ai.enabled
                 && cfg.ai.shell_integration
@@ -39,7 +46,12 @@ impl Pane {
             {
                 crate::session::integration::prepare(&mut cmd, dir);
             }
-            Session::spawn_named(cmd, size(96, 28), cfg, ctx, &target.name(), writers)
+            let mut session =
+                Session::spawn_named(cmd, size(96, 28), cfg, ctx, &target.name(), writers)?;
+            if let Some(login) = login {
+                session.set_login(login);
+            }
+            Ok(session)
         });
         Self {
             target,
@@ -156,6 +168,19 @@ impl Workspace {
         axis: Option<Axis>,
         group: Group,
     ) -> u64 {
+        self.insert(target, cfg, ctx, axis, group, None)
+    }
+
+    /// `password` answers the first password prompt of the SSH client.
+    pub fn insert(
+        &mut self,
+        target: Target,
+        cfg: &Settings,
+        ctx: &egui::Context,
+        axis: Option<Axis>,
+        group: Group,
+        password: Option<String>,
+    ) -> u64 {
         self.sequence += 1;
         let id = self.sequence;
         let mut pane = Pane::new(
@@ -164,6 +189,7 @@ impl Workspace {
             ctx,
             self.integration.as_deref(),
             &mut self.log_writers,
+            password,
         );
         // A split starts a tab group of its own, whose names start afresh.
         if axis.is_none() {

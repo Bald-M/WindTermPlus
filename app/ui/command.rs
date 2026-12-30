@@ -457,6 +457,7 @@ impl TerminalApp {
                         ctx,
                         self.desk.integration.as_deref(),
                         &mut self.desk.log_writers,
+                        None,
                     );
                     pane.copy = copy;
                     pane.plain = plain;
