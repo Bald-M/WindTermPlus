@@ -1,7 +1,7 @@
 use super::{
     context::{Environment, Shared, Step, completions, steps},
     credentials::{Memory, Secret, Vault},
-    history::{keep, read, search},
+    history::{complete_word, keep, read, search},
     mock::{Answer, Mock, content},
     prediction::{Edit, Predictor},
     provider::{Endpoint, connect, is_loopback, normalize},
@@ -454,6 +454,41 @@ fn history_files_and_search_order() {
     let all = || session.into_iter().chain(shared);
     assert_eq!(search("git sta", all()), ["git stash pop", "git status"]);
     assert!(search("", all()).is_empty() && search("ls", all()).is_empty());
+}
+
+#[test]
+fn the_last_argument_completes_from_names_in_the_output() {
+    let output = "\
+[root@host ~]# rm -rf aab
+-rw-r--r-- 1 root root    0 Dec 30 19:38 aabc
+-rw-r--r-- 1 root root    0 Dec 30 19:38 aadc
+src/main.rs:12: 中文名.txt, run.sh*";
+    let find = |line: &str| complete_word(line, output, |_| true);
+    assert_eq!(find("cat aab"), ["cat aabc"]);
+    assert_eq!(find("cat aa"), ["cat aadc", "cat aabc", "cat aab"]);
+    assert_eq!(find("ls | wc src/m"), ["ls | wc src/main.rs"]);
+    assert_eq!(find("cat 中文"), ["cat 中文名.txt"]);
+    assert_eq!(find("sh run"), ["sh run.sh"]);
+    // Too short, a command name, an option, or quoting that is not understood.
+    for line in [
+        "cat a",
+        "cat aabc",
+        "cat ",
+        "aa",
+        "ls | aa",
+        "ls;aa",
+        "x && aa",
+        " cat aa",
+        "ls -rw",
+        "cat 'x aa",
+        "cat x\\ aa",
+    ] {
+        assert!(find(line).is_empty(), "{line}");
+    }
+    assert_eq!(
+        complete_word("cat aa", output, |name| name == "aabc"),
+        ["cat aabc"]
+    );
 }
 
 #[test]
