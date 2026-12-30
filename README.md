@@ -28,14 +28,12 @@ An independent desktop terminal written in Rust, inspired by [WindTerm](https://
 
 ## Highlights
 
-| Feature | What you can do |
-| --- | --- |
-| **Ask for a command** | Describe the task in plain language. Review the suggestion, then insert or run it. |
-| **Fix typos as you type** | A wavy underline marks a mistyped command. Click once to correct it. |
-| **Work on remote hosts** | Browse files and watch CPU, memory, and network traffic over the SSH connection you already have. |
-| **Share a terminal with Codex or Claude Code** | Grant access per session and approve every command. |
-| **Arrange your workspace** | Use tabs, split panes, foldable output, a command outline, and a bottom shell. |
-| **Make it yours** | Choose light or dark, five terminal fonts, 320 session icons, and custom shortcuts. The interface is available in English and Simplified Chinese. |
+- **[Ask for a command](#ai-assistant).** Describe the task, check the suggestion, then insert or run it. Mistyped commands get a one-click fix.
+- **[Work on remote hosts](#ssh-sftp-and-server-resources).** Browse and edit files, and watch CPU, memory, and network traffic over the SSH connection you already have.
+- **[Bring Codex or Claude Code](#codex-and-claude-code).** Share a terminal with an external client, one session at a time. Every command waits for your approval.
+- **[Arrange your workspace](#terminal-workspace).** Use tabs, split panes, foldable output, a command outline, and a bottom shell. Choose light or dark, five terminal fonts, 320 session icons, and your own shortcuts.
+
+The interface is available in English and Simplified Chinese.
 
 ## Quick start
 
@@ -46,6 +44,9 @@ cargo run --locked --release
 ```
 
 Type in the bottom shell, or double-click a shell under **Shell sessions** to open it in the main area. Press <kbd>⌘N</kbd> on macOS or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> on Windows and Linux to add an SSH host. The terminal and history suggestions work without an AI account.
+
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -58,6 +59,8 @@ Type in the bottom shell, or double-click a shell under **Shell sessions** to op
 | Find text | <kbd>⌘F</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> |
 | Shortcuts | <kbd>⌘/</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>/</kbd> |
 | Settings | <kbd>⌘,</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>,</kbd> |
+
+</details>
 
 <details>
 <summary><b>Build an app or installer</b></summary>
@@ -126,16 +129,21 @@ Spelling checks run locally in integrated zsh and Bash sessions. Grey prediction
 
 ### What the model receives
 
-| Feature | Behavior |
-| --- | --- |
-| History suggestions | Matching runs locally without a model or API key. Local shells and SSH targets have separate histories. Only local sessions use the shell’s history file. If history has no match, the last argument completes from names in recent terminal output. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. |
-| Command generation | By default, the configured service receives your request, OS, shell name, and session type (local or SSH). |
-| Optional context | **Share terminal context** adds the working directory and exit status when available. With shell integration, it can also include the current input and up to 10 recent commands. Attach up to 40 lines of output separately for each request. |
-| AI command review | Off by default. When enabled, a pause in typing sends the current command line, OS, shell name, and session type. |
-| Remote file editor | <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> on Linux) sends your request, the file name, the selected lines, and nearby code, then shows the difference before you apply it. Grey code suggestions are off by default. When enabled, a pause in typing sends the file name and the code around the cursor. |
-| Live model suggestions | Local and cloud predictions are off by default and require shell integration. WindTermPlus checks history first, then the local model if enabled. If neither returns a match and cloud prediction is on, it sends the current command line to the configured service. |
+History suggestions stay on your computer and need no model or API key. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. Local shells and SSH targets keep separate histories. When history has no match, the last argument completes from names in recent terminal output.
 
-Requests go directly to your chosen endpoint. WindTermPlus stores API keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service. Redaction can miss sensitive text. Review output before attaching it. [AI settings and shell integration (中文)](docs/terminal.md#ai-助手)
+The features below send data to the service you configured.
+
+| Feature | Default | What is sent |
+| --- | --- | --- |
+| Command generation | When you ask | Your request, OS, shell name, and session type (local or SSH) |
+| **Share terminal context** | Off | Adds to command generation and prediction the working directory and exit status when available. With shell integration, also the current input and up to 10 recent commands |
+| Attached output | Chosen per request | Up to 40 lines of terminal output |
+| AI command review | Off | The current command line, OS, shell name, and session type, after a pause in typing |
+| Live command prediction | Off | The current command line, OS, shell name, and session type, if history has no match. Requires shell integration. The local model is tried before the cloud |
+| AI edit in a remote file | When you ask | Your request, the file name, the selected lines, and nearby code |
+| Code suggestions in a remote file | Off | The file name and the code around the cursor, after a pause in typing |
+
+Requests go directly to your chosen endpoint. WindTermPlus stores API keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service. Lines that look like credentials are hidden before sending, but redaction can miss sensitive text. Review output before attaching it. [AI settings and shell integration (中文)](docs/terminal.md#ai-助手)
 
 ## SSH, SFTP, and server resources
 
@@ -143,8 +151,27 @@ Requests go directly to your chosen endpoint. WindTermPlus stores API keys in ma
 
 - **Connect with system OpenSSH.** Save hosts in groups and use your existing keys, agent, and jump hosts.
 - **Watch the server.** Click **Resources** below an SSH pane to see CPU, memory, processes, and network traffic. It needs no agent on the server. Available on macOS and Linux for supported Linux hosts.
-- **Manage remote files.** With SFTP enabled on macOS and Linux, **Filer** lists remote directories over the connection you already authenticated. Double-click a text file to edit it, or press the space bar to preview it. Right-click to upload a file, download a directory, rename, move, or change permissions.
+- **Manage remote files.** With SFTP enabled on macOS and Linux, **Filer** lists remote directories over the connection you already authenticated. Right-click to upload a file, download a directory, rename, move, or change permissions.
 - **Transfer files in SFTP.** Open a separate SFTP session to the same host from the terminal’s right-click menu.
+
+### Edit remote files
+
+On macOS and Linux, double-click a text file in **Filer** to edit it, or press the space bar to preview it. The editor adds line numbers and syntax colors.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/edit-request.png" width="100%" alt="The remote file editor with three selected lines of Python and the request Add a timeout and log failures"><br>
+      <b>Describe the change</b><br>
+      Select lines and press <kbd>⌘K</kbd>, or <kbd>Ctrl</kbd> <kbd>K</kbd> on Linux. This uses the model from your AI settings.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/edit-review.png" width="100%" alt="The suggested change shown as one removed line and six added lines, with Discard and Apply buttons"><br>
+      <b>Review the difference</b><br>
+      Apply or discard the result. The file on the server changes only when you save.
+    </td>
+  </tr>
+</table>
 
 [SSH and SFTP (中文)](docs/terminal.md#ssh-和-sftp) · [Remote file actions (中文)](docs/terminal.md#远程文件管理器) · [Server resources (中文)](docs/terminal.md#ssh-服务器资源)
 
@@ -152,10 +179,20 @@ Requests go directly to your chosen endpoint. WindTermPlus stores API keys in ma
 
 The **Model Context Protocol (MCP)** connector lets an external client inspect an open local or SSH terminal. MCP is off by default. It works without a model configured in WindTermPlus.
 
-<p align="center">
-  <img src="docs/images/mcp-access.png" width="400" alt="Confirm each run selected for one zsh session">
-  <img src="docs/images/mcp-approval.png" width="400" alt="A local MCP test client requests the last three checkout entries, with Deny and Run Once buttons">
-</p>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/mcp-access.png" width="100%" alt="Confirm each run selected for one zsh session"><br>
+      <b>Choose access per session</b><br>
+      New connections start with no access.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/mcp-approval.png" width="100%" alt="A local MCP test client requests the last three checkout entries, with Deny and Run Once buttons"><br>
+      <b>Approve each command</b><br>
+      Check the target and the full command first.
+    </td>
+  </tr>
+</table>
 
 | Access | What the client can do |
 | --- | --- |
@@ -182,27 +219,27 @@ The **Model Context Protocol (MCP)** connector lets an external client inspect a
       Pick from 320 icons, search by name, save favorites, or import a PNG or SVG.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/remote-files.png" width="100%" alt="Right-click menu for a remote file in Filer"><br>
-      <b>Manage remote files in place</b><br>
-      Upload, download, rename, and edit permissions over the current SSH connection.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/images/command-history.png" width="100%" alt="Command bar with a three-line draft and the history list"><br>
+      <img src="docs/images/command-history.png" width="100%" alt="Command bar with a multi-line draft and the history list"><br>
       <b>Edit first, then run</b><br>
       Write multi-line commands in the bottom bar. Each pane keeps its own draft.
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img src="docs/images/shortcuts.png" width="100%" alt="Keyboard Shortcuts page in Preferences"><br>
       <b>Choose your own shortcuts</b><br>
       Search, reassign, disable, import, or export them from one page.
     </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/themes.png" width="100%" alt="The same workspace, half in the dark theme and half in the light theme"><br>
+      <b>Work in light or dark</b><br>
+      Switch themes and terminal fonts under <b>Preferences</b>.
+    </td>
   </tr>
 </table>
 
 - **Tabs and split panes.** Drag dividers, search scrollback, fold command output, and jump to earlier commands from **Outline**.
-- **Appearance.** Switch themes and terminal fonts under **Preferences**. To use Chinese, choose **Preferences → Appearance → Language → 简体中文 → Apply**.
+- **Language.** English is the default. To use Chinese, choose **Preferences → Appearance → Language → 简体中文 → Apply**.
 - **History and logs.** WindTermPlus keeps its command history in memory by default and leaves session logging off. Your shell manages its own history separately. Saved history, session logs, and SSH startup commands can contain sensitive plain text.
 
 *Screenshots use temporary settings, sample data, a disposable Linux container, and scripted AI replies. In the AI animation, zsh reads 296 sample log entries.*
@@ -214,6 +251,7 @@ Thank you to **kingToolbox** and the contributors to [WindTerm](https://github.c
 | Status | Features |
 | --- | --- |
 | Available | Local shells, SSH, SFTP, tabs and split panes, AI assistant, MCP |
+| Available on macOS and Linux | Remote file management and editing, server resources |
 | Settings preview only | Telnet, raw TCP, serial |
 | Not implemented yet | Script triggers, built-in editing of local files, tmux control mode, importing the original session library |
 

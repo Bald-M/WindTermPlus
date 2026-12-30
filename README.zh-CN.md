@@ -28,14 +28,12 @@
 
 ## 功能一览
 
-| 功能 | 可以做什么 |
-| --- | --- |
-| **用一句话生成命令** | 用自然语言描述任务，核对建议后再插入或执行。 |
-| **边输入边纠错** | 拼错的命令下方出现波浪线，点一下即可修正。 |
-| **直接操作远程主机** | 复用已登录的 SSH 连接浏览文件，查看 CPU、内存和网络流量。 |
-| **与 Codex、Claude Code 共享终端** | 按会话授权，每条命令都由你批准。 |
-| **自由安排工作区** | 多标签、分屏、输出折叠、历史命令定位和底部 Shell。 |
-| **按习惯定制** | 深浅主题、5 款终端字体、320 个会话图标和自定义快捷键，界面支持简体中文和英文。 |
+- **[用一句话生成命令](#ai-助手)**。描述任务，核对建议后再插入或执行。拼错的命令点一下即可修正。
+- **[直接操作远程主机](#sshsftp-与服务器资源)**。复用已登录的 SSH 连接，浏览和编辑文件，查看 CPU、内存和网络流量。
+- **[接入 Codex 或 Claude Code](#codex-和-claude-code)**。按会话授权外部客户端使用终端，每条命令都由你批准。
+- **[自由安排工作区](#终端工作区)**。支持多标签、分屏、输出折叠、历史命令定位和底部 Shell，还有深浅主题、5 款终端字体、320 个会话图标和自定义快捷键。
+
+界面支持简体中文和英文。
 
 ## 快速开始
 
@@ -46,6 +44,9 @@ cargo run --locked --release
 ```
 
 启动后可直接在底部 Shell 输入命令，也可以在右侧「Shell 会话」中双击 Shell 名称，在主区打开终端。按 <kbd>⌘N</kbd>（macOS）或 <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd>（Windows 和 Linux）添加 SSH 主机。使用终端和历史补全无需 AI 账号。
+
+<details>
+<summary><b>常用快捷键</b></summary>
 
 | 操作 | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -58,6 +59,8 @@ cargo run --locked --release
 | 回滚搜索 | <kbd>⌘F</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> |
 | 键盘快捷键 | <kbd>⌘/</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>/</kbd> |
 | 偏好设置 | <kbd>⌘,</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>,</kbd> |
+
+</details>
 
 <details>
 <summary><b>构建应用或安装包</b></summary>
@@ -126,16 +129,21 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
 
 ### 模型会收到哪些内容
 
-| 功能 | 工作方式 |
-| --- | --- |
-| 历史补全 | 在本机匹配，无需模型或 API Key。本地和 SSH 会话分别匹配各自的历史。只有本地会话会用到 Shell 历史文件。历史没有匹配时，用终端近期输出中的名称补全最后一个参数。按 `Tab` 或 `→` 采纳灰字建议，按 `Esc` 取消。 |
-| 生成命令 | 默认向配置的服务发送你的需求、操作系统、Shell 名称及会话类型（本地或 SSH）。 |
-| 可选上下文 | 勾选 **允许使用终端上下文** 后，可附带工作目录和退出状态。有 Shell 集成时还可附带当前输入和最近 10 条命令。每次提问可单独选择附带最多 40 行终端输出。 |
-| AI 语义纠错 | 默认关闭。启用后，输入停顿时会发送当前命令行、操作系统、Shell 名称和会话类型。 |
-| 远程文件编辑 | 按 <kbd>⌘K</kbd>（Linux 为 <kbd>Ctrl</kbd> <kbd>K</kbd>）发送要求、文件名、选中的行及附近代码，核对差异后再应用。灰字代码预测默认关闭，启用后停顿时会发送文件名和光标附近的代码。 |
-| 模型实时预测 | 本地和云端预测默认都关闭，均需 Shell 集成。历史中没有匹配项时，可先尝试已启用的本机模型。若仍无建议，启用云端预测后，所选服务会收到当前命令行。 |
+历史补全只在本机进行，无需模型或 API Key。按 `Tab` 或 `→` 采纳灰字建议，按 `Esc` 取消。本地和 SSH 会话分别匹配各自的历史。历史没有匹配时，用终端近期输出中的名称补全最后一个参数。
 
-请求由本机直接发往所选服务。API Key 保存在 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service 中。自动脱敏可能遗漏敏感信息，附带输出前请先检查。[AI 设置与 Shell 集成](docs/terminal.md#ai-助手)
+下列功能会向你配置的服务发送数据。
+
+| 功能 | 默认状态 | 发送内容 |
+| --- | --- | --- |
+| 生成命令 | 提问时发送 | 你的需求、操作系统、Shell 名称和会话类型（本地或 SSH） |
+| **允许使用终端上下文** | 关闭 | 生成和预测命令时，附带可用的工作目录和退出状态。有 Shell 集成时，还包括当前输入和最近 10 条命令 |
+| 附带终端输出 | 每次提问单独选择 | 最多 40 行终端输出 |
+| AI 语义纠错 | 关闭 | 输入停顿后，发送当前命令行、操作系统、Shell 名称和会话类型 |
+| 命令实时预测 | 关闭 | 历史没有匹配时，发送当前命令行、操作系统、Shell 名称和会话类型。需要 Shell 集成，先尝试本机模型，再尝试云端 |
+| 用 AI 编辑远程文件 | 提交时发送 | 你的要求、文件名、选中的行和附近代码 |
+| 远程文件代码预测 | 关闭 | 输入停顿后，发送文件名和光标附近的代码 |
+
+请求由本机直接发往所选服务。API Key 保存在 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service 中。疑似含凭据的行会在发送前隐去，但自动脱敏可能遗漏敏感信息，附带输出前请先检查。[AI 设置与 Shell 集成](docs/terminal.md#ai-助手)
 
 ## SSH、SFTP 与服务器资源
 
@@ -143,8 +151,27 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
 
 - **通过系统 OpenSSH 连接**。分组保存主机，沿用现有的密钥、代理和跳板机。
 - **查看服务器状态**。点击 SSH 窗格底部的 **服务器资源**，查看 CPU、内存、进程和网络流量，服务器上无需安装代理程序。可在 macOS 和 Linux 上监控受支持的 Linux 主机。
-- **管理远程文件**。在 macOS 和 Linux 上启用 SFTP 后，「文件管理器」会复用已登录的连接列出远程目录。双击文本文件可直接编辑，按空格预览。右键可上传文件、下载目录、重命名、移动或修改权限。
+- **管理远程文件**。在 macOS 和 Linux 上启用 SFTP 后，「文件管理器」会复用已登录的连接列出远程目录。右键可上传文件、下载目录、重命名、移动或修改权限。
 - **通过 SFTP 传输**。在终端右键菜单中，可为同一主机另开 SFTP 会话。
+
+### 编辑远程文件
+
+在 macOS 和 Linux 上，双击「文件管理器」中的文本文件即可编辑，按空格预览。编辑窗口显示行号和语法高亮。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/edit-request.zh-CN.png" width="100%" alt="远程文件编辑窗口中选中三行 Python 代码，并输入要求：加上超时，失败时记录日志"><br>
+      <b>说出要改什么</b><br>
+      选中代码后按 <kbd>⌘K</kbd>，Linux 为 <kbd>Ctrl</kbd> <kbd>K</kbd>。使用 AI 设置中的模型。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/edit-review.zh-CN.png" width="100%" alt="建议的修改显示为删除一行、新增六行，可放弃或应用"><br>
+      <b>核对差异再应用</b><br>
+      可应用或放弃结果。保存后才会修改服务器上的文件。
+    </td>
+  </tr>
+</table>
 
 [SSH 和 SFTP](docs/terminal.md#ssh-和-sftp) · [远程文件操作](docs/terminal.md#远程文件管理器) · [服务器资源](docs/terminal.md#ssh-服务器资源)
 
@@ -152,10 +179,20 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
 
 通过 **模型上下文协议（MCP）**，外部客户端可以访问已打开的本地或 SSH 终端。MCP 默认关闭，可独立于内置 AI 助手使用，无需在 WindTermPlus 中配置模型。
 
-<p align="center">
-  <img src="docs/images/mcp-access.zh-CN.png" width="400" alt="为指定的 zsh 会话选择逐次确认执行">
-  <img src="docs/images/mcp-approval.zh-CN.png" width="400" alt="本机 MCP 测试客户端申请查看最近三条结账请求，可拒绝或执行一次">
-</p>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/mcp-access.zh-CN.png" width="100%" alt="为指定的 zsh 会话选择逐次确认执行"><br>
+      <b>按会话授权</b><br>
+      新连接默认没有任何权限。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/mcp-approval.zh-CN.png" width="100%" alt="本机 MCP 测试客户端申请查看最近三条结账请求，可拒绝或执行一次"><br>
+      <b>逐条批准命令</b><br>
+      先核对目标终端和完整命令。
+    </td>
+  </tr>
+</table>
 
 | 权限 | 客户端可以做什么 |
 | --- | --- |
@@ -182,27 +219,27 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
       320 个图标可搜索和收藏，也能导入 PNG 或 SVG。
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/remote-files.zh-CN.png" width="100%" alt="文件管理器中远程文件的右键菜单"><br>
-      <b>就地管理远程文件</b><br>
-      通过当前 SSH 连接上传、下载、重命名和修改权限。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/images/command-history.zh-CN.png" width="100%" alt="命令栏中的三行草稿和历史列表"><br>
+      <img src="docs/images/command-history.zh-CN.png" width="100%" alt="命令栏中的多行草稿和历史列表"><br>
       <b>先编辑，再执行</b><br>
       在底部命令栏编写多行命令，每个窗格保留独立草稿。
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img src="docs/images/shortcuts.zh-CN.png" width="100%" alt="偏好设置中的键盘快捷键页面"><br>
       <b>快捷键由你决定</b><br>
       在同一页搜索、修改、取消、导入或导出快捷键。
     </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/themes.zh-CN.png" width="100%" alt="同一个工作区，一半为深色主题，一半为浅色主题"><br>
+      <b>深色浅色随你选</b><br>
+      在 <b>偏好设置</b> 中切换主题和终端字体。
+    </td>
   </tr>
 </table>
 
 - **多标签和分屏**。拖动分隔线调整布局，搜索回滚内容，折叠命令输出，或从「历史命令」跳回之前执行的位置。
-- **外观和语言**。在偏好设置中切换主题和终端字体。界面默认使用英文，选择 **Preferences → Appearance → Language → 简体中文 → Apply** 即可切换中文。
+- **语言**。界面默认使用英文，选择 **Preferences → Appearance → Language → 简体中文 → Apply** 即可切换中文。
 - **历史与日志**。WindTermPlus 默认只在内存中保留命令历史，会话日志默认关闭。各个 Shell 仍会自行管理历史记录。保存的历史、会话日志和 SSH 启动命令可能含有明文敏感信息。
 
 *截图使用临时配置、示例数据、一次性 Linux 容器和预设的 AI 回复。AI 动图中，zsh 实际读取了 296 条示例访问记录。*
@@ -214,6 +251,7 @@ awk '$9 == 500 {print $7}' access.log | sort | uniq -c
 | 状态 | 功能 |
 | --- | --- |
 | 可用 | 本地 Shell、SSH、SFTP、多标签和分屏、AI 助手、MCP |
+| 可用于 macOS 和 Linux | 远程文件管理与编辑、服务器资源 |
 | 仅可预览设置页 | Telnet、裸 TCP、串口 |
 | 尚未实现 | 脚本触发器、用内置编辑器编辑本地文件、tmux 控制模式、原版会话库导入 |
 
