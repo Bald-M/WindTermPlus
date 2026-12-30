@@ -156,7 +156,7 @@ impl Settings {
         with_write_lock(path, unsaved_settings, || {
             let bytes =
                 serde_json::to_vec_pretty(self).map_err(|e| unsaved_settings().with_detail(e))?;
-            save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))
+            save_linked(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))
         })
         .map_err(|e| e.text(lang))
     }
@@ -226,7 +226,7 @@ impl Settings {
                 next.ai.next_key = merged.ai.next_key;
                 next.ai.previous_key = merged.ai.previous_key;
             }
-            save_private(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))?;
+            save_linked(path, &bytes).map_err(|e| unsaved_settings().with_detail(e))?;
             Ok(next)
         })
     }
@@ -343,6 +343,14 @@ pub(crate) fn with_write_lock<T>(
     #[cfg(unix)]
     let _ = rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock);
     result
+}
+
+/// Settings can be a link into a dotfiles repository. Replace its target, not the link.
+fn save_linked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match path.canonicalize() {
+        Ok(target) => save_private(&target, bytes),
+        Err(_) => save_private(path, bytes),
+    }
 }
 
 pub(crate) fn save_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -647,5 +655,24 @@ mod profile_tests {
         let stored: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(stored["servers"][0]["protocol"], "Sftp");
         assert_eq!(stored["servers"][1]["protocol"], "Ssh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_keeps_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, target) = (
+            tmp.path().join("settings.json"),
+            tmp.path().join("real.json"),
+        );
+        Settings::default().save(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let next = Settings {
+            private_commands: true,
+            ..Default::default()
+        };
+        next.save_changes(&path, &Settings::default()).unwrap();
+        assert!(path.is_symlink());
+        assert!(Settings::read(&target).unwrap().private_commands);
     }
 }
