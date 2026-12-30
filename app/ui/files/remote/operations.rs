@@ -169,6 +169,7 @@ impl<W: Write, R: Read> Client<W, R> {
             return Err(INVALID.into());
         }
         if let Some(local) = local {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -247,6 +248,7 @@ impl<W: Write, R: Read> Client<W, R> {
         }
         // Stage the entire result privately, including partial directory
         // trees. A failed transfer never leaves a truncated destination.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));

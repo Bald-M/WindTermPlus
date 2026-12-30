@@ -58,6 +58,14 @@ jobs:
       - name: Install the shells and editor used by the tests
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends vim zsh
+      # The runner image leaves some completion directories writable by others,
+      # so zsh would stop at a compinit security question in every session.
+      - name: Secure the zsh completion directories
+        if: runner.os == 'Linux'
+        run: |
+          audit='autoload -Uz compaudit; compaudit 2>/dev/null || true'
+          zsh -fc "$audit" | tee /dev/stderr | xargs -r sudo chmod go-w
+          test -z "$(zsh -fc "$audit")"
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
