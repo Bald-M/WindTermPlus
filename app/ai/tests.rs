@@ -638,6 +638,7 @@ fn model_predictions_are_debounced_cached_and_cancelled() {
 fn shortcuts_and_settings_are_validated() {
     let default = AiSettings::default();
     default.validate().unwrap();
+    assert!(!default.editor_prediction);
     assert!(!default.cloud_prediction && !default.local_prediction && !default.share_context);
     assert!(!default.configured());
     let mut settings = crate::Settings::default();

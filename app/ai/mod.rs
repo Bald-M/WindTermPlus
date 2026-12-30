@@ -1,5 +1,6 @@
 //! Command generation and prediction. Nothing here touches a PTY: results are
 //! plain suggestions that the interface shows for the user to accept.
+pub(crate) mod code;
 pub(crate) mod context;
 pub(crate) mod correction;
 pub(crate) mod credentials;
@@ -51,6 +52,8 @@ pub struct AiSettings {
     pub local_url: String,
     pub local_model: String,
     pub cloud_prediction: bool,
+    /// Suggest code in the window that edits a remote file.
+    pub editor_prediction: bool,
     pub share_context: bool,
     pub confirm_risky: bool,
     pub shell_integration: bool,
@@ -85,6 +88,7 @@ impl Default for AiSettings {
             local_url: Service::Ollama.base_url().into(),
             local_model: String::new(),
             cloud_prediction: false,
+            editor_prediction: false,
             share_context: false,
             confirm_risky: true,
             shell_integration: true,

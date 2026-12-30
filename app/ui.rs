@@ -946,6 +946,12 @@ impl TerminalApp {
 
     #[cfg(target_os = "macos")]
     fn dispatch_menu(&mut self, ctx: &Context, command: Command) {
+        // The menu also takes Command+K from the file editor.
+        if let Some(Dialog::Document(doc)) = &mut self.dialog
+            && self.cfg.binding(command) == shortcuts::Chord::parse("Cmd+K")
+        {
+            doc.ask = true;
+        }
         if self.dialog.is_some() && command != Command::Quit {
             return;
         }

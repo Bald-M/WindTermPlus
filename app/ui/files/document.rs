@@ -1,8 +1,12 @@
 //! A remote text file in a window. The space bar opens it read-only.
-use super::*;
+use super::{
+    completion::{Completion, byte},
+    rewrite::{Action, Rewrite},
+    *,
+};
 use crate::Language;
 use dialogs::{caption, warning};
-use egui::TextEdit;
+use egui::{TextEdit, text::CCursorRange};
 use std::io;
 
 /// Larger files are shown in part and cannot be edited.
@@ -77,6 +81,12 @@ pub(in crate::ui) struct Document {
     discard: bool,
     done: bool,
     error: String,
+    completion: Completion,
+    rewrite: Option<Rewrite>,
+    /// The native menu took the shortcut that asks the model.
+    pub(in crate::ui) ask: bool,
+    /// An input method is composing text.
+    composing: bool,
 }
 
 impl Document {
@@ -103,7 +113,31 @@ impl Document {
             discard: false,
             done: false,
             error: String::new(),
+            completion: Completion::default(),
+            rewrite: None,
+            ask: false,
+            composing: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn sample(
+        ctx: &Context,
+        path: &str,
+    ) -> (Self, mpsc::Sender<io::Result<Vec<u8>>>) {
+        let files = Files {
+            socket: Some("unused".into()),
+            ..Default::default()
+        };
+        let mut doc = Self::new(ctx, &files, path.into(), true);
+        let (tx, rx) = mpsc::channel();
+        doc.loading = Some(rx);
+        (doc, tx)
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn content(&self) -> (&str, Option<&str>) {
+        (&self.content, self.completion.ghost())
     }
 
     fn editor_id() -> egui::Id {
@@ -213,6 +247,174 @@ impl Document {
         }
     }
 
+    /// Change the text like an edit of the user, so it can be undone.
+    fn replace(&mut self, ctx: &Context, range: std::ops::Range<usize>, text: &str) {
+        let id = Self::editor_id();
+        let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+        let mut undoer = state.undoer();
+        let cursor = state.cursor.char_range().unwrap_or_default();
+        undoer.add_undo(&(cursor, self.content.clone()));
+        state.set_undoer(undoer);
+        self.content.replace_range(range.clone(), text);
+        let end = self.content[..range.start + text.len()].chars().count();
+        let end = CCursorRange::one(egui::text::CCursor::new(end));
+        state.cursor.set_char_range(Some(end));
+        state.store(ctx, id);
+        self.completion
+            .observe(&self.content, Some(end), true, Instant::now());
+        self.done = false;
+        self.confirm = false;
+    }
+
+    /// The selection of the editor in bytes.
+    fn selection(&self, ctx: &Context) -> std::ops::Range<usize> {
+        let state = TextEdit::load_state(ctx, Self::editor_id());
+        let range = state.and_then(|s| s.cursor.char_range());
+        let range = range.unwrap_or_default().as_sorted_char_range();
+        byte(&self.content, range.start)..byte(&self.content, range.end)
+    }
+
+    fn act(&mut self, ctx: &Context, app: &TerminalApp, action: Action) {
+        let Some(rewrite) = &mut self.rewrite else {
+            return;
+        };
+        match action {
+            Action::Submit => return rewrite.submit(ctx, app, &self.path, &self.content),
+            Action::Edit => return rewrite.edit_request(ctx),
+            Action::Apply => {
+                let rewrite = self.rewrite.take().unwrap();
+                if let Some((range, text)) = rewrite.result(&self.content) {
+                    self.replace(ctx, range, &text);
+                }
+            }
+            Action::Close => self.rewrite = None,
+        }
+        ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
+    }
+
+    /// Take the keys of the assistant before the text fields and the window see
+    /// them. Returns whether the text changed.
+    fn keys(&mut self, ctx: &Context, app: &TerminalApp) -> bool {
+        let mut composing = self.composing;
+        let mut typed = false;
+        ctx.input(|i| {
+            for event in &i.events {
+                match event {
+                    Event::Ime(ImeEvent::Preedit(text)) => {
+                        self.composing = !text.is_empty();
+                        composing |= self.composing;
+                    }
+                    Event::Ime(ImeEvent::Commit(_) | ImeEvent::Disabled) => {
+                        self.composing = false;
+                        composing = true;
+                    }
+                    Event::Text(_) | Event::Paste(_) => typed = true,
+                    _ => {}
+                }
+            }
+        });
+        let mut ask = std::mem::take(&mut self.ask);
+        ask |= ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K));
+        if ask && self.saving.is_none() {
+            self.completion.cancel();
+            if self.rewrite.is_none() {
+                let range = rewrite::lines(&self.content, self.selection(ctx));
+                self.rewrite = Some(Rewrite::new(range));
+            }
+            if self.rewrite.as_ref().is_some_and(Rewrite::asking) {
+                ctx.memory_mut(|m| m.request_focus(rewrite::request_id()));
+            }
+            return false;
+        }
+        if composing {
+            return false;
+        }
+        let press = |wanted: Key| {
+            ctx.input_mut(|i| {
+                let at = i.events.iter().position(|e| {
+                    matches!(e, Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                        if *key == wanted && modifiers.is_none())
+                })?;
+                Some(i.events.remove(at))
+            })
+            .is_some()
+        };
+        if let Some(rewrite) = &self.rewrite {
+            let action = if press(Key::Escape) {
+                Action::Close
+            } else if rewrite.ready() && press(Key::Enter) {
+                Action::Apply
+            } else if rewrite.asking()
+                && ctx.memory(|m| m.has_focus(rewrite::request_id()))
+                && press(Key::Enter)
+            {
+                Action::Submit
+            } else {
+                return false;
+            };
+            self.act(ctx, app, action);
+            return action == Action::Apply;
+        }
+        if self.completion.ghost().is_some() {
+            // egui already took the focus away for this key.
+            if press(Key::Escape) {
+                self.completion.cancel();
+                ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
+            } else if !typed
+                && press(Key::Tab)
+                && let Some((at, text)) = self.completion.accept(&self.content)
+            {
+                self.replace(ctx, at..at, &text);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The switch for suggestions and the button that asks for a change.
+    fn assistance(&mut self, ui: &mut Ui, p: Palette, app: &mut TerminalApp) {
+        let lang = app.cfg.language;
+        let mut on = app.cfg.ai.editor_prediction;
+        let hint = lang.pick(
+            "Sends the code around the cursor to the AI service after each pause. Lines that look like credentials are hidden.",
+            "每次停顿后，向 AI 服务发送光标附近的代码。疑似凭据的行会隐去。",
+        );
+        let label = lang.pick("AI suggestions", "AI 预测");
+        if ui.checkbox(&mut on, label).on_hover_text(hint).changed() {
+            let mut cfg = app.cfg.clone();
+            cfg.ai.editor_prediction = on;
+            self.error = app.save(ui.ctx(), cfg).err().unwrap_or_default();
+            self.completion = Completion::default();
+            ui.ctx().memory_mut(|m| m.request_focus(Self::editor_id()));
+        }
+        let keys = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            "Ctrl+K"
+        };
+        let label = format!("{}  {keys}", lang.pick("AI Edit", "AI 编辑"));
+        if ui.button(label).clicked() {
+            self.ask = true;
+        }
+        if on {
+            if !app.cfg.ai.configured() {
+                warning(
+                    ui,
+                    p,
+                    lang.pick("Choose a model in Preferences", "请先在偏好设置中选择模型"),
+                );
+            } else if crate::ai::code::private(&self.path) {
+                caption(
+                    ui,
+                    p,
+                    lang.pick("Off for this file", "此文件可能含密钥，不自动预测"),
+                );
+            } else if let Some(e) = &self.completion.error {
+                warning(ui, p, &e.text(lang));
+            }
+        }
+    }
+
     pub(in crate::ui) fn show(&mut self, ui: &mut Ui, p: Palette, app: &mut TerminalApp) {
         let lang = app.cfg.language;
         self.poll(ui.ctx(), app);
@@ -225,23 +427,40 @@ impl Document {
         );
         let truncated = self.saved.as_ref().is_some_and(|text| text.truncated);
         let edit = self.edit && !truncated;
-        if self.saved.is_some() {
+        let assist = edit && self.saved.is_some() && app.cfg.ai.enabled;
+        let reveal = assist && self.keys(ui.ctx(), app);
+        let predict = assist
+            && app.cfg.ai.editor_prediction
+            && app.cfg.ai.configured()
+            && !crate::ai::code::private(&self.path);
+        if let Some(rewrite) = &mut self.rewrite {
+            rewrite.poll(ui.ctx(), lang, &self.content);
+        } else if predict {
+            self.completion.poll();
+        } else {
+            self.completion.cancel();
+        }
+        let asking = self.rewrite.as_ref().is_none_or(Rewrite::asking);
+        let font = egui::FontId::monospace(12.);
+        let preview = self.rewrite.as_ref();
+        if preview.is_some_and(|r| r.preview(ui, p, size, &font)) {
+        } else if self.saved.is_some() {
             ScrollArea::vertical()
                 .max_height(size.y)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let font = egui::FontId::monospace(12.);
                     let digits = (self.content.matches('\n').count() + 1).to_string().len();
                     let digit = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
                     // At least two digits, so short files keep a steady margin.
                     let gutter = (digits.max(2) as f32 * digit).ceil() + 16.;
                     let mut view = self.content.as_str();
-                    let text = if edit {
+                    let text = if edit && asking {
                         TextEdit::multiline(&mut self.content)
                     } else {
                         TextEdit::multiline(&mut view)
                     };
                     let mut highlight = self.highlight.as_mut();
+                    let room = self.completion.room();
                     let ink = ui.visuals().text_color();
                     let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
                         let text = text.as_str();
@@ -255,7 +474,11 @@ impl Document {
                             ),
                         };
                         job.wrap.max_width = width;
-                        ui.fonts_mut(|f| f.layout_job(job))
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        match room {
+                            Some(room) => room.open(galley),
+                            None => galley,
+                        }
                     };
                     let output = text
                         .id(Self::editor_id())
@@ -271,7 +494,28 @@ impl Document {
                         .min_size(size)
                         .show(ui);
                     indent_guides(ui, p, &output, &font);
-                    line_numbers(ui, p, &output, font);
+                    line_numbers(ui, p, &output, font.clone());
+                    let selection = asking.then(|| self.selection(ui.ctx()));
+                    if let Some(rewrite) = &mut self.rewrite {
+                        if let Some(selection) = selection {
+                            rewrite.range = rewrite::lines(&self.content, selection);
+                        }
+                        mark_lines(ui, p, &output, &self.content, rewrite.range.clone());
+                    } else if predict && !self.composing {
+                        let changed = output.response.changed();
+                        let now = Instant::now();
+                        self.completion
+                            .observe(&self.content, output.cursor_range, changed, now);
+                        if changed && self.completion.ghost().is_some() {
+                            // The rows below were laid out without the room for it.
+                            ui.ctx().request_discard("code suggestion");
+                        }
+                        self.completion.paint(ui, p, &output, &font);
+                    }
+                    if reveal && let Some(range) = output.cursor_range {
+                        let cursor = output.galley.pos_from_cursor(range.primary);
+                        ui.scroll_to_rect(cursor.translate(output.galley_pos.to_vec2()), None);
+                    }
                     if self.highlight.as_ref().is_some_and(|h| h.pending()) {
                         ui.ctx().request_repaint();
                     }
@@ -303,11 +547,22 @@ impl Document {
                 ),
             );
         }
+        if predict && self.rewrite.is_none() && self.saving.is_none() && !self.composing {
+            self.completion
+                .request(ui.ctx(), app, &self.path, &self.content);
+        }
         if self.saved.is_some() {
             warning(ui, p, &self.error);
         }
+        let action = self
+            .rewrite
+            .as_mut()
+            .and_then(|r| r.bar(ui, p, lang, &self.content));
+        if let Some(action) = action {
+            self.act(ui.ctx(), app, action);
+        }
         let dirty = self.dirty();
-        let ready = dirty && self.saving.is_none();
+        let ready = dirty && self.saving.is_none() && asking;
         let mut save = ready && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S));
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -334,6 +589,8 @@ impl Document {
                         caption(ui, p, lang.pick("Saving...", "正在保存…"));
                     } else if self.done && !dirty {
                         caption(ui, p, lang.pick("Saved", "已保存"));
+                    } else if assist && self.rewrite.is_none() {
+                        self.assistance(ui, p, app);
                     }
                 });
             });
@@ -360,6 +617,30 @@ impl Document {
             ui.close();
         }
     }
+}
+
+/// A tint over the lines that the model is asked to change.
+fn mark_lines(
+    ui: &Ui,
+    p: Palette,
+    output: &egui::text_edit::TextEditOutput,
+    content: &str,
+    range: std::ops::Range<usize>,
+) {
+    if range.is_empty() {
+        return;
+    }
+    let cursor = |at: usize| {
+        let at = egui::text::CCursor::new(content[..at].chars().count());
+        output.galley.pos_from_cursor(at)
+    };
+    let origin = output.galley_pos;
+    let area = Rect::from_x_y_ranges(
+        origin.x - 4.0..=output.response.rect.right() - 1.,
+        origin.y + cursor(range.start).top()..=origin.y + cursor(range.end).bottom(),
+    );
+    ui.painter()
+        .rect_filled(area, 0., p.accent.gamma_multiply(0.2));
 }
 
 /// Numbers in the left margin, and a band across the line with the cursor.

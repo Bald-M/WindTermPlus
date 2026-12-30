@@ -235,5 +235,6 @@ fn the_filer_heading_footer_and_empty_space_share_a_menu() {
     }
 }
 
+mod editor;
 #[cfg(target_os = "macos")]
 mod remote;
