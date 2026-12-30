@@ -77,6 +77,7 @@ These changes will ship in the first release, 0.1.0.
 - Downloading a file that is still growing, such as a log, no longer fails.
 - An upload that times out now tries to remove its partial file from the server.
 - Saving settings no longer replaces a `settings.json` that is a symbolic link.
+- Reopening a session log right after it closes no longer fails occasionally on macOS and Linux.
 - A single failed connection no longer stops the MCP service.
 - Adding MCP to Codex or Claude Code installed through npm with Homebrew or in `/usr/local` now works when the app is opened from Finder. On Windows, npm versions on the `PATH` are now found.
 
