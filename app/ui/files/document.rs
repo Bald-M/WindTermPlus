@@ -85,6 +85,8 @@ pub(in crate::ui) struct Document {
     rewrite: Option<Rewrite>,
     /// The native menu took the shortcut that asks the model.
     pub(in crate::ui) ask: bool,
+    /// Enter was pressed in the request.
+    submit: bool,
     /// An input method is composing text.
     composing: bool,
 }
@@ -116,6 +118,7 @@ impl Document {
             completion: Completion::default(),
             rewrite: None,
             ask: false,
+            submit: false,
             composing: false,
         }
     }
@@ -285,6 +288,8 @@ impl Document {
                 let rewrite = self.rewrite.take().unwrap();
                 if let Some((range, text)) = rewrite.result(&self.content) {
                     self.replace(ctx, range, &text);
+                    // The next suggestion waits for the user to type.
+                    self.completion.cancel();
                 }
             }
             Action::Close => self.rewrite = None,
@@ -348,7 +353,9 @@ impl Document {
                 && ctx.memory(|m| m.has_focus(rewrite::request_id()))
                 && press(Key::Enter)
             {
-                Action::Submit
+                // Text from the same frame has not reached the field yet.
+                self.submit = true;
+                return false;
             } else {
                 return false;
             };
@@ -421,10 +428,14 @@ impl Document {
         let path = self.path.to_string_lossy();
         ui.add(egui::Label::new(path.as_ref()).truncate())
             .on_hover_text(path.as_ref());
-        let size = vec2(
+        let mut size = vec2(
             ui.available_width(),
             (ui.ctx().content_rect().height() - 190.).clamp(80., 480.),
         );
+        if self.rewrite.is_some() {
+            // The request takes its row from the editor, so the window stays in place.
+            size.y -= 28.;
+        }
         let truncated = self.saved.as_ref().is_some_and(|text| text.truncated);
         let edit = self.edit && !truncated;
         let assist = edit && self.saved.is_some() && app.cfg.ai.enabled;
@@ -557,7 +568,8 @@ impl Document {
         let action = self
             .rewrite
             .as_mut()
-            .and_then(|r| r.bar(ui, p, lang, &self.content));
+            .and_then(|r| r.bar(ui, p, lang, &self.content))
+            .or(std::mem::take(&mut self.submit).then_some(Action::Submit));
         if let Some(action) = action {
             self.act(ui.ctx(), app, action);
         }

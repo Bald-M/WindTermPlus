@@ -208,9 +208,16 @@ fn code_is_written_below_a_line_with_text() {
     let mock = Mock::start(|_| Answer::Json(200, text("x = 1\n")));
     let (ctx, mut app) = open(&mock, "/srv/a.py", "# set x\ny = 2");
     command(&ctx, &mut app, Key::K);
-    type_text(&ctx, &mut app, "write it");
-    hit(&ctx, &mut app, Key::Enter);
+    // Fast typing can put both in one frame.
+    let events = vec![Event::Text("write it".into()), enter()];
+    window_frame(&ctx, &mut app, events);
     wait_label(&ctx, &mut app, "+ x = 1");
+    assert!(mock.requests.lock().unwrap()[0].body.contains("write it"));
+    let mut release = enter();
+    if let Event::Key { pressed, .. } = &mut release {
+        *pressed = false;
+    }
+    window_frame(&ctx, &mut app, vec![release]);
     hit(&ctx, &mut app, Key::Enter);
     assert_eq!(state(&app).0, "# set x\nx = 1\ny = 2");
 }
