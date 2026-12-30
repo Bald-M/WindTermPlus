@@ -203,3 +203,13 @@ fn agent_registration_is_scoped_and_does_not_take_over_a_foreign_entry() {
         assert_eq!(registration.status(), Status::Error);
     }
 }
+
+#[test]
+fn a_client_script_finds_its_interpreter_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("node bin/codex");
+    let path = connectors::client_path("codex", dir.path(), &cli).unwrap();
+    let paths: Vec<_> = std::env::split_paths(&path).collect();
+    assert_eq!(paths[0], dir.path().join("node bin"));
+    assert!(paths.contains(&dir.path().join(".local/bin")));
+}

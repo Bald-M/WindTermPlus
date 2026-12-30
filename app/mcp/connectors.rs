@@ -4,7 +4,9 @@ use super::Agent;
 use crate::language::UiError;
 use serde::Deserialize;
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs, io,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -59,7 +61,8 @@ struct Entries {
     windtermplus: Option<serde_json::Value>,
 }
 
-fn locate(name: &str, home: &Path) -> Option<PathBuf> {
+/// Where to look for a client. An app opened from Finder has a short PATH.
+fn search_paths(name: &str, home: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|p| p.is_absolute())
         .collect();
@@ -73,10 +76,26 @@ fn locate(name: &str, home: &Path) -> Option<PathBuf> {
     if name == "codex" {
         paths.push("/Applications/Codex.app/Contents/Resources".into());
     }
-    let command = format!("{name}{}", env::consts::EXE_SUFFIX);
     paths
+}
+
+/// The PATH for a client. One installed by npm is a script that needs `node`,
+/// usually from the same directory or another one that we searched.
+pub(super) fn client_path(name: &str, home: &Path, cli: &Path) -> Option<OsString> {
+    let paths = cli.parent().map(Path::to_owned).into_iter();
+    env::join_paths(paths.chain(search_paths(name, home))).ok()
+}
+
+fn locate(name: &str, home: &Path) -> Option<PathBuf> {
+    // npm on Windows installs a batch file.
+    let suffixes: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    search_paths(name, home)
         .into_iter()
-        .map(|dir| dir.join(&command))
+        .flat_map(|dir| suffixes.iter().map(move |s| dir.join(format!("{name}{s}"))))
         .find(|file| {
             #[cfg(unix)]
             {
@@ -168,7 +187,13 @@ impl Registration {
                 "无法更新 MCP 配置，请检查客户端命令及其配置。",
             )
         };
-        let mut command = tokio::process::Command::new(self.cli.as_ref().ok_or_else(failure)?);
+        let cli = self.cli.as_ref().ok_or_else(failure)?;
+        let mut command = tokio::process::Command::new(cli);
+        if let Some(home) = dirs::home_dir()
+            && let Some(path) = client_path(self.agent.arg(), &home, cli)
+        {
+            command.env("PATH", path);
+        }
         command.args(["mcp", if add { "add" } else { "remove" }]);
         if self.agent == Agent::Claude {
             command.args(["--scope", "user"]);

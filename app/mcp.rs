@@ -128,6 +128,7 @@ impl Server {
         };
         let task = runtime.spawn(async move {
             let mut clients = JoinSet::new();
+            let mut failures = 0;
             loop {
                 tokio::select! {
                     Some(_) = clients.join_next(), if !clients.is_empty() => {
@@ -135,9 +136,17 @@ impl Server {
                     }
                     incoming = listener.accept() => {
                         let Ok(stream) = incoming else {
+                            // A client that left early or a brief lack of file
+                            // handles must not revoke every other grant.
+                            failures += 1;
+                            if failures < 50 {
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                continue;
+                            }
                             inbox.ctx.request_repaint();
                             break;
                         };
+                        failures = 0;
                         if clients.len() < 16 {
                             clients.spawn(serve(stream, listener.token, inbox.clone()));
                         }

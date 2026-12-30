@@ -150,7 +150,11 @@ impl Listener {
         }
         #[cfg(windows)]
         {
-            self.pipe.connect().await?;
+            if let Err(e) = self.pipe.connect().await {
+                // A client that already left blocks this instance until it is reset.
+                let _ = self.pipe.disconnect();
+                return Err(e);
+            }
             let next = ServerOptions::new()
                 .reject_remote_clients(true)
                 .create(&self.name)?;
