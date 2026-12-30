@@ -296,6 +296,9 @@ impl Session {
         }
         let mut line = top.max(end - (rows - 1));
         // A cropped prefix might include the label that identifies a secret.
+        if self.cut && line == top {
+            line += 1i32;
+        }
         while line > top && line <= end && wraps(&term.grid()[line - 1i32][..]) {
             line += 1i32;
         }

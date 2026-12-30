@@ -474,3 +474,24 @@ fn a_secret_cut_by_the_requested_rows_is_never_returned() {
         assert!(text.ends_with("next"), "{rows}: {text}");
     }
 }
+
+#[test]
+fn clearing_the_history_does_not_expose_the_rest_of_a_secret() {
+    let home = tempfile::tempdir().unwrap();
+    let secret = format!("API_KEY={}", "k3y".repeat(60));
+    let mut launch = launch("sh", home.path(), false);
+    let script = format!("printf '{secret}{}next'; sleep 5", "\\n".repeat(22));
+    launch.args = vec!["-c".into(), script];
+    let mut s = Session::spawn(
+        launch,
+        size(80, 24),
+        &Settings::default(),
+        &egui::Context::default(),
+    )
+    .unwrap();
+    wait(&mut s, "output", |s| s.text().contains("next"));
+    s.clear_history();
+    assert!(s.text().contains("k3y"), "the rest is still on the screen");
+    let text = s.recent_output(40, |text| crate::ai::safety::redact(&text));
+    assert!(!text.contains("k3y") && text.ends_with("next"), "{text}");
+}

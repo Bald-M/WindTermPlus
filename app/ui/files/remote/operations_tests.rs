@@ -197,8 +197,9 @@ fn replacing_content_keeps_the_file_and_refuses_unexpected_changes() {
 #[test]
 fn downloads_are_published_once_and_never_replace_an_item() {
     let dir = tempfile::tempdir().unwrap();
-    let remote = dir.path().join("remote");
-    fs::create_dir(&remote).unwrap();
+    // macOS adds `._` files on exFAT, so keep the source on another volume.
+    let source = tempfile::tempdir_in("/tmp").unwrap();
+    let remote = source.path().to_path_buf();
     fs::write(remote.join("a"), "content").unwrap();
     server(|s| {
         for (source, name) in [(remote.join("a"), "file"), (remote.clone(), "folder")] {
@@ -220,8 +221,8 @@ fn publishing_without_an_exclusive_rename_keeps_existing_items() {
     fs::write(folder.join("inside"), "new").unwrap();
     fs::write(&taken, "keep").unwrap();
     for source in [&file, &folder] {
-        let kind = publish_reserved(source, &taken).unwrap_err();
-        assert_eq!(kind.kind(), io::ErrorKind::AlreadyExists);
+        let error = publish_reserved(source, &taken).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         let dest = source.with_extension("done");
         publish_reserved(source, &dest).unwrap();
         assert!(!source.exists());

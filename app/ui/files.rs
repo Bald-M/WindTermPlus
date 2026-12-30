@@ -104,7 +104,6 @@ impl Sort {
     }
 }
 
-/// Whole units have no fraction, kilobytes have one digit and larger units two.
 /// The local time of a file, or nothing if the calendar cannot represent it.
 /// Damaged file systems can hold such times, and chrono panics on converting them.
 fn date(time: std::time::SystemTime) -> Option<String> {
@@ -120,6 +119,7 @@ fn date(time: std::time::SystemTime) -> Option<String> {
     Some(time.format("%Y/%m/%d %H:%M:%S").to_string())
 }
 
+/// Whole units have no fraction, kilobytes have one digit and larger units two.
 pub(super) fn bytes(size: u64) -> String {
     let (unit, name, digits) = match size {
         0..1_000 => (1, "Bytes", 0),
@@ -676,6 +676,8 @@ fn pointer_input(pos: egui::Pos2, click: bool) -> egui::RawInput {
 mod tests {
     use super::*;
 
+    // Windows cannot hold such times.
+    #[cfg(unix)]
     #[test]
     fn times_outside_the_calendar_have_no_label() {
         use std::time::{Duration, UNIX_EPOCH};

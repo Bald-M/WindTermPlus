@@ -137,7 +137,8 @@ impl Server {
                     incoming = listener.accept() => {
                         let Ok(stream) = incoming else {
                             // A client that left early or a brief lack of file
-                            // handles must not revoke every other grant.
+                            // handles must not revoke every other grant. Give up
+                            // after about five seconds of failures in a row.
                             failures += 1;
                             if failures < 50 {
                                 tokio::time::sleep(Duration::from_millis(100)).await;

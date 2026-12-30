@@ -78,7 +78,7 @@ These changes will ship in the first release, 0.1.0.
 - An upload that times out now tries to remove its partial file from the server.
 - Saving settings no longer replaces a `settings.json` that is a symbolic link.
 - A single failed connection no longer stops the MCP service.
-- Adding MCP to Codex or Claude Code installed through npm now works when the app is opened from Finder. On Windows, the npm versions are now found.
+- Adding MCP to Codex or Claude Code installed through npm with Homebrew or in `/usr/local` now works when the app is opened from Finder. On Windows, npm versions on the `PATH` are now found.
 
 ### Known limitations
 

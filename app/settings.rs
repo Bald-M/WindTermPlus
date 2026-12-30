@@ -349,6 +349,8 @@ pub(crate) fn with_write_lock<T>(
 fn save_linked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match path.canonicalize() {
         Ok(target) => save_private(&target, bytes),
+        // The target can be on a disk that is not mounted.
+        Err(e) if path.is_symlink() => Err(e),
         Err(_) => save_private(path, bytes),
     }
 }
@@ -674,5 +676,8 @@ mod profile_tests {
         next.save_changes(&path, &Settings::default()).unwrap();
         assert!(path.is_symlink());
         assert!(Settings::read(&target).unwrap().private_commands);
+        fs::remove_file(&target).unwrap();
+        assert!(next.save(&path).is_err());
+        assert!(path.is_symlink());
     }
 }

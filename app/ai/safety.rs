@@ -455,14 +455,22 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
             ],
             "timeout" | "gtimeout" => &["-s", "-k", "--signal", "--kill-after"],
             "watch" => &["-n", "--interval"],
-            "parallel" => &["-j", "-n", "-N", "-I", "--jobs"],
+            "parallel" => &[
+                "-j",
+                "-n",
+                "-N",
+                "-I",
+                "--jobs",
+                "--max-args",
+                "--max-replace-args",
+            ],
             "flock" => &["-w", "-E", "--timeout", "--wait", "--conflict-exit-code"],
             "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
             "time" => &["-f", "-o", "--format", "--output"],
             "exec" => &["-a"],
-            "nohup" | "command" | "builtin" | "caffeinate" | "setsid" | "busybox" | "then"
-            | "do" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "}" | "noglob"
-            | "trap" => &[],
+            "caffeinate" => &["-t", "-w"],
+            "nohup" | "command" | "builtin" | "setsid" | "busybox" | "then" | "do" | "else"
+            | "elif" | "if" | "while" | "until" | "!" | "{" | "}" | "noglob" | "trap" => &[],
             _ => break (name, rest),
         };
         let options = |mut words: &'a [String]| {
@@ -723,20 +731,39 @@ fn command_risks<'a>(words: &'a [String], piped: bool, depth: usize, found: &mut
                 }
                 let remote: Vec<_> = rest.map(String::as_str).collect();
                 inspect(&remote.join(" "), depth + 1, found);
-            } else if let Some(at) = args
-                .iter()
-                .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'))
-            {
-                // More options can stand before the script, as in `bash -c -e 'ls'`.
-                // An `o` among them takes a name, as in `bash -ceuo pipefail 'ls'`.
-                let mut rest = args[at..].iter();
-                while let Some(arg) = rest.next() {
-                    if !arg.starts_with(['-', '+']) {
-                        inspect(arg, depth + 1, found);
+                return;
+            }
+            // Only the options of the shell count. A script can have a `-c` of its own.
+            let mut rest = args.iter();
+            let (mut inline, mut operand) = (false, None);
+            while let Some(arg) = rest.next() {
+                match arg.trim_start_matches('-') {
+                    "" => {
+                        operand = rest.next();
                         break;
-                    } else if !arg.starts_with("--") && arg.contains(['o', 'O']) {
+                    }
+                    "rcfile" | "init-file" => {
                         rest.next();
                     }
+                    "login" | "norc" | "noprofile" | "posix" => (),
+                    "command" => inline = true,
+                    _ if arg.starts_with("--") => (),
+                    _ if arg.starts_with(['-', '+']) => {
+                        inline |= arg.starts_with('-') && arg.contains('c');
+                        // As in `bash -ceuo pipefail 'ls'`.
+                        if arg.contains(['o', 'O']) {
+                            rest.next();
+                        }
+                    }
+                    _ => {
+                        operand = Some(arg);
+                        break;
+                    }
+                }
+            }
+            if inline {
+                if let Some(script) = operand {
+                    inspect(script, depth + 1, found);
                 }
             } else if first.contains('$')
                 || (piped && (matches!(first, "" | "/dev/stdin") || short('s')))

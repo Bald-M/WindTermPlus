@@ -72,8 +72,7 @@ fn search_paths(name: &str, home: &Path) -> Vec<PathBuf> {
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ]);
-    #[cfg(target_os = "macos")]
-    if name == "codex" {
+    if cfg!(target_os = "macos") && name == "codex" {
         paths.push("/Applications/Codex.app/Contents/Resources".into());
     }
     paths

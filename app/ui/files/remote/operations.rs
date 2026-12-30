@@ -25,7 +25,8 @@ fn publish(temp: &Path, local: &Path) -> io::Result<()> {
     };
     match renameat_with(CWD, temp, CWD, local, RenameFlags::NOREPLACE) {
         // exFAT and some network file systems cannot rename exclusively.
-        Err(Errno::NOTSUP | Errno::OPNOTSUPP | Errno::INVAL | Errno::NOSYS) => {
+        // The first two are the same number on Linux.
+        Err(e) if [Errno::NOTSUP, Errno::OPNOTSUPP, Errno::INVAL, Errno::NOSYS].contains(&e) => {
             publish_reserved(temp, local)
         }
         result => Ok(result?),

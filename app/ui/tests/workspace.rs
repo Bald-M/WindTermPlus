@@ -491,6 +491,10 @@ fn staying_after_quit_returns_to_the_unsaved_dialog() {
     window_frame(&ctx, &mut app, vec![]);
     assert!(kept(&app) && !app.quitting);
 
+    // The dialog only takes the pointer once its size is known.
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
     window_click(&ctx, &mut app, egui::pos2(20., 700.));
     window_frame(&ctx, &mut app, vec![]);
     assert!(kept(&app), "a click outside discarded the draft");
