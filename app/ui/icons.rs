@@ -323,6 +323,52 @@ fn bitmap(ui: &Ui, rect: Rect, id: egui::Id, image: impl FnOnce() -> egui::Color
     );
 }
 
+/// The yellow warning sign of a message box, 44 by 40 points.
+pub(super) fn caution(ui: &Ui, at: Pos2) {
+    let scale = ui.ctx().pixels_per_point();
+    let size = vec2(44., 40.);
+    let [width, height] = [size.x, size.y].map(|n| (n * scale).round() as usize);
+    let id = egui::Id::new(("caution", width));
+    bitmap(ui, Rect::from_min_size(at, size), id, || {
+        // Distance to a segment, and to the triangle joining three of them.
+        let segment = |p: Pos2, a: Pos2, b: Pos2| {
+            let t = ((p - a).dot(b - a) / (b - a).length_sq()).clamp(0., 1.);
+            p.distance(a + (b - a) * t)
+        };
+        let corners = [pos2(22., 4.5), pos2(39.5, 35.5), pos2(4.5, 35.5)];
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+        let mut image = egui::ColorImage::filled([width, height], Color32::TRANSPARENT);
+        for y in 0..height {
+            for x in 0..width {
+                let p = pos2(x as f32 + 0.5, y as f32 + 0.5) / scale;
+                let mut edge = f32::INFINITY;
+                let mut inside = true;
+                for i in 0..3 {
+                    let (a, b) = (corners[i], corners[(i + 1) % 3]);
+                    edge = edge.min(segment(p, a, b));
+                    inside &= (b - a).rot90().dot(p - a) <= 0.;
+                }
+                let edge = if inside { -edge } else { edge };
+                let cover = |distance: f32| (0.5 - distance * scale).clamp(0., 1.);
+                let t = p.y / size.y;
+                let white = mix([252., 252., 252.], [232., 232., 232.], t);
+                let yellow = if t < 0.25 {
+                    mix([255., 232., 48.], [250., 220., 0.], t * 4.)
+                } else {
+                    mix([250., 220., 0.], [226., 164., 0.], (t - 0.25) / 0.65)
+                };
+                let bar = segment(p, pos2(22., 12.7), pos2(22., 23.3)) - 1.8;
+                let dot = p.distance(pos2(22., 30.1)) - 2.1;
+                let color = mix(white, yellow, cover(edge - 2.5));
+                let color = mix(color, white, cover(bar.min(dot)));
+                let [r, g, b] = color.map(|v| v.clamp(0., 255.).round() as u8);
+                image[(x, y)] = Color32::from_rgb(r, g, b).gamma_multiply(cover(edge - 4.5));
+            }
+        }
+        image
+    });
+}
+
 #[derive(Clone, Copy, Hash)]
 pub(super) enum ColorSymbol<'a> {
     Emoji(char),

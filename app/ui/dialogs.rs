@@ -5,6 +5,7 @@ mod keyboard;
 mod login;
 pub(super) use keyboard::Keyboard;
 mod panel;
+mod quit;
 use super::{widgets::*, *};
 use crate::{
     connection::{check_entry, expand_home},
@@ -81,14 +82,17 @@ fn title_text(ui: &Ui, center: egui::Pos2, label: &str) {
     );
 }
 
-fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
+/// A window that cannot be zoomed shows neither its title nor a live zoom button.
+fn window_heading(ui: &mut Ui, label: &str, expanded: Option<&mut bool>) {
     use icons::WindowControl;
     let lang = crate::Language::current(ui.ctx());
     let (r, heading) =
         ui.allocate_exact_size(vec2(ui.available_width(), 28.), egui::Sense::hover());
     heading.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
     panel::title_bar(ui, r.expand2(vec2(9., 0.)));
-    title_text(ui, r.center(), label);
+    if expanded.is_some() {
+        title_text(ui, r.center(), label);
+    }
     let close = r.left_center() + vec2(5., 0.);
     let middle = close + vec2(20., 0.);
     let hover = ui.rect_contains_pointer(egui::Rect::from_center_size(middle, vec2(56., 16.)));
@@ -108,6 +112,11 @@ fn session_heading(ui: &mut Ui, label: &str, expanded: &mut bool) {
     }
     WindowControl::Minimize.paint(ui, middle, false, false);
     let zoom = close + vec2(40., 0.);
+    let Some(expanded) = expanded else {
+        // Every disabled control has the same gray face.
+        WindowControl::Minimize.paint(ui, zoom, false, false);
+        return;
+    };
     let button = hit(
         ui,
         egui::Rect::from_center_size(zoom, vec2(16., 16.)),
@@ -224,6 +233,7 @@ impl TerminalApp {
         };
         let session = matches!(dialog, Dialog::Server { .. });
         let preferences = matches!(dialog, Dialog::Preferences { .. });
+        let quit = matches!(dialog, Dialog::Quit { .. });
         let editing = session
             && !matches!(
                 dialog,
@@ -233,7 +243,7 @@ impl TerminalApp {
                 }
             );
         let mut margin = Margin::same(9);
-        if session {
+        if session || quit {
             margin.top = 0;
         }
         let mut frame = Frame::window(&ctx.style()).inner_margin(margin);
@@ -248,9 +258,10 @@ impl TerminalApp {
         let mut area =
             egui::Modal::default_area(id).default_height(ctx.content_rect().height() - 30.);
         let mut modal = egui::Modal::new(id);
-        let custom = session || preferences;
+        let custom = session || preferences || quit;
         let panel = match &dialog {
             Dialog::Server { mode, .. } => panel::Style::session(mode),
+            Dialog::Quit { .. } => panel::Style::Message,
             _ => panel::Style::Preferences,
         };
         if custom {
@@ -265,8 +276,8 @@ impl TerminalApp {
             let offset = (ctx.content_rect().height() - height).clamp(0., 28.) / 2.;
             area = area.anchor(Align2::CENTER_CENTER, vec2(0., -offset));
             modal = modal.backdrop_color(wash);
-        } else if session {
-            // The new-session window floats above an undimmed workbench.
+        } else if session || quit {
+            // These windows float above an undimmed workbench.
             modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
         }
         let response = modal.area(area).frame(frame).show(ctx, |ui| {
@@ -288,6 +299,7 @@ impl TerminalApp {
                     window.visible(ctx.content_rect().size()).x - 18.
                 }
                 Dialog::Document(_) => 780.,
+                Dialog::Quit { .. } => quit::SIZE.x - 18.,
                 _ => 432.,
             };
             ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));
@@ -313,9 +325,9 @@ impl TerminalApp {
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
                 Dialog::CloseTabs(_) => lang.pick("Close Tabs", "关闭多个标签页"),
-                Dialog::ConfirmClose(None) => lang.pick("Quit WindTermPlus", "退出 WindTermPlus"),
-                Dialog::ConfirmClose(Some((_, true))) => lang.pick("Close Tab", "关闭标签页"),
-                Dialog::ConfirmClose(Some(_)) => lang.pick("Close Pane", "关闭当前窗格"),
+                Dialog::Quit { .. } => lang.pick("Quit WindTermPlus", "退出 WindTermPlus"),
+                Dialog::ConfirmClose(_, true) => lang.pick("Close Tab", "关闭标签页"),
+                Dialog::ConfirmClose(..) => lang.pick("Close Pane", "关闭当前窗格"),
                 Dialog::Focus(_) => lang.pick("Focus Mode", "专注模式"),
                 Dialog::Highlights { .. } => lang.pick("Highlight Text", "高亮文本"),
                 Dialog::Error(_) => lang.pick("Error", "遇到问题"),
@@ -323,8 +335,11 @@ impl TerminalApp {
             if let Dialog::Server { form, .. } = &mut dialog {
                 ui.spacing_mut().item_spacing.y = 0.;
                 if !editing {
-                    session_heading(ui, title, &mut form.window.expanded);
+                    window_heading(ui, title, Some(&mut form.window.expanded));
                 }
+            } else if quit {
+                ui.spacing_mut().item_spacing.y = 0.;
+                window_heading(ui, title, None);
             } else if preferences {
                 ui.spacing_mut().item_spacing.y = 0.;
             } else {
@@ -339,7 +354,7 @@ impl TerminalApp {
                     .set(shadow, panel::shadow(ui, bounds, panel));
                 ui.painter()
                     .set(index, panel::background(ui, bounds, p.raised, panel));
-                if panel == panel::Style::Window {
+                if panel.titled() {
                     panel::window_rim(ui, bounds);
                 } else {
                     panel::rim(ui, bounds);
@@ -1024,35 +1039,17 @@ impl TerminalApp {
                     ui.close();
                 }
             }
-            Dialog::ConfirmClose(target) => {
-                ui.label(if target.is_none() {
-                    lang.pick(
-                        "All running sessions will close. Unsaved work may be lost.",
-                        "所有运行中的会话都将关闭。未保存的工作可能丢失。",
-                    )
-                } else {
-                    lang.pick(
-                        "This session is still running. Unsaved work may be lost.",
-                        "会话仍在运行。关闭后，未保存的工作可能丢失。",
-                    )
-                });
-                if actions(
-                    ui,
-                    p,
-                    if target.is_none() {
-                        lang.pick("Quit", "退出")
-                    } else {
-                        lang.pick("Close", "关闭")
-                    },
-                ) {
-                    if let Some((id, whole)) = *target {
-                        self.close(ctx, id, whole);
-                    } else {
-                        self.quit(ctx);
-                    }
+            Dialog::ConfirmClose(id, whole) => {
+                ui.label(lang.pick(
+                    "This session is still running. Unsaved work may be lost.",
+                    "会话仍在运行。关闭后，未保存的工作可能丢失。",
+                ));
+                if actions(ui, p, lang.pick("Close", "关闭")) {
+                    self.close(ctx, *id, *whole);
                     ui.close();
                 }
             }
+            Dialog::Quit { silence } => self.quit_dialog(ctx, ui, p, silence),
             Dialog::Highlights { serial, texts } => {
                 ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 190.).max(155.))

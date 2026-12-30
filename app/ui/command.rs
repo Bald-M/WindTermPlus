@@ -489,7 +489,7 @@ impl TerminalApp {
                     self.desk.panes[&id].live()
                 };
                 if live && self.cfg.interface.confirm_tab {
-                    self.dialog = Some(Dialog::ConfirmClose(Some((id, whole))));
+                    self.dialog = Some(Dialog::ConfirmClose(id, whole));
                 } else {
                     self.close(ctx, id, whole);
                 }
@@ -553,7 +553,7 @@ impl TerminalApp {
                     return;
                 }
                 if self.cfg.interface.confirm_quit && self.desk.panes.values().any(Pane::live) {
-                    self.dialog = Some(Dialog::ConfirmClose(None));
+                    self.dialog = Some(Dialog::Quit { silence: false });
                 } else {
                     self.quit(ctx);
                 }

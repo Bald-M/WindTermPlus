@@ -427,3 +427,44 @@ fn title_pin_keeps_the_window_on_top_until_clicked_again() {
         }
     }
 }
+
+#[test]
+fn quitting_asks_with_no_as_the_default_and_remembers_only_a_yes() {
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.path = Some(path.clone());
+    open_main_with_cat(&ctx, &mut app, dir.path());
+    let again = "Don't show this message again";
+
+    for answer in [Key::Enter, Key::N, Key::Escape] {
+        app.run(&ctx, Command::Quit);
+        click_label(&ctx, &mut app, again);
+        assert!(matches!(app.dialog, Some(Dialog::Quit { silence: true })));
+        for events in [vec![], vec![key(answer)], vec![], vec![]] {
+            window_frame(&ctx, &mut app, events);
+        }
+        assert!(app.dialog.is_none(), "{answer:?}");
+        assert!(!app.quitting && app.cfg.interface.confirm_quit);
+    }
+
+    // Enter also declines before anything in the window was clicked.
+    app.run(&ctx, Command::Quit);
+    for events in [vec![], vec![], vec![key(Key::Enter)], vec![]] {
+        window_frame(&ctx, &mut app, events);
+    }
+    assert!(app.dialog.is_none() && !app.quitting);
+
+    app.run(&ctx, Command::Quit);
+    click_label(&ctx, &mut app, again);
+    click_label(&ctx, &mut app, "Yes");
+    assert!(app.quitting);
+    assert!(!Settings::read(&path).unwrap().interface.confirm_quit);
+}

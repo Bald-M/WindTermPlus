@@ -51,7 +51,9 @@ impl Frame {
 
     // Replace the near part of the nine-slice shadow in the same pass.
     // This avoids rounding the translucent rim against a second shadow.
-    pub fn corners(self, image: &mut ColorImage, inset: usize) {
+    // The light strike has a resize grip in its lower right corner. Without
+    // one, the lower left corner is mirrored there.
+    pub fn corners(self, image: &mut ColorImage, inset: usize, grip: bool) {
         // The outside A8 strike is twice as wide as the RGBA curve.
         // Its inner square is clear so the straight sides remain live.
         const SMALL: usize = 4 * 4 * 12 * 12 * 4;
@@ -70,7 +72,8 @@ impl Frame {
         let outer = inset - side / 2;
         let last = image.width() - 1;
         for i in 0..4 {
-            let start = (self.index() * 4 + i) * span * span;
+            let strike = if i == 3 && !grip { 2 } else { i };
+            let start = (self.index() * 4 + strike) * span * span;
             let pos = |x, y| {
                 (
                     if i % 2 == 0 { x } else { last - x },
@@ -209,7 +212,7 @@ mod tests {
                         active,
                     };
                     let mut image = ColorImage::filled([80 * scale; 2], Color32::TRANSPARENT);
-                    frame.corners(&mut image, 20 * scale);
+                    frame.corners(&mut image, 20 * scale, true);
                     let mid = 31 * scale;
                     assert_eq!(image[(mid, mid)], frame.title());
                     assert_eq!(

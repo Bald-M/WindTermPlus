@@ -13,6 +13,8 @@ pub(super) enum Style {
     /// A sheet over another panel, which cannot be resized.
     Nested,
     Window,
+    /// A window with a title bar, which cannot be resized.
+    Message,
     Sheet,
 }
 
@@ -45,6 +47,10 @@ impl Style {
             SessionEdit::New => Self::Window,
             _ => Self::Sheet,
         }
+    }
+
+    pub(super) fn titled(self) -> bool {
+        matches!(self, Self::Window | Self::Message)
     }
 
     fn edge(self, ui: &Ui) -> Edge {
@@ -199,7 +205,7 @@ pub(super) fn shadow(ui: &Ui, rect: Rect, style: Style) -> Shape {
     let focused = ui.input(|i| i.focused);
     let kind = match style {
         _ if !focused => Shadow::Inactive,
-        Style::Window => Shadow::Window,
+        Style::Window | Style::Message => Shadow::Window,
         Style::Preferences | Style::Nested | Style::Sheet => Shadow::Sheet,
     };
     let scale = if ui.ctx().pixels_per_point() <= 1. {
@@ -207,14 +213,16 @@ pub(super) fn shadow(ui: &Ui, rect: Rect, style: Style) -> Shape {
     } else {
         2
     };
-    let frame = (style == Style::Window).then(|| Frame::from_ui(ui));
+    let frame = style
+        .titled()
+        .then(|| (Frame::from_ui(ui), style == Style::Window));
     let id = egui::Id::new(("panel-shadow", kind, scale, frame));
     let texture = ui
         .data(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
             let mut image = kind.image(scale);
-            if let Some(frame) = frame {
-                frame.corners(&mut image, SPREAD as usize * scale);
+            if let Some((frame, grip)) = frame {
+                frame.corners(&mut image, SPREAD as usize * scale, grip);
             }
             let handle = ui
                 .ctx()
@@ -409,7 +417,7 @@ fn strip(ui: &Ui, rect: Rect, fill: Color32, edges: [Edge; 2], bottom: bool) -> 
 // A header owns its top corners. Don't composite a second copy of the
 // frame underneath the translucent boundary.
 pub(super) fn background(ui: &Ui, rect: Rect, fill: Color32, style: Style) -> Shape {
-    let edge = if style == Style::Window {
+    let edge = if style.titled() {
         Edge::Open
     } else {
         style.edge(ui)
@@ -609,7 +617,7 @@ mod tests {
             active: true,
         };
         let mut cap = ColorImage::filled([96; 2], Color32::TRANSPARENT);
-        frame.corners(&mut cap, 24);
+        frame.corners(&mut cap, 24, true);
         assert_eq!(cap[(24, 24)].r(), 0);
         assert_eq!(cap[(39, 25)], Color32::from_rgb(246, 246, 245));
         assert_eq!(cap[(30, 30)], Color32::from_rgb(245, 245, 243));
