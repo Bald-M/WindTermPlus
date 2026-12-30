@@ -11,6 +11,8 @@ use std::ops::Range;
 const CONTEXT: usize = 3;
 /// Larger changes are shown as one removed and one added block.
 const MAX_CELLS: usize = 1_000_000;
+/// Long replies take longer than the commands that the setting is meant for.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Side {
@@ -135,7 +137,16 @@ impl Rewrite {
         if self.range.is_empty() && !before.is_empty() && !before.ends_with('\n') {
             text.insert(0, '\n');
         }
-        Some((self.range, text))
+        let mut range = self.range;
+        if text.is_empty() {
+            // Remove the lines and not only their text.
+            if content[range.end..].starts_with('\n') {
+                range.end += 1;
+            } else if before.ends_with('\n') {
+                range.start -= 1;
+            }
+        }
+        Some((range, text))
     }
 
     pub fn edit_request(&mut self, ctx: &Context) {
@@ -159,13 +170,14 @@ impl Rewrite {
                 "请先在偏好设置中选择服务和模型",
             ))
         };
-        let endpoint = match endpoint {
+        let mut endpoint = match endpoint {
             Ok(endpoint) => endpoint,
             Err(e) => {
                 self.stage = Stage::Ask(e.text(lang));
                 return;
             }
         };
+        endpoint.timeout = endpoint.timeout.max(PATIENCE);
         let vault = app.assistant.vault.clone();
         let (path, content, range) = (path.to_owned(), content.to_owned(), self.range.clone());
         self.stage = Stage::Loading(Job::start(ctx, async move {
@@ -201,7 +213,8 @@ impl Rewrite {
                 let context = |s: &&str| (Side::Both, (*s).to_owned());
                 let first = before.len().saturating_sub(CONTEXT);
                 let mut lines: Vec<_> = before[first..].iter().map(context).collect();
-                lines.extend(diff(&old, &text.split('\n').collect::<Vec<_>>()));
+                let new = text.split('\n').filter(|_| !text.is_empty());
+                lines.extend(diff(&old, &new.collect::<Vec<_>>()));
                 lines.extend(after.lines().take(CONTEXT).map(|s| context(&s)));
                 Stage::Ready(Change { text, lines })
             }

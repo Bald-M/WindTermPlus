@@ -110,9 +110,9 @@ fn a_code_suggestion_follows_typing_and_tab_accepts_it() {
         assert!(!requests[0].body.contains("/srv") && !requests[0].body.contains("hunter2"));
     }
     let frame = window_frame(&ctx, &mut app, vec![Event::Text("ef".into())]);
-    let top = |label| label_rect(&frame, label).unwrap().top();
+    let area = |label| label_rect(&frame, label).unwrap();
     // The rows below make room in the same frame.
-    assert!(top("2") > top("    return a + b"));
+    assert!(area("2").center().y > area(" add(a, b):\n    return a + b").bottom());
     let (now, ghost) = state(&app);
     assert_eq!(now, "def\nPASSWORD = 'hunter2'\n");
     assert_eq!(ghost.as_deref(), Some(" add(a, b):\n    return a + b"));
@@ -249,4 +249,37 @@ fn the_native_menu_passes_its_shortcut_to_the_editor() {
     assert!(label_rect(&frame, "生成").is_none());
     app.dispatch_menu(&ctx, Command::Clear);
     wait_label(&ctx, &mut app, "生成");
+}
+
+#[test]
+fn holding_escape_closes_only_the_request() {
+    let mock = Mock::start(|_| Answer::Json(200, text("x")));
+    let (ctx, mut app) = open(&mock, "/srv/a.py", "a = 1");
+    command(&ctx, &mut app, Key::K);
+    let escape = Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // egui marks the later ones as repeated.
+    for _ in 0..4 {
+        window_frame(&ctx, &mut app, vec![escape.clone()]);
+    }
+    type_text(&ctx, &mut app, "b");
+    assert_eq!(state(&app).0, "ba = 1");
+}
+
+#[test]
+fn a_request_can_delete_lines() {
+    let mock = Mock::start(|_| Answer::Json(200, text("")));
+    let (ctx, mut app) = open(&mock, "/srv/a.py", "a = 1\nb = 2\n");
+    press(&ctx, &mut app, Key::ArrowDown, Modifiers::SHIFT);
+    command(&ctx, &mut app, Key::K);
+    type_text(&ctx, &mut app, "删除");
+    hit(&ctx, &mut app, Key::Enter);
+    wait_label(&ctx, &mut app, "- a = 1");
+    hit(&ctx, &mut app, Key::Enter);
+    assert_eq!(state(&app).0, "b = 2\n");
 }

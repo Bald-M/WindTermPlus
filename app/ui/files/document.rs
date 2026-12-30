@@ -85,6 +85,8 @@ pub(in crate::ui) struct Document {
     rewrite: Option<Rewrite>,
     /// The native menu took the shortcut that asks the model.
     pub(in crate::ui) ask: bool,
+    /// The assistant used the Escape that is still held down.
+    escaping: bool,
     /// Enter was pressed in the request.
     submit: bool,
     /// An input method is composing text.
@@ -118,6 +120,7 @@ impl Document {
             completion: Completion::default(),
             rewrite: None,
             ask: false,
+            escaping: false,
             submit: false,
             composing: false,
         }
@@ -300,6 +303,28 @@ impl Document {
     /// Take the keys of the assistant before the text fields and the window see
     /// them. Returns whether the text changed.
     fn keys(&mut self, ctx: &Context, app: &TerminalApp) -> bool {
+        // Escape that is held down acts once. egui may miss a release after a
+        // window closes, so its own mark for repeated keys is not enough.
+        let held = ctx.input_mut(|i| {
+            let count = i.events.len();
+            i.events.retain(|e| match e {
+                Event::Key {
+                    key: Key::Escape,
+                    pressed,
+                    repeat,
+                    ..
+                } => {
+                    self.escaping &= *pressed && *repeat;
+                    !self.escaping
+                }
+                _ => true,
+            });
+            i.events.len() < count
+        });
+        if held && self.rewrite.is_none() {
+            // egui already took the focus away for this key.
+            ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
+        }
         let mut composing = self.composing;
         let mut typed = false;
         ctx.input(|i| {
@@ -337,8 +362,10 @@ impl Document {
         let press = |wanted: Key| {
             ctx.input_mut(|i| {
                 let at = i.events.iter().position(|e| {
-                    matches!(e, Event::Key { key, pressed: true, repeat: false, modifiers, .. }
-                        if *key == wanted && modifiers.is_none())
+                    matches!(e, Event::Key { key, pressed: true, repeat, modifiers, .. }
+                        if *key == wanted
+                            && modifiers.is_none()
+                            && (!repeat || wanted == Key::Escape))
                 })?;
                 Some(i.events.remove(at))
             })
@@ -346,6 +373,7 @@ impl Document {
         };
         if let Some(rewrite) = &self.rewrite {
             let action = if press(Key::Escape) {
+                self.escaping = true;
                 Action::Close
             } else if rewrite.ready() && press(Key::Enter) {
                 Action::Apply
@@ -365,6 +393,7 @@ impl Document {
         if self.completion.ghost().is_some() {
             // egui already took the focus away for this key.
             if press(Key::Escape) {
+                self.escaping = true;
                 self.completion.cancel();
                 ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
             } else if !typed
@@ -493,8 +522,8 @@ impl Document {
                         };
                         job.wrap.max_width = width;
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
-                        match room {
-                            Some(room) => room.open(galley),
+                        match &room {
+                            Some(room) => room.open(ui.ctx(), galley, &font),
                             None => galley,
                         }
                     };

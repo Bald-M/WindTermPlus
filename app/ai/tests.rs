@@ -738,7 +738,8 @@ fn claude_uses_native_messages_and_model_list() {
     let body: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
     assert_eq!(body["system"], "instructions");
     assert_eq!(body["model"], "claude-test");
-    assert!(body["max_tokens"].as_u64().unwrap() > 0);
+    // Room for the longest selection that the file editor sends.
+    assert_eq!(body["max_tokens"], 8192);
     assert_eq!(
         body["messages"],
         serde_json::json!([{"role":"user","content":"query"}])

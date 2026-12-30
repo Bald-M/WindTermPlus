@@ -214,8 +214,16 @@ fn indent(text: &str) -> Option<&str> {
 
 /// Put back the indentation that a model removed from every line.
 fn restore(text: &str, selection: &str) -> String {
-    let lead = indent(selection).unwrap_or(selection.lines().next().unwrap_or_default());
-    if lead.is_empty() || indent(text) != Some("") {
+    let filled = |s: &&str| !s.trim().is_empty();
+    let first = text.lines().find(filled).unwrap_or_default();
+    let blank = selection.trim().is_empty();
+    let lead = if blank {
+        selection.lines().next()
+    } else {
+        indent(selection)
+    };
+    let lead = lead.unwrap_or_default();
+    if lead.is_empty() || indent(text) != Some("") || first.starts_with(lead) {
         return text.into();
     }
     let lines = text.split('\n').map(|line| {
@@ -225,7 +233,40 @@ fn restore(text: &str, selection: &str) -> String {
             format!("{lead}{line}")
         }
     });
-    lines.collect::<Vec<_>>().join("\n")
+    let restored = lines.collect::<Vec<_>>().join("\n");
+    // Code that moves to the left on purpose has no indentation to put back.
+    let known: std::collections::HashSet<_> = selection.lines().filter(filled).collect();
+    let count = |text: &str| text.lines().filter(|l| known.contains(l)).count();
+    if !blank && (count(&restored) <= count(text) || restored == selection) {
+        return text.into();
+    }
+    restored
+}
+
+/// The replacement in the form of the selection, or nothing if it is the same.
+fn finish(reply: &str, selection: &str) -> Option<String> {
+    let crlf = selection.split('\n').all(|line| line.ends_with('\r'));
+    let old = selection.replace("\r\n", "\n");
+    let old = old.strip_suffix('\r').unwrap_or(&old);
+    let core = old.trim_matches('\n').trim_end();
+    let text = visible(reply, selection);
+    let mut text = restore(
+        text.trim_matches('\n').trim_end(),
+        if core.is_empty() { old } else { core },
+    );
+    if text == core {
+        return None;
+    }
+    if !text.is_empty() && !core.is_empty() {
+        // Blank lines at the edges are not part of the change.
+        let start = old.len() - old.trim_start_matches('\n').len();
+        let end = old.trim_end_matches('\n').len();
+        text = format!("{}{text}{}", &old[..start], &old[end..]);
+    }
+    if crlf && !text.is_empty() {
+        text = text.replace('\n', "\r\n") + "\r";
+    }
+    Some(text)
 }
 
 /// Whole lines that replace the selection.
@@ -243,15 +284,8 @@ Write comments in the language of the request unless it says otherwise."
     );
     let user = serde_json::json!({"excerpt": excerpt, "request": request}).to_string();
     let text = parse(&provider.complete(&system, &user).await?)?;
-    let text = visible(&text, &excerpt.selection);
-    let text = restore(text.trim_matches('\n').trim_end(), &excerpt.selection);
-    if text == excerpt.selection.trim_matches('\n').trim_end() {
-        return Err(UiError::new(
-            "The model suggested no changes",
-            "模型没有提出修改",
-        ));
-    }
-    Ok(text)
+    finish(&text, &excerpt.selection)
+        .ok_or_else(|| UiError::new("The model suggested no changes", "模型没有提出修改"))
 }
 
 #[cfg(test)]
@@ -323,9 +357,31 @@ mod tests {
 
     #[test]
     fn a_rewrite_keeps_the_indentation_of_the_selection() {
-        assert_eq!(restore("a\n  b\n\nc", "    x"), "    a\n      b\n\n    c");
+        let old = "    a\n      b\n\n    c";
+        assert_eq!(restore("# n\na\n  b\n\nc", old), format!("    # n\n{old}"));
         assert_eq!(restore("    a", "    x"), "    a");
         assert_eq!(restore("a", "x\n    y"), "a");
         assert_eq!(restore("a", "\t"), "\ta");
+        // Requests that move code to the left.
+        assert_eq!(restore("a\n  b\n\nc", old), "a\n  b\n\nc");
+        let function = "def f():\n    a\n\n    f()";
+        assert_eq!(restore(function, "    a"), function);
+        let document = "    cat <<EOF\nhi\nEOF";
+        assert_eq!(restore(document, "    cat x"), document);
+        assert_eq!(restore(document, "    "), document);
+    }
+
+    #[test]
+    fn a_rewrite_keeps_blank_lines_and_line_endings_around_it() {
+        assert_eq!(finish("b\n", "\na\n\n").as_deref(), Some("\nb\n\n"));
+        assert_eq!(finish("a", "\na\n"), None);
+        assert_eq!(finish("", "\na\n").as_deref(), Some(""));
+        assert_eq!(finish("", ""), None);
+        assert_eq!(finish("x", "").as_deref(), Some("x"));
+        assert_eq!(finish("x", "  \n").as_deref(), Some("  x"));
+        assert_eq!(finish("a\nc", "a\r\nb\r").as_deref(), Some("a\r\nc\r"));
+        assert_eq!(finish("a\nb", "a\r\nb\r"), None);
+        assert_eq!(finish("x", "\r").as_deref(), Some("x\r"));
+        assert_eq!(finish("a\nc", "a\r\nb").as_deref(), Some("a\nc"));
     }
 }

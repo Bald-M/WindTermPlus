@@ -13,6 +13,8 @@ pub(super) struct Completion {
     changed: Option<Instant>,
     job: Option<Job<Option<String>>>,
     ghost: Option<String>,
+    /// The suggestion has just arrived.
+    fresh: bool,
     paused: Option<Instant>,
     pub error: Option<UiError>,
 }
@@ -22,22 +24,42 @@ pub(super) fn byte(text: &str, at: usize) -> usize {
     text.char_indices().nth(at).map_or(text.len(), |(i, _)| i)
 }
 
-/// Rows moved down to make room for a suggestion with several lines.
-#[derive(Clone, Copy)]
+/// A suggestion laid out after the cursor, wrapped like the text of the editor.
+fn layout(
+    ctx: &Context,
+    galley: &Galley,
+    at: usize,
+    ghost: &str,
+    font: &egui::FontId,
+) -> Arc<Galley> {
+    let cursor = galley.pos_from_cursor(CCursor::new(at));
+    let format = egui::TextFormat::simple(font.clone(), egui::Color32::PLACEHOLDER);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = galley.job.wrap.max_width;
+    job.first_row_min_height = cursor.height();
+    job.append(ghost, cursor.left(), format);
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+/// Rows moved down to make room for a suggestion with several rows.
 pub(super) struct Room {
     at: usize,
     len: usize,
-    lines: usize,
+    ghost: String,
 }
 
 impl Room {
-    pub fn open(self, galley: Arc<Galley>) -> Arc<Galley> {
+    pub fn open(&self, ctx: &Context, galley: Arc<Galley>, font: &egui::FontId) -> Arc<Galley> {
         // The text may have changed since the suggestion was made.
-        if self.lines == 0 || galley.text().len() != self.len {
+        if galley.text().len() != self.len {
             return galley;
         }
         let row = galley.layout_from_cursor(CCursor::new(self.at)).row;
-        let space = self.lines as f32 * galley.rows[row].rect().height();
+        let ghost = layout(ctx, &galley, self.at, &self.ghost, font);
+        let space = ghost.size().y - galley.rows[row].rect().height();
+        if space <= 0. {
+            return galley;
+        }
         let mut galley = Arc::unwrap_or_clone(galley);
         for row in &mut galley.rows[row + 1..] {
             row.pos.y += space;
@@ -63,7 +85,7 @@ impl Completion {
         Some(Room {
             at: self.at,
             len: self.len,
-            lines: self.ghost()?.matches('\n').count(),
+            ghost: self.ghost()?.into(),
         })
     }
 
@@ -110,6 +132,7 @@ impl Completion {
         self.job = None;
         match result {
             Ok(ghost) => {
+                self.fresh = ghost.is_some();
                 self.ghost = ghost;
                 self.error = None;
             }
@@ -153,18 +176,18 @@ impl Completion {
         }));
     }
 
-    pub fn paint(&self, ui: &Ui, p: Palette, output: &TextEditOutput, font: &egui::FontId) {
+    pub fn paint(&mut self, ui: &Ui, p: Palette, output: &TextEditOutput, font: &egui::FontId) {
         let Some(ghost) = self.ghost() else { return };
+        let galley = layout(ui.ctx(), &output.galley, self.at, ghost, font);
         let cursor = output.galley.pos_from_cursor(CCursor::new(self.at));
-        let origin = output.galley_pos.to_vec2();
-        let painter = ui.painter_at(ui.clip_rect().intersect(output.response.rect));
-        for (i, line) in ghost.split('\n').enumerate() {
-            let x = if i == 0 { cursor.left() } else { 0. };
-            let at = egui::pos2(x, cursor.top() + i as f32 * cursor.height()) + origin;
-            let ink = p.text.gamma_multiply(0.45);
-            // Lay out like the editor, which draws a tab as four spaces.
-            let galley = painter.layout_no_wrap(line.to_owned(), font.clone(), ink);
-            painter.galley(at, galley, ink);
+        let cursor = cursor.translate(output.galley_pos.to_vec2());
+        let at = egui::pos2(output.galley_pos.x, cursor.top());
+        let area = Rect::from_min_size(at, galley.size());
+        let ink = p.text.gamma_multiply(0.45);
+        ui.painter().galley(at, galley, ink);
+        // Show all of it, unless the user has scrolled away.
+        if std::mem::take(&mut self.fresh) && ui.clip_rect().intersects(cursor) {
+            ui.scroll_to_rect(area, None);
         }
     }
 }
@@ -216,18 +239,24 @@ mod tests {
         let _ = ctx.run(Default::default(), |ctx| {
             let font = egui::FontId::monospace(12.);
             let text = "a\nb\nc".to_owned();
-            let old = ctx.fonts_mut(|f| f.layout_no_wrap(text, font, egui::Color32::WHITE));
-            let room = |len| Room {
-                at: 3,
-                len,
-                lines: 2,
+            let old = ctx.fonts_mut(|f| f.layout(text, font.clone(), egui::Color32::WHITE, 200.));
+            let room = |at, len, ghost: &str| {
+                let ghost = ghost.into();
+                Room { at, len, ghost }.open(ctx, old.clone(), &font)
             };
-            let new = room(5).open(old.clone());
+            let new = room(3, 5, "x\ny\nz");
             let height = old.rows[1].rect().height();
             assert_eq!(new.rows[1].pos, old.rows[1].pos);
             assert_eq!(new.rows[2].pos.y, old.rows[2].pos.y + 2. * height);
             assert_eq!(new.size().y, old.size().y + 2. * height);
-            assert_eq!(room(4).open(old.clone()).size(), old.size());
+            assert_eq!(room(3, 5, "x").size(), old.size());
+            assert_eq!(room(3, 4, "x\ny").size(), old.size());
+            // A long line takes several rows, also when none of it fits after the cursor.
+            for ghost in ["wide ".repeat(60), "w".repeat(290)] {
+                let ghost = layout(ctx, &old, 3, &ghost, &font);
+                assert!(ghost.rows.len() > 1 && ghost.size().x <= 200.);
+                assert!((ghost.size().y / height).fract() < 0.01);
+            }
         });
     }
 }
