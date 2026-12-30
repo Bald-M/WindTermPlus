@@ -6,6 +6,8 @@ use std::{fs, path::Path, sync::mpsc};
 
 mod actions;
 mod attributes;
+mod document;
+pub(super) use document::Document;
 mod form;
 pub(super) use form::{Form, Job};
 mod footer;
@@ -576,6 +578,14 @@ impl TerminalApp {
                     ))));
                 }
                 Action::Open => enter = Some(path),
+                Action::View { edit } => {
+                    self.dialog = Some(Dialog::Document(Box::new(Document::new(
+                        ui.ctx(),
+                        files,
+                        path,
+                        edit,
+                    ))));
+                }
                 Action::Edit if remote => {}
                 Action::Edit => {
                     let mut open = std::process::Command::new("/usr/bin/open");
