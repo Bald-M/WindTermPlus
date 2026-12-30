@@ -36,17 +36,19 @@ impl TerminalApp {
             let needle = bar.query.trim().to_lowercase();
             let history = bar.history();
             let height = (ui.ctx().content_rect().height() * 0.36).min(260.);
+            let found: Vec<_> = history
+                .list(scope)
+                .filter(|t| needle.is_empty() || t.to_lowercase().contains(&needle))
+                .collect();
+            let row = ui.spacing().interact_size.y.max(23.);
+            // Only lay out the rows in view. The history can hold many thousands.
             ScrollArea::vertical()
                 .max_height(height)
                 .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let mut empty = true;
-                    for text in history
-                        .list(scope)
-                        .filter(|t| needle.is_empty() || t.to_lowercase().contains(&needle))
-                    {
-                        empty = false;
+                .show_rows(ui, row, found.len().max(1), |ui, rows| {
+                    for text in found.get(rows).unwrap_or_default() {
                         ui.horizontal(|ui| {
+                            ui.set_height(row);
                             let preview = text.replace("\r\n", "\n").replace(['\r', '\n'], " ↵ ");
                             let size = vec2(ui.available_width() - 32., 23.);
                             let item =
@@ -67,7 +69,7 @@ impl TerminalApp {
                                 ))
                                 .clicked()
                             {
-                                selected = Some(text.to_owned());
+                                selected = Some((*text).to_owned());
                                 ui.close();
                             }
                             if ui
@@ -75,11 +77,11 @@ impl TerminalApp {
                                 .on_hover_text(lang.pick("Delete this command", "删除这条命令"))
                                 .clicked()
                             {
-                                deletion = Some(Some(text.to_owned()));
+                                deletion = Some(Some((*text).to_owned()));
                             }
                         });
                     }
-                    if empty {
+                    if found.is_empty() {
                         ui.weak(if needle.is_empty() {
                             lang.pick("No command history", "暂无命令历史")
                         } else {

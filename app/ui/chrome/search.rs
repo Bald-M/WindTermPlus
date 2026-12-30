@@ -101,11 +101,12 @@ impl TerminalApp {
         .clicked();
         // Find Next/Previous are dispatched by editor_shortcuts before the
         // text field. Only the local Enter and Escape gestures belong here.
+        let keys = search.keys;
         let (enter, shift, escape) = ui.input(|i| {
             (
-                i.key_pressed(Key::Enter),
+                keys && i.key_pressed(Key::Enter),
                 i.modifiers.shift,
-                i.key_pressed(Key::Escape),
+                keys && i.key_pressed(Key::Escape),
             )
         });
         if (changed && self.cfg.interface.incremental_search) || enter || prev || next || all {

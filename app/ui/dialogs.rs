@@ -375,7 +375,20 @@ impl TerminalApp {
                 }
             }
         });
-        let mut closing = response.should_close();
+        // A click outside must not discard what was typed.
+        let stray = response.backdrop_response.clicked()
+            && !response.response.should_close()
+            && matches!(
+                dialog,
+                Dialog::Server { .. }
+                    | Dialog::Preferences { .. }
+                    | Dialog::Login(_)
+                    | Dialog::Filer(_)
+                    | Dialog::Transfer { .. }
+                    | Dialog::Rename { .. }
+                    | Dialog::Highlights { .. }
+            );
+        let mut closing = !stray && response.should_close();
         if closing && let Dialog::Document(doc) = &mut dialog {
             closing = !doc.hold();
         }
@@ -391,6 +404,13 @@ impl TerminalApp {
             if matches!(dialog, Dialog::Filer(_) | Dialog::Document(_)) && self.dialog.is_none() {
                 self.files.restore_focus = true;
                 ctx.request_discard("restore file list focus");
+            }
+            if let Dialog::Quit { parent, .. } = dialog {
+                if self.dialog.is_none() && !self.quitting {
+                    self.dialog = parent.map(|parent| *parent);
+                }
+                ctx.request_repaint();
+                return;
             }
             if let Dialog::Execute { id, .. } = &dialog
                 && Some(*id) == self.desk.active_id()
@@ -1049,7 +1069,7 @@ impl TerminalApp {
                     ui.close();
                 }
             }
-            Dialog::Quit { silence } => self.quit_dialog(ctx, ui, p, silence),
+            Dialog::Quit { silence, .. } => self.quit_dialog(ctx, ui, p, silence),
             Dialog::Highlights { serial, texts } => {
                 ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 190.).max(155.))
