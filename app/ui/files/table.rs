@@ -9,6 +9,10 @@ pub(super) enum Action {
     Remote(actions::Kind),
     Open,
     Edit,
+    /// Show a remote file in a window, for editing or read-only.
+    View {
+        edit: bool,
+    },
     CopyDirectory,
     InsertDirectory,
     CopyName,
@@ -338,6 +342,8 @@ impl Files {
                     if double_click(&r, &entry.path) {
                         if entry.directory {
                             enter = Some(entry.path.clone())
+                        } else if self.socket.is_some() {
+                            chosen = Some((Action::View { edit: true }, entry.path.clone()));
                         } else {
                             insert = Some(entry.path.clone())
                         }

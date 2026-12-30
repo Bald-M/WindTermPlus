@@ -186,7 +186,7 @@ impl<W: Write, R: Read> Client<W, R> {
         result
     }
 
-    fn write_file(&mut self, source: &mut fs::File, file: &[u8]) -> io::Result<()> {
+    fn write_file(&mut self, source: &mut impl Read, file: &[u8]) -> io::Result<()> {
         let mut buf = vec![0; CHUNK + 12];
         let mut offset = 0u64;
         loop {
@@ -227,6 +227,85 @@ impl<W: Write, R: Read> Client<W, R> {
         Err(ErrorKind::Unsupported.into())
     }
 
+    /// The bytes at an offset, or None at the end of the file.
+    fn read_chunk(&mut self, file: &[u8], offset: u64) -> io::Result<Option<Vec<u8>>> {
+        let mut args = [0; 12];
+        args[..8].copy_from_slice(&offset.to_be_bytes());
+        args[8..].copy_from_slice(&(CHUNK as u32).to_be_bytes());
+        let reply = self.request(5, file, &args)?; // READ
+        if reply[0] == STATUS {
+            return Ok(None);
+        }
+        if reply[0] != 103 {
+            // DATA
+            return Err(INVALID.into());
+        }
+        let data = string(&mut &reply[5..])?;
+        if data.is_empty() || data.len() > CHUNK {
+            return Err(INVALID.into());
+        }
+        Ok(Some(data.to_vec()))
+    }
+
+    // Opening a pipe can block the server and a device can have side effects.
+    // Links are followed: editing one changes the file that it points to.
+    fn open_regular(&mut self, path: &Path, flags: u32) -> io::Result<Vec<u8>> {
+        let stat = self.request(17, raw(path), &[])?; // STAT
+        if stat[0] != 105 {
+            return Err(INVALID.into());
+        }
+        if Attributes::read(&mut &stat[5..])?.kind() != 0o100000 {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let mut args = flags.to_be_bytes().to_vec();
+        args.extend([0; 4]);
+        let reply = self.request(3, raw(path), &args)?; // OPEN
+        Ok(handle(&reply)?.to_vec())
+    }
+
+    fn read_up_to(&mut self, file: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+        let mut content = Vec::new();
+        while content.len() < limit
+            && let Some(data) = self.read_chunk(file, content.len() as u64)?
+        {
+            content.extend(data);
+        }
+        content.truncate(limit);
+        Ok(content)
+    }
+
+    /// The start of a file, at most `limit` bytes.
+    pub fn read(&mut self, path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+        let file = self.open_regular(path, 1)?;
+        let content = self.read_up_to(&file, limit)?;
+        self.status(4, &file, &[])?;
+        Ok(content)
+    }
+
+    /// Write new content in place, which keeps the owner, permissions and
+    /// links. Returns false without writing if the file is not `expected`.
+    pub fn replace(
+        &mut self,
+        path: &Path,
+        expected: Option<&[u8]>,
+        content: &[u8],
+    ) -> io::Result<bool> {
+        let file = self.open_regular(path, if expected.is_some() { 1 | 2 } else { 2 })?;
+        if let Some(expected) = expected
+            && self.read_up_to(&file, expected.len() + 1)? != expected
+        {
+            self.status(4, &file, &[])?;
+            return Ok(false);
+        }
+        self.write_file(&mut &content[..], &file)?;
+        // Shorten the file last, so a failed write never leaves it empty.
+        let mut attrs = 1u32.to_be_bytes().to_vec(); // SSH_FILEXFER_ATTR_SIZE
+        attrs.extend((content.len() as u64).to_be_bytes());
+        self.status(10, &file, &attrs)?; // FSETSTAT
+        self.status(4, &file, &[])?;
+        Ok(true)
+    }
+
     fn download_file(&mut self, path: &Path, temp: &Path) -> io::Result<()> {
         let attrs = self.lstat(path)?;
         if attrs.kind() != 0o100000 {
@@ -240,27 +319,12 @@ impl<W: Write, R: Read> Client<W, R> {
         let reply = self.request(3, raw(path), &[0, 0, 0, 1, 0, 0, 0, 0])?; // OPEN READ
         let file = handle(&reply)?;
         let mut offset = 0u64;
-        let mut args = [0; 12];
-        args[8..].copy_from_slice(&(CHUNK as u32).to_be_bytes());
-        loop {
-            args[..8].copy_from_slice(&offset.to_be_bytes());
-            let reply = self.request(5, file, &args)?; // READ
-            if reply[0] == STATUS {
-                break;
-            }
-            if reply[0] != 103 {
-                // DATA
-                return Err(INVALID.into());
-            }
-            let data = string(&mut &reply[5..])?;
-            if data.is_empty() || data.len() > CHUNK {
-                return Err(INVALID.into());
-            }
+        while let Some(data) = self.read_chunk(file, offset)? {
             offset += data.len() as u64;
             if attrs.size.is_some_and(|n| offset > n) {
                 return Err(INVALID.into());
             }
-            dest.write_all(data)?;
+            dest.write_all(&data)?;
         }
         self.status(4, file, &[])?;
         if attrs.size.is_some_and(|n| n != offset) {

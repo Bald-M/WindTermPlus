@@ -90,6 +90,7 @@ enum Dialog {
     },
     Filer(Box<files::Form>),
     Login(Box<dialogs::LoginForm>),
+    Document(Box<files::Document>),
     Delete(usize),
     ConfirmClose(Option<(u64, bool)>),
     CloseTabs(Vec<u64>),

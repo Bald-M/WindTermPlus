@@ -287,6 +287,7 @@ impl TerminalApp {
                 Dialog::Preferences { window, .. } => {
                     window.visible(ctx.content_rect().size()).x - 18.
                 }
+                Dialog::Document(_) => 780.,
                 _ => 432.,
             };
             ui.set_width(width.min(ctx.content_rect().width() - if session { 24. } else { 32. }));
@@ -307,6 +308,7 @@ impl TerminalApp {
                 Dialog::Execute { .. } => lang.pick("Confirm Command", "确认执行命令"),
                 Dialog::Filer(form) => form.title(lang),
                 Dialog::Login(_) => lang.pick("Sign In", "登录"),
+                Dialog::Document(doc) => doc.title(lang),
                 Dialog::Transfer { .. } => lang.pick("SFTP File Transfer", "SFTP 文件传输"),
                 Dialog::Delete(_) => lang.pick("Delete Saved Session", "删除保存的连接"),
                 Dialog::Disconnect(_) => lang.pick("Disconnect Session", "断开会话"),
@@ -358,7 +360,11 @@ impl TerminalApp {
                 }
             }
         });
-        if !response.should_close() && self.dialog.is_none() {
+        let mut closing = response.should_close();
+        if closing && let Dialog::Document(doc) = &mut dialog {
+            closing = !doc.hold();
+        }
+        if !closing && self.dialog.is_none() {
             self.dialog = Some(dialog);
         } else {
             if let Dialog::Mcp(pending) = dialog {
@@ -367,7 +373,7 @@ impl TerminalApp {
                 ctx.request_repaint();
                 return;
             }
-            if matches!(dialog, Dialog::Filer(_)) && self.dialog.is_none() {
+            if matches!(dialog, Dialog::Filer(_) | Dialog::Document(_)) && self.dialog.is_none() {
                 self.files.restore_focus = true;
                 ctx.request_discard("restore file list focus");
             }
@@ -892,6 +898,7 @@ impl TerminalApp {
             }
             Dialog::Filer(form) => form.show(ui, p, self),
             Dialog::Login(form) => form.show(ctx, ui, p, self),
+            Dialog::Document(doc) => doc.show(ui, p, self),
             Dialog::Transfer { id, draft, error } => {
                 let Some(pane) = self.desk.panes.get(id) else {
                     ui.close();
