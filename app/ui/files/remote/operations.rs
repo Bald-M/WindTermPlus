@@ -9,6 +9,47 @@ fn raw(path: &Path) -> &[u8] {
     path.as_os_str().as_encoded_bytes()
 }
 
+/// An unpredictable hidden name next to the destination of an upload.
+pub(super) fn partial(path: &Path) -> PathBuf {
+    use std::hash::{BuildHasher, RandomState};
+    let tag = RandomState::new().hash_one(path);
+    path.with_file_name(format!(".windterm-{tag:016x}.part"))
+}
+
+/// Move a finished download to a name that must still be free.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn publish(temp: &Path, local: &Path) -> io::Result<()> {
+    use rustix::{
+        fs::{CWD, RenameFlags, renameat_with},
+        io::Errno,
+    };
+    match renameat_with(CWD, temp, CWD, local, RenameFlags::NOREPLACE) {
+        // exFAT and some network file systems cannot rename exclusively.
+        Err(Errno::NOTSUP | Errno::OPNOTSUPP | Errno::INVAL | Errno::NOSYS) => {
+            publish_reserved(temp, local)
+        }
+        result => Ok(result?),
+    }
+}
+
+/// Reserve the name with an empty item, which fails if it is taken, and replace that.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn publish_reserved(temp: &Path, local: &Path) -> io::Result<()> {
+    let directory = temp.is_dir();
+    if directory {
+        fs::create_dir(local)?;
+    } else {
+        fs::File::create_new(local)?;
+    }
+    fs::rename(temp, local).inspect_err(|_| {
+        let _ = if directory {
+            fs::remove_dir(local)
+        } else {
+            fs::remove_file(local)
+        };
+    })
+}
+
 fn encoded(path: &Path) -> Vec<u8> {
     let name = raw(path);
     let mut out = (name.len() as u32).to_be_bytes().to_vec();
@@ -157,8 +198,8 @@ impl<W: Write, R: Read> Client<W, R> {
         Ok(())
     }
 
-    pub fn upload(&mut self, local: &Path, path: &Path) -> io::Result<()> {
-        use std::hash::{BuildHasher, RandomState};
+    /// `temp` is a new name from `partial`, which holds the content until it is complete.
+    pub fn upload(&mut self, local: &Path, temp: &Path, path: &Path) -> io::Result<()> {
         let mut open = fs::OpenOptions::new();
         open.read(true);
         #[cfg(unix)]
@@ -174,14 +215,12 @@ impl<W: Write, R: Read> Client<W, R> {
         self.vacant(path)?;
         // Publish only after CLOSE succeeds. A failed exclusive open must
         // never cause someone else's temporary file to be removed.
-        let tag = RandomState::new().hash_one(path);
-        let temp = path.with_file_name(format!(".windterm-{tag:016x}.part"));
-        let file = self.create_handle(&temp)?;
+        let file = self.create_handle(temp)?;
         let result = self.write_file(&mut source, &file);
         let close = self.status(4, &file, &[]);
-        let result = result.and(close).and_then(|_| self.rename(&temp, path));
+        let result = result.and(close).and_then(|_| self.rename(temp, path));
         if result.is_err() {
-            let _ = self.status(13, raw(&temp), &[]);
+            let _ = self.status(13, raw(temp), &[]);
         }
         result
     }
@@ -218,11 +257,7 @@ impl<W: Write, R: Read> Client<W, R> {
             self.download_file(path, &temp)?;
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use rustix::fs::{CWD, RenameFlags, renameat_with};
-            renameat_with(CWD, temp, CWD, local, RenameFlags::NOREPLACE)?;
-            Ok(())
-        }
+        return publish(&temp, local);
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         Err(ErrorKind::Unsupported.into())
     }
@@ -318,16 +353,21 @@ impl<W: Write, R: Read> Client<W, R> {
         let mut dest = options.open(temp)?;
         let reply = self.request(3, raw(path), &[0, 0, 0, 1, 0, 0, 0, 0])?; // OPEN READ
         let file = handle(&reply)?;
+        // A log can grow during the download. Take what it held at the start.
+        // Files in /proc report no size, so read those to the end.
+        let size = attrs.size.filter(|n| *n > 0);
         let mut offset = 0u64;
-        while let Some(data) = self.read_chunk(file, offset)? {
-            offset += data.len() as u64;
-            if attrs.size.is_some_and(|n| offset > n) {
-                return Err(INVALID.into());
+        while size.is_none_or(|n| offset < n)
+            && let Some(mut data) = self.read_chunk(file, offset)?
+        {
+            if let Some(n) = size {
+                data.truncate(usize::try_from(n - offset).unwrap_or(usize::MAX));
             }
+            offset += data.len() as u64;
             dest.write_all(&data)?;
         }
         self.status(4, file, &[])?;
-        if attrs.size.is_some_and(|n| n != offset) {
+        if size.is_some_and(|n| n != offset) {
             return Err(ErrorKind::UnexpectedEof.into());
         }
         Ok(())

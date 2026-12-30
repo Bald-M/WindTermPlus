@@ -21,6 +21,21 @@ pub(super) fn list(socket: &Path, path: PathBuf, hidden: bool) -> Result<Listing
     })
 }
 
+pub(super) fn upload(socket: &Path, local: PathBuf, path: PathBuf) -> io::Result<()> {
+    let temp = operations::partial(&path);
+    let part = temp.clone();
+    let result = channel(socket, move |s| s.upload(&local, &temp, &path));
+    // A stalled channel accepts no more requests, so it cannot remove its own
+    // partial file. Try once on a new one, without delaying the error.
+    if matches!(&result, Err(e) if e.kind() == io::ErrorKind::TimedOut) {
+        let socket = socket.to_owned();
+        std::thread::spawn(move || {
+            let _ = channel(&socket, move |s| s.remove(&part, false));
+        });
+    }
+    result
+}
+
 pub(super) fn channel<T: Send + 'static>(
     socket: &Path,
     run: impl FnOnce(&mut Client) -> io::Result<T> + Send + 'static,

@@ -288,13 +288,19 @@ impl Form {
         ctx: &Context,
         run: impl FnOnce(&mut remote::Client) -> io::Result<()> + Send + 'static,
     ) -> Job {
+        self.start(ctx, move |socket| remote::channel(socket, run))
+    }
+
+    fn start(
+        &self,
+        ctx: &Context,
+        run: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    ) -> Job {
         Job {
             socket: self.socket.clone(),
             directory: self.directory.clone(),
             kind: self.kind,
-            result: start(ctx, &self.socket, move |socket| {
-                remote::channel(socket, run)
-            }),
+            result: start(ctx, &self.socket, run),
         }
     }
 
@@ -356,7 +362,7 @@ impl Form {
                         .file_name()
                         .ok_or(lang.pick("Choose a file.", "请选择文件。"))?;
                     let dest = self.directory.join(name);
-                    self.job(ctx, move |s| s.upload(&local, &dest))
+                    self.start(ctx, move |socket| remote::upload(socket, local, dest))
                 }
             }
             Remove => {
@@ -431,13 +437,8 @@ impl Form {
                             crate::language::local_format!(lang, "{size} Bytes", "{size} 字节"),
                         );
                     }
-                    if let Some(time) = a.modified {
-                        row(
-                            lang.pick("Date Modified", "修改时间"),
-                            chrono::DateTime::<chrono::Local>::from(time)
-                                .format("%Y/%m/%d %H:%M:%S")
-                                .to_string(),
-                        );
+                    if let Some(date) = a.modified.and_then(date) {
+                        row(lang.pick("Date Modified", "修改时间"), date);
                     }
                     if let Some((uid, gid)) = a.owner {
                         row("UID / GID", format!("{uid} / {gid}"));

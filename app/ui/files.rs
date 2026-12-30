@@ -105,6 +105,21 @@ impl Sort {
 }
 
 /// Whole units have no fraction, kilobytes have one digit and larger units two.
+/// The local time of a file, or nothing if the calendar cannot represent it.
+/// Damaged file systems can hold such times, and chrono panics on converting them.
+fn date(time: std::time::SystemTime) -> Option<String> {
+    use chrono::TimeZone;
+    let seconds = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).ok()?,
+        Err(before) => {
+            let before = before.duration();
+            -i64::try_from(before.as_secs()).ok()? - i64::from(before.subsec_nanos() > 0)
+        }
+    };
+    let time = chrono::Local.timestamp_opt(seconds, 0).single()?;
+    Some(time.format("%Y/%m/%d %H:%M:%S").to_string())
+}
+
 pub(super) fn bytes(size: u64) -> String {
     let (unit, name, digits) = match size {
         0..1_000 => (1, "Bytes", 0),
@@ -660,6 +675,23 @@ fn pointer_input(pos: egui::Pos2, click: bool) -> egui::RawInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_outside_the_calendar_have_no_label() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let far = |seconds| {
+            UNIX_EPOCH
+                .checked_add(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        assert_eq!(date(far(99_999_999_999_999)), None);
+        // The last second that chrono knows, which a time zone can push further.
+        assert!(date(far(8_210_266_876_799)).is_some());
+        assert_eq!(date(far(8_210_266_876_800)), None);
+        assert_eq!(date(far(86_400 * 365)).unwrap().len(), 19);
+        let before = UNIX_EPOCH - Duration::from_millis(86_400_500);
+        assert!(date(before).unwrap().starts_with("1969/12/3"));
+    }
 
     #[cfg(unix)]
     #[test]
