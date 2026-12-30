@@ -1181,3 +1181,31 @@ fn correction_enter_submits_the_original_line_and_tab_fixes_a_middle_token() {
             .contains("command not found: grap")
     );
 }
+
+#[test]
+fn correction_honors_custom_tab_widgets_and_keeps_the_click_action() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(
+        home.path(),
+        AiSettings {
+            correction_delay: 100,
+            ..Default::default()
+        },
+    );
+    run_line(&ctx, &mut app, "bindkey -s '^I' 'USER-TAB'");
+    write(&ctx, &mut app, "git chekout");
+    wait_label(&ctx, &mut app, "chekout → checkout");
+    let out = window_frame(&ctx, &mut app, vec![]);
+    assert!(label_rect(&out, "Tab 修复").is_none());
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "custom binding", |app| {
+        line(app).as_deref() == Some("git chekoutUSER-TAB")
+    });
+    app.active().unwrap().input(vec![21]);
+    ready(&ctx, &mut app);
+    write(&ctx, &mut app, "git chekout");
+    click_hint(&ctx, &mut app, "chekout → checkout");
+    until(&ctx, &mut app, "clicked replacement", |app| {
+        line(app).as_deref() == Some("git checkout")
+    });
+}

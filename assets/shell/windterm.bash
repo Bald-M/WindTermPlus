@@ -15,8 +15,12 @@ __windterm_replace() {
     [[ $left$right != *[[:cntrl:]]* ]] || return
     READLINE_LINE=$left$right READLINE_POINT=${#left}
 }
-if (( BASH_VERSINFO[0] >= 4 )); then
-    bind -x '"\e[7337~":__windterm_replace' 2>/dev/null && __windterm_editor=1
+# Use a private sequence only when Readline can report its bindings.
+if [[ -o emacs ]] && bind -X >/dev/null 2>&1; then
+    case $(bind -p; bind -s; bind -X) in
+        *'"\e[7337~"'*) ;;
+        *) bind -x '"\e[7337~":__windterm_replace' 2>/dev/null ;;
+    esac
 fi
 
 __windterm_prompt() {
@@ -32,20 +36,22 @@ __windterm_prompt() {
         3*|*'133;B'*) ;;
         *) PS1=$PS1'\[\033]133;B\007\]' ;;
     esac
-    local words
-    if [[ $PATH != "${__windterm_path-}" ]]; then
+    local words names
+    names=$(compgen -A alias -A function | LC_ALL=C command -p tr -cs 'a-zA-Z0-9_.+-' ' ')
+    if [[ $PATH != "${__windterm_path-}" || $names != "${__windterm_names-}" ]]; then
         __windterm_path=$PATH
         # Bash 3.2's global substitution is quadratic on long command lists.
         words=$(compgen -A command | LC_ALL=C command -p tr -cs 'a-zA-Z0-9_.+-' ' ')
         [[ $words == *[[:cntrl:]]* ]] || printf '\033]7337;commands;%s\007' "$words"
+        __windterm_names=$names
+        printf '\033]7337;locals;%s\007' "$names"
     fi
-    words=$(compgen -A alias -A function | LC_ALL=C command -p tr -cs 'a-zA-Z0-9_.+-' ' ')
-    if [[ $words != "${__windterm_names-}" && $words != *[[:cntrl:]]* ]]; then
-        __windterm_names=$words
-        printf '\033]7337;locals;%s\007' "$words"
-    fi
-    if [[ -n ${__windterm_editor-} ]]; then
-        printf '\033]7337;editor;bash\007'
+    if [[ -o emacs && $(bind -X 2>/dev/null) == *'"\e[7337~"'*'__windterm_replace'* ]]; then
+        if [[ $(bind -q complete 2>/dev/null) == *'"\C-i"'* ]]; then
+            printf '\033]7337;editor;bash;tab\007'
+        else
+            printf '\033]7337;editor;bash;click\007'
+        fi
     fi
     return $code
 }

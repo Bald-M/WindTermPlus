@@ -51,7 +51,7 @@ enum Mark {
     Done(Option<i32>),
     Directory(String),
     Line(Option<Report>),
-    Editor(Editor),
+    Editor(Editor, bool),
     Commands(String),
     Locals(String),
 }
@@ -68,6 +68,7 @@ pub(crate) struct State {
     pub exit: Option<i32>,
     pub directory: Option<String>,
     pub editor: Option<Editor>,
+    pub standard_tab: bool,
     // Per PTY, including for SSH. Never share these with a reconnected pane.
     pub commands: Arc<str>,
     pub locals: Arc<str>,
@@ -112,7 +113,10 @@ impl State {
             Mark::Directory(path) => self.directory = Some(path),
             Mark::Commands(names) => self.commands = names.into(),
             Mark::Locals(names) => self.locals = names.into(),
-            Mark::Editor(editor) => self.editor = Some(editor),
+            Mark::Editor(editor, standard_tab) => {
+                self.editor = Some(editor);
+                self.standard_tab = standard_tab;
+            }
             Mark::Line(report) => {
                 self.phase = Phase::Input;
                 self.report = Some(report);
@@ -123,6 +127,7 @@ impl State {
     fn enter(&mut self, phase: Phase) {
         if phase != Phase::Input {
             self.editor = None;
+            self.standard_tab = false;
         }
         self.phase = phase;
         self.column = None;
@@ -170,8 +175,15 @@ fn parse(payload: &[u8]) -> Option<Mark> {
             let value = value.strip_prefix("file://")?;
             Some(Mark::Directory(decode(&value[value.find('/')?..])?))
         }
-        "7337" if value == "editor;zsh" => Some(Mark::Editor(Editor::Zsh)),
-        "7337" if value == "editor;bash" => Some(Mark::Editor(Editor::Bash)),
+        "7337" if value.starts_with("editor;") => {
+            let (shell, binding) = value[7..].split_once(';')?;
+            let editor = match shell {
+                "zsh" => Editor::Zsh,
+                "bash" => Editor::Bash,
+                _ => return None,
+            };
+            Some(Mark::Editor(editor, binding == "tab"))
+        }
         "7337" if value.starts_with("commands;") => Some(Mark::Commands(value[9..].into())),
         "7337" if value.starts_with("locals;") => Some(Mark::Locals(value[7..].into())),
         "7337" => Some(Mark::Line(

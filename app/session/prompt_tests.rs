@@ -209,6 +209,7 @@ fn a_remote_password_prompt_or_plain_output_is_not_a_command_line() {
             at_end: true,
             confirmed: false,
             edit_cursor: None,
+            standard_tab: false,
         })
     );
     // A grey suggestion drawn by the remote shell takes precedence over ours.

@@ -70,7 +70,10 @@ if [[ -o interactive ]] && (( ! ${+_windterm_loaded} )); then
             _windterm_osc "7337;locals;$words"
         fi
         if [[ $(bindkey '^[[7337~') == *' _windterm_replace' ]]; then
-            _windterm_osc '7337;editor;zsh'
+            case $(bindkey '^I') in
+                '"^I" expand-or-complete'|'"^I" complete-word') _windterm_osc '7337;editor;zsh;tab' ;;
+                *) _windterm_osc '7337;editor;zsh;click' ;;
+            esac
         fi
     }
 

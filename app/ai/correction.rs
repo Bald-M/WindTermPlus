@@ -32,16 +32,18 @@ const COMMON: &str = "awk bash brew cargo cat chmod chown curl cut date diff doc
 fn subcommands(command: &str) -> &'static str {
     match command {
         "git" => {
-            "add bisect blame branch checkout cherry-pick clean clone commit config diff fetch grep init log merge mv pull push rebase remote reset restore revert rm show stash status switch tag worktree"
+            "add bisect blame branch checkout cherry-pick clean clone commit config diff fetch grep init log merge mv pull push rebase remote reset restore revert rm show stage stash status switch tag worktree"
         }
         "docker" | "podman" => {
-            "build compose container exec images inspect kill login logs network ps pull push restart run start stop volume"
+            "build compose container exec images inspect kill login logs network ps pull push restart run start stats stop tag top volume"
         }
         "kubectl" => {
-            "apply config create delete describe exec explain get logs port-forward rollout scale top version"
+            "apply config create delete describe edit exec explain get logs port-forward rollout scale set top version"
         }
-        "cargo" => "add build check clean clippy doc fetch fmt install new publish run test update",
-        "npm" | "yarn" => "add build init install publish run start test uninstall update",
+        "cargo" => {
+            "add build check clean clippy doc fetch fmt install new publish run test tree update"
+        }
+        "npm" | "yarn" => "add build init install publish run start stop test uninstall update",
         "systemctl" => "daemon-reload disable enable reload restart start status stop",
         _ => "",
     }
@@ -189,7 +191,19 @@ impl Dictionary<'_> {
         };
         if let Some(right) = nearest(word, choices.split_whitespace(), limit) {
             let target = parent.unwrap_or(right);
+            // Tool-specific vocabularies are incomplete. Only suggest Tab for
+            // long subcommands with a missing letter or an adjacent swap.
+            let unambiguous = parent.is_none()
+                || (right.len() >= 6
+                    && (word.len() < right.len()
+                        || word
+                            .bytes()
+                            .zip(right.bytes())
+                            .filter(|(a, b)| a != b)
+                            .count()
+                            == 2));
             let tab = self.cfg.correction_tab
+                && unambiguous
                 && !prefix
                 && self.commands.contains(target)
                 && !self.aliases.contains(target)
@@ -376,6 +390,42 @@ mod tests {
             ..cfg
         };
         assert!(find(line, 4, NAMES, &cfg).is_none());
+    }
+
+    #[test]
+    fn incomplete_subcommand_dictionaries_cannot_claim_native_tab() {
+        let names = ["docker podman kubectl git npm cargo", ""];
+        let cfg = AiSettings::default();
+        for line in [
+            "docker top",
+            "podman top",
+            "kubectl set",
+            "docker tag",
+            "docker stats",
+            "kubectl edit",
+            "git stage",
+            "git check",
+            "npm stop",
+            "cargo tree",
+        ] {
+            assert!(find(line, line.len(), names, &cfg).is_none(), "{line}");
+        }
+        // Short or speculative subcommand matches can be useful hints, but
+        // cannot establish that a plug-in or completion has no candidates.
+        for line in [
+            "docker pul",
+            "git pusx",
+            "kubectl fet",
+            "git statuz",
+            "npm starx",
+        ] {
+            assert!(
+                find(line, line.len(), names, &cfg).is_none_or(|issue| !issue.tab),
+                "{line}"
+            );
+        }
+        let ext = find("git chekout", 11, ["git git-chekout-extra", ""], &cfg).unwrap();
+        assert!(!ext.tab);
     }
 
     #[test]

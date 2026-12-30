@@ -77,7 +77,7 @@ pub(super) fn draw(
         let label = match &issue.replacement {
             Some(fix) => {
                 clickable = check.source.edit_cursor.is_some();
-                tab = clickable && issue.tab && !check.preview;
+                tab = clickable && check.source.standard_tab && issue.tab && !check.preview;
                 tooltip = if !clickable {
                     lang.pick(
                         "Update shell integration to apply edits",

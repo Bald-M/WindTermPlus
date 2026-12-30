@@ -19,6 +19,8 @@ pub(crate) struct Input {
     pub confirmed: bool,
     /// Byte offset in the full buffer, only for a supported integration.
     pub edit_cursor: Option<usize>,
+    /// Custom shell widgets keep their Tab even when a click can fix a typo.
+    pub standard_tab: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +142,7 @@ impl Session {
                     text: report.text.clone(),
                     at_end: report.at_end,
                     confirmed: true,
+                    standard_tab: marks.standard_tab,
                     edit_cursor: if marks.editor != Some(marks::Editor::Zsh) {
                         None
                     } else if report.at_end {
@@ -174,7 +177,9 @@ impl Session {
                 let edit_cursor = (marks.editor == Some(marks::Editor::Bash)
                     && marks.column.is_some())
                 .then_some(text.len());
-                if edit_cursor.is_some() && !at_end {
+                if let Some(point) = edit_cursor
+                    && !at_end
+                {
                     let mut line = cursor.line;
                     let mut column = cursor.column.0;
                     loop {
@@ -191,12 +196,13 @@ impl Session {
                         column = 0;
                         line += 1i32;
                     }
-                    text.truncate(text.trim_end_matches(' ').len());
+                    text.truncate(text.trim_end_matches(' ').len().max(point));
                 }
                 Input {
                     text,
                     at_end,
                     edit_cursor,
+                    standard_tab: marks.standard_tab,
                     confirmed: marks.phase != Phase::Unknown,
                 }
             }
