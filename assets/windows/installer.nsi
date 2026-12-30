@@ -46,6 +46,7 @@ Section
     !insertmacro STOP_IF_RUNNING
     SetOutPath "$INSTDIR"
     File "${STAGE}\WindTermPlus.exe"
+    File "${STAGE}\WindTermPlus-LICENSE.txt"
     File "${STAGE}\RobotoMono-LICENSE.txt"
     File "${STAGE}\FiraCode-OFL.txt"
     File "${STAGE}\NerdFonts-LICENSE.txt"
@@ -66,6 +67,7 @@ Section "Uninstall"
     ClearErrors
     Delete "$INSTDIR\WindTermPlus.exe"
     !insertmacro STOP_IF_RUNNING
+    Delete "$INSTDIR\WindTermPlus-LICENSE.txt"
     Delete "$INSTDIR\RobotoMono-LICENSE.txt"
     Delete "$INSTDIR\FiraCode-OFL.txt"
     Delete "$INSTDIR\NerdFonts-LICENSE.txt"

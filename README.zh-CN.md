@@ -1,67 +1,116 @@
+<img align="right" src="assets/WindTermPlus.png" width="48" alt="">
+
 # WindTermPlus
 
-[English](README.md) · 简体中文
+[English](README.md) · **简体中文** · [入门](#快速开始) · [MCP](#codex-和-claude-code) · [MIT](LICENSE)
 
-WindTermPlus 是用 Rust 独立实现的桌面终端。支持 macOS、Windows 和 Linux，提供本地 Shell、SSH、SFTP、多标签、可拖动分屏、回滚搜索、中文输入和深浅主题。主程序使用 eframe / egui 绘制界面，由 alacritty_terminal 处理伪终端和 VT 序列。
+WindTermPlus 将本地 Shell、SSH 和 SFTP 放在同一个窗口里，支持 **macOS、Windows 和 Linux**。你可以让 AI 助手起草命令，也可以把选定的终端授权给 Codex 或 Claude Code。这款桌面终端受 [WindTerm](https://github.com/kingToolbox/WindTerm) 启发，使用 Rust 独立开发。
 
-[使用与开发](docs/terminal.md) · [Rust 源码](app/) · [原版分析报告](docs/analysis.md) · [协作约定](AGENTS.md)
+## AI 助手
 
-![WindTermPlus 实际窗口中的本地 Shell 和只读 Vim 分屏，右侧为示例连接和历史命令](docs/images/terminal.png)
+试着输入 **「统计 `access.log` 中每个路径返回 HTTP 500 的次数」**。助手会给出命令并解释它的作用。按 `Tab` 把命令插入终端，核对后再按回车执行。
 
-[默认启动界面](docs/images/startup.png) · [会话窗口](docs/images/session.png) · [语言选择](docs/images/language.png) · [SSH 认证设置](docs/images/authentication.png)
+![WindTermPlus 生成命令并插入 zsh，按路径统计错误次数，再次输入时从历史记录补全命令](docs/images/ai-command.zh-CN.gif)
 
-## 运行 Rust 版
+*演示使用本机模拟服务提供的预设回复。zsh 实际读取了 296 条示例访问记录，统计出的 13 次错误中有 8 次来自 `/checkout`。*
 
-准备 Rust 1.88 或更新版本和 Xcode Command Line Tools。在仓库根目录运行以下命令。首次构建需要下载 Cargo 依赖。
+```sh
+awk '$9 == 500 {print $7}' access.log | sort | uniq -c
+```
+
+示例使用 Unix 命令行工具。执行前请确认日志的第 9 个字段是 HTTP 状态码，第 7 个字段是请求路径。在这个例子中，默认发送给模型的只有需求和基本会话信息，日志文件由本地 Shell 读取。
+
+### 配置模型
+
+1. 打开 **偏好设置 → AI 助手**，选择服务商，核对接口地址，按需填写 API Key。在下拉列表选择模型或手动填写模型 ID。点击 **测试连接**，再点击 **应用设置**。
+2. 在空命令行按 `⌘I`（macOS）或 `Ctrl+Shift+I`（Windows 和 Linux）。配置模型后，也可以输入 `#` 唤起助手。写下需求，在需求框按回车生成建议。
+3. 你可以编辑、复制或重新生成建议。按 `Tab` 只插入命令，在命令框按回车可直接执行，按 `Esc` 关闭助手。
+
+多步任务会逐条展示命令。每执行一步，先查看终端输出，再打开助手继续下一步。默认情况下，助手标记为高风险的命令需要二次确认。风险检测可能遗漏危险操作，**执行前请逐条核对**。
+
+**本地模型**可通过 Ollama 或 LM Studio 接入。**云端服务**支持 OpenAI、Anthropic（Claude）、DeepSeek、火山引擎（方舟）、通义千问和智谱 AI。也可以填写其他兼容 OpenAI Chat Completions 的接口地址。
+
+### 模型会收到哪些内容
+
+| 功能 | 工作方式 |
+| --- | --- |
+| 历史补全 | 在本机匹配，无需模型或 API Key。本地和 SSH 会话分别匹配各自的历史。只有本地会话会用到 Shell 历史文件。按 `Tab` 或 `→` 采纳灰字建议，按 `Esc` 取消。 |
+| 生成命令 | 默认向配置的服务发送你的需求、操作系统、Shell 名称及会话类型（本地或 SSH）。 |
+| 可选上下文 | 勾选 **允许使用终端上下文** 后，可附带工作目录和退出状态。有 Shell 集成时还可附带当前输入和最近 10 条命令。每次提问可单独选择附带最多 40 行终端输出。 |
+| 模型实时预测 | 本地和云端预测默认都关闭，均需 Shell 集成。历史中没有匹配项时，可先尝试已启用的本机模型。若仍无建议，启用云端预测后，所选服务会收到当前命令行。 |
+
+请求由本机直接发往所选服务。API Key 保存在 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service 中。自动脱敏可能遗漏敏感信息，附带输出前请先检查。[AI 设置与 Shell 集成](docs/terminal.md#ai-助手)
+
+## Codex 和 Claude Code
+
+通过 **模型上下文协议（MCP）**，外部客户端可以访问已打开的本地或 SSH 终端。MCP 默认关闭，可独立于内置 AI 助手使用，无需在 WindTermPlus 中配置模型。
+
+1. 打开 **偏好设置 → MCP 连接器**，为当前窗口启用 MCP。同一时间只能有一个窗口共享会话。安装对应客户端的命令行工具后，点击 **连接** 更新用户级 MCP 配置，再重启客户端。
+2. 让客户端调用 `list_sessions`，核对返回的 `connection_id` 与 **会话权限** 中的编号。新连接默认 **无权限**，首次返回的会话列表为空。选择 **只读** 可以共享近期输出以及可用的工作目录信息。选择 **逐次确认执行** 还允许客户端申请执行命令。
+3. 选中 **逐次确认执行** 后，可以让客户端从 `access.log` 中找出最近 3 条访问 `/checkout` 的记录。核对目标终端和完整命令后，点击 **执行一次** 或 **拒绝**。按回车不会批准请求。
+
+<p align="center">
+  <img src="docs/images/mcp-access.zh-CN.png" width="400" alt="为指定的 zsh 会话选择逐次确认执行">
+  <img src="docs/images/mcp-approval.zh-CN.png" width="400" alt="本机 MCP 测试客户端申请查看最近三条结账请求，可拒绝或执行一次">
+</p>
+
+只读权限也允许客户端查看授权前的近期输出。客户端可能将这些内容发送给所用的模型。连接断开后授权失效，也可以点击 **全部撤销** 立即清除所选连接的权限。[MCP 配置与工具说明](docs/terminal.md#mcp-连接器)
+
+## 终端工作区
+
+![WindTermPlus 左侧显示错误日志，右侧用只读 Vim 打开路由配置，底部 Shell 显示访问日志](docs/images/terminal.zh-CN.png)
+
+- **多标签和分屏**。拖动分隔线调整布局，搜索回滚内容，折叠命令输出，或从「历史命令」跳回之前执行的位置。底部命令栏为每个窗格保留独立草稿。
+- **SSH 和 SFTP**。分组管理会话，通过系统 OpenSSH 认证，在 SFTP 会话中上传和下载文件。macOS 和 Linux 开启 SFTP 后，「文件管理器」可复用已登录的 SSH 连接浏览远程目录。
+- **服务器资源**。在 macOS 和 Linux 上，通过 SSH 查看受支持 Linux 主机的 CPU、内存、网络流量和进程。
+- **外观和语言**。支持深浅主题。界面默认使用英文，选择 **Preferences → Appearance → Language → 简体中文 → Apply** 即可切换中文。
+
+[启动界面](docs/images/startup.png) · [会话窗口](docs/images/session.png) · [语言设置](docs/images/language.png) · [SSH 认证](docs/images/authentication.png)
+
+## 快速开始
+
+安装 **Rust 1.88 或更新版本**。macOS 还需安装 Xcode Command Line Tools。在仓库根目录运行下列命令。首次构建时，Cargo 会下载依赖。
 
 ```bash
 cargo run --locked --release
 ```
 
-生成可双击的 macOS 应用和压缩包。
+启动后可直接在底部 Shell 输入命令，也可以在右侧「Shell 会话」中双击 Shell 名称，在主区打开终端。使用终端和历史补全无需 AI 账号。
 
-```bash
-./scripts/build-macos.sh
-open dist/WindTermPlus.app
-```
+| 操作 | macOS | Windows / Linux |
+| --- | --- | --- |
+| 本地终端 | <kbd>⌘T</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>T</kbd> |
+| 新建会话 | <kbd>⌘N</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> |
+| 左右分屏 | <kbd>⌘D</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>D</kbd> |
+| 上下分屏 | <kbd>⇧⌘D</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>D</kbd> |
+| 本地编辑 | <kbd>⌘⌥L</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> |
+| 回滚搜索 | <kbd>⌘F</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> |
+| 偏好设置 | <kbd>⌘,</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>,</kbd> |
 
-脚本生成当前机器架构的 `dist/WindTermPlus.app` 和 `dist/WindTermPlus.zip`。使用本地临时签名，未进行 Apple 公证。构建不依赖原版 WindTerm、Qt、Ghidra 或 `workspace/` 中的文件。
+### 构建安装包
 
-- 启动后可以直接在底部 Shell 输入命令。按 `⌘T` 在主区打开本地终端，或在右侧展开 `Shell sessions` 并双击 Shell 名称。
-- 按 `⌘N` 新建会话，`⌘D` 左右分屏，`⇧⌘D` 上下分屏。拖动分隔线调整窗格大小。
-- 按 `⌘⌥L` 在底部输入框本地编辑命令，按回车执行。**History**（历史）可搜索并回填命令，**Options**（选项）可让终端粘贴先进入输入框。[使用说明](docs/terminal.md#在本地编辑命令)
-- 输入时，历史中匹配的命令以灰字显示在光标后，按 Tab 或 → 采纳。按 `⌘I`，或在配置模型后于空命令行输入 `#`，即可用自然语言描述任务。生成的命令只是建议，按 Tab 插入，按回车执行。在「偏好设置 → AI 助手」配置服务和 API Key。[使用说明](docs/terminal.md#ai-助手)
-- 在「偏好设置 → MCP 连接器」中，可让 Codex 或 Claude Code 访问当前窗口。为每个本地或 SSH 终端单独选择只读或逐次确认执行。MCP 默认关闭。[连接和授权](docs/terminal.md#mcp-连接器)
-- 按 `⌘F` 搜索历史，`⌘,` 打开偏好设置，`⌘/` 查看快捷键。
-- 界面默认使用英文。按 `⌘,`，选择 **Appearance → Language → 简体中文 → Apply**，当前窗口和 macOS 应用菜单会立即切换。选择「外观 → 语言 → English → 应用设置」可切回英文。
-- 在会话树右键选择 **Property**，打开 **SSH → Authentication** 设置认证方式和身份文件路径。**Session → Preferences → Default Session Settings...** 修改新会话使用的默认值。
-- 连接使用系统 OpenSSH。应用保存偏好设置和明确选择保存的连接参数。命令历史默认只留在内存，可选本机明文保存。密码和密钥口令由系统客户端在终端中询问。
-- 会话日志默认关闭。可在 **终端 → 日志** 选择记录可打印输出或原始输出。日志和已保存的 SSH 启动命令均为明文，可能包含敏感信息。[会话设置](docs/terminal.md#高级设置)
-- API Key 保存在 macOS 钥匙串。请求直接发往所配置的服务，默认只含输入的文字、操作系统和 Shell 名称，以及会话是本地还是 SSH。
+三个脚本都将结果写入 `dist/`。交叉编译前请先查看[构建依赖与平台差异](docs/terminal.md#windows-和-linux)。
 
-当前实现覆盖常用终端工作流。原版 WindTerm 的 Telnet、裸 TCP、串口、脚本触发器、内置编辑器、图形化远程文件树、tmux 控制模式和原版会话库迁移尚未实现。可以在终端中运行 Vim 等外部程序。
+- **macOS** · `./scripts/build-macos.sh` 为当前机器架构生成应用和 ZIP 压缩包。应用使用本地临时签名，未经 Apple 公证。用 `open dist/WindTermPlus.app` 启动。
+- **Windows x86_64** · `./scripts/build-windows.sh` 生成 ZIP 便携版和当前用户安装包。使用便携版时，解压后运行 `WindTermPlus.exe`。
+- **Linux x86_64** · `./scripts/build-linux.sh` 生成 `.tar.gz` 便携版和 Debian `.deb` 安装包。使用便携版时，解压后运行 `./windterm-plus`。
 
-### Windows 和 Linux
+便携版将设置放在程序旁的 `data/` 目录。WindTermPlus 默认只在内存中保留命令历史，会话日志默认关闭。各个 Shell 仍会自行管理历史记录。保存的历史、会话日志和 SSH 启动命令可能含有明文敏感信息。
 
-两个平台各有便携版和安装包，均为 x86_64。
+## 致敬 WindTerm 与复刻进度
 
-| 文件 | 说明 |
-|---|---|
-| `WindTermPlus_<版本>_Windows_Portable_x86_64.zip` | 解压后运行 `WindTermPlus.exe` |
-| `WindTermPlus_<版本>_Windows_Setup_x86_64.exe` | 为当前用户安装，不需要管理员权限 |
-| `WindTermPlus_<版本>_Linux_Portable_x86_64.tar.gz` | 解压后运行 `./windterm-plus`，需要 glibc 2.31 以上 |
-| `WindTermPlus_<版本>_Linux_Setup_x86_64.deb` | 适用于 Debian 11、Ubuntu 20.04 及更新版本 |
+向 **kingToolbox** 和 [WindTerm 原项目](https://github.com/kingToolbox/WindTerm) 的贡献者致敬。原版的终端布局、会话管理方式和公开源码为 WindTermPlus 的独立实现提供了重要参考。感谢你们分享这些成果。
 
-便携版把设置保存在程序旁的 `data/` 目录。两个平台用 `Ctrl+Shift` 代替 `⌘`，用 `Ctrl+Shift+Alt` 代替 `⇧⌘`。
+WindTermPlus 仍有少部分功能未完整复刻。Telnet、裸 TCP 和串口设置页仅供预览，暂时无法连接。脚本触发器、内置编辑器、tmux 控制模式和原版会话库导入也尚未实现。可以在窗格中运行 Vim 等外部编辑器。
 
-```bash
-./scripts/build-windows.sh
-./scripts/build-linux.sh
-```
+## 开发与验证
 
-两个脚本都可以在 macOS 上运行，结果写入 `dist/`。所需工具和平台差异见[使用与开发](docs/terminal.md#windows-和-linux)。
+应用入口是 [app/main.rs](app/main.rs)，使用 eframe/egui 和 alacritty_terminal。构建应用无需安装原版 WindTerm、Qt 或 Ghidra，也无需准备本地分析数据。
 
-## 验证
+[使用与开发](docs/terminal.md) · [Rust 源码](app/) · [AI](app/ai/) · [MCP](app/mcp/) · [协作约定](AGENTS.md)
+
+<details>
+<summary>验证命令与原版 WindTerm 分析</summary>
 
 ```bash
 cargo fmt --all -- --check
@@ -70,54 +119,19 @@ cargo test --locked --all-targets
 python3 -B -m unittest discover -s tests -v
 ```
 
-[验证指南](docs/terminal.md#验证真实会话)还包含本机 SSH 登录、SSH 上的 AI 功能、SFTP 往返、主机密钥变化以及桌面截图测试。
+Python 测试使用临时目录。完整运行需要 Git、`c++filt` 和支持 WebP 与 LittleCMS 的 Pillow。其中一项色彩测试还需使用 macOS 的显示器色彩配置文件。
 
-## 独立的原版分析工具
+[验证指南](docs/terminal.md#验证真实会话)涵盖隔离环境下的桌面、SSH、SFTP、AI 和 MCP 测试。[分析工具](tools/)和[分析报告](docs/analysis.md)独立于 Rust 应用构建。报告中的覆盖率只衡量原版二进制的分析范围，功能进度见[复刻进度](#致敬-windterm-与复刻进度)。
 
-仓库还保留了对 macOS 版 WindTerm 的符号表、Ghidra 伪代码和公开源码的交叉分析。分析工具的 Python 测试使用临时目录，完整运行需要 Python 3.8 以上、Git 和 `c++filt`。
-
-已有本机分析数据时，可以直接查询函数。新克隆的仓库不包含 `workspace/`，请先按[复现指南](docs/reproduction.md)准备数据。
+Git 忽略本地 `workspace/`，请单独备份。按[复现指南](docs/reproduction.md)准备数据后，可通过原始 C++ 签名查询函数。
 
 ```bash
 python3 -B tools/show_fn.py -l 'SuperCommander::processTerminal'
 python3 -B tools/show_fn.py -m 30 'SuperCommander::processTerminal'
 ```
 
-## 目录
+</details>
 
-| 路径 | 用途 |
-|---|---|
-| [app/](app/) | Rust 桌面应用、会话管理、终端显示和单元测试 |
-| [Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock) | 构建入口与依赖版本 |
-| [assets/](assets/)、[scripts/](scripts/) | 图标、应用元数据、Shell 集成脚本和各平台打包脚本 |
-| [examples/](examples/) | 使用隔离 Shell 的桌面验证程序 |
-| [tools/](tools/)、[tools/ghidra/](tools/ghidra/) | Python 数据处理和查询工具、Ghidra 脚本 |
-| [tests/](tests/) | 验证目录布局、工具读写和 Git 忽略规则 |
-| [docs/](docs/) | 分析报告、复现步骤和[上游说明与配图](docs/upstream/) |
-| [src/](src/) | 上游公开的 Pty、Protocols、Utility、Widgets、Onigmo 和 libssh 代码快照 |
-| [benchmarks/](benchmarks/) | 上游基准测试脚本，运行时会在当前目录生成测试数据 |
-| [.github/](.github/) | Pull Request 模板 |
-| `workspace/` | 仅本地保存的符号、资源、伪代码、Ghidra 工程、工具链链接和日志 |
+## 开源协议
 
-## 原版 WindTerm 分析快照
-
-目标应用的 `Info.plist` 标注 2.6.0，二进制自报 2.7.0。此次分析记录了 **27,417 个函数（27,423 个已定义函数地址的 100.0%）**，分布在 **748 个伪代码文件**（`workspace/decompiled/`）中；自研类清单覆盖率为 **96.1%**（10,163 / 10,574）。
-
-三个口径要分开看：
-
-| 口径 | 数值 | 含义 |
-|---|---|---|
-| 函数地址覆盖 | 27,417 / 27,423 = 100.0% | 二进制里每个已定义函数都有伪代码（6 个第三方函数 pcode 失败） |
-| 自研类清单覆盖 | 10,163 / 10,574 = 96.1% | 类清单口径，余下是符号表碎片与折叠桩 |
-| 原版伪代码的语法检查 | 2 / 748 | `clang -fsyntax-only` 只通过 2 / 748 个文件 |
-
-这些统计仅描述原版二进制的分析结果。上游 `src/` 仅包含部分组件，无法单独编译出原版应用。Rust 版的构建入口在 [app/main.rs](app/main.rs)，不编译原版的伪代码或 C++ 快照。
-
-目标清单和完成记录的地址集合一致。有 57 个地址在两张表中的类名不同，均有同址别名。核对时以函数头的 `entry` 地址为准。详细数据、架构和局限见[分析报告](docs/analysis.md)。
-
-## 维护与来源
-
-- 改动工具或文档前阅读 [AGENTS.md](AGENTS.md)。[CLAUDE.md](CLAUDE.md) 引用同一份约定。
-- 修改本文件时同步更新英文版 [README.md](README.md)。
-- `workspace/` 由 Git 忽略，需单独备份。不要在此工程中使用会删除忽略文件的清理命令。
-- 上游材料来自 [kingToolbox/WindTerm](https://github.com/kingToolbox/WindTerm)。参见 [src/LICENSE](src/LICENSE) 和各组件的许可文件。含测试私钥的 libssh 样本仅保留在本机，详见 [.gitignore](.gitignore)。
+WindTermPlus 的原创代码和文档采用 [MIT 许可证](LICENSE)。[上游源码快照](src/)保留 [Apache 2.0 许可证](src/LICENSE)及各组件自己的许可。[上游文档与图片](docs/upstream/)、[基准测试](benchmarks/)、[字体](assets/fonts/)、[图标](assets/icons/)和其他第三方材料沿用各自的许可条款。

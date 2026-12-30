@@ -4,6 +4,7 @@
 *.java text eol=lf
 *.sh text eol=lf
 *.png binary
+*.gif binary
 
 # Preserve upstream snapshots byte for byte and identify vendored sources.
 src/** -text linguist-vendored
