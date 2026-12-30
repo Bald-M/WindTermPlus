@@ -225,21 +225,31 @@ impl Document {
                 .max_height(size.y)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let font = egui::FontId::monospace(12.);
+                    let digits = (self.content.matches('\n').count() + 1).to_string().len();
+                    let digit = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+                    // At least two digits, so short files keep a steady margin.
+                    let gutter = (digits.max(2) as f32 * digit).ceil() + 16.;
                     let mut view = self.content.as_str();
                     let text = if edit {
                         TextEdit::multiline(&mut self.content)
                     } else {
                         TextEdit::multiline(&mut view)
                     };
-                    let response = ui.add(
-                        text.id(Self::editor_id())
-                            .code_editor()
-                            .font(egui::FontId::monospace(12.))
-                            .cursor_at_end(false)
-                            .desired_width(f32::INFINITY)
-                            .min_size(size),
-                    );
-                    if response.changed() {
+                    let output = text
+                        .id(Self::editor_id())
+                        .code_editor()
+                        .font(font.clone())
+                        .cursor_at_end(false)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin {
+                            left: gutter as i8,
+                            ..egui::Margin::symmetric(4, 2)
+                        })
+                        .min_size(size)
+                        .show(ui);
+                    line_numbers(ui, p, &output, font);
+                    if output.response.changed() {
                         self.done = false;
                         self.confirm = false;
                     }
@@ -326,6 +336,32 @@ impl Document {
     }
 }
 
+/// Numbers in the left margin. A wrapped line has one number, on its first row.
+fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, font: egui::FontId) {
+    let clip = ui.clip_rect();
+    let right = output.galley_pos.x - 10.;
+    let painter = ui.painter();
+    painter.vline(
+        output.galley_pos.x - 5.,
+        output.response.rect.y_range().shrink(1.),
+        egui::Stroke::new(1_f32, p.line),
+    );
+    let mut line = 1;
+    let mut first = true;
+    for row in &output.galley.rows {
+        let y = output.galley_pos.y + row.rect().top();
+        if y > clip.bottom() {
+            break;
+        }
+        if first && y + row.rect().height() >= clip.top() {
+            let at = egui::pos2(right, y);
+            painter.text(at, Align2::RIGHT_TOP, line, font.clone(), p.muted);
+        }
+        first = row.ends_with_newline;
+        line += usize::from(first);
+    }
+}
+
 fn failure(lang: Language, e: io::Error) -> String {
     if e.kind() == io::ErrorKind::InvalidInput {
         return lang
@@ -356,4 +392,27 @@ fn text_round_trips_and_binary_content_is_refused() {
     let text = Text::decode(["a", &"中".repeat(LIMIT / 3 + 1)].concat().into()).unwrap();
     assert!(text.truncated);
     assert!(text.content.ends_with('中'));
+}
+
+#[test]
+fn wrapped_lines_are_numbered_once_and_a_trailing_newline_starts_a_line() {
+    let ctx = Context::default();
+    let mut text = format!("{}\nb\n", "word ".repeat(60));
+    let frame = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let output = TextEdit::multiline(&mut text).desired_width(300.).show(ui);
+            assert!(output.galley.rows.len() > 4);
+            let font = egui::FontId::monospace(12.);
+            line_numbers(ui, Palette::new(true), &output, font);
+        });
+    });
+    let numbers: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text().parse::<u32>().ok(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(numbers, [1, 2, 3]);
 }
