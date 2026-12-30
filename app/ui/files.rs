@@ -413,7 +413,7 @@ impl TerminalApp {
             ui,
             p,
             at(80.),
-            ico::ARROW_UP,
+            ico::ARROW_LEFT,
             lang.pick("Parent Directory", "上层目录"),
             15.,
         )
