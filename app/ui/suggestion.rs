@@ -7,6 +7,7 @@ use crate::{
         history,
         prediction::{Edit, Predictor, SETTLE},
         provider::connect,
+        removed::Removed,
         safety,
     },
     session::Console,
@@ -187,6 +188,11 @@ impl TerminalApp {
                     Some(File::Ready(list)) => list.as_slice(),
                     _ => &[],
                 };
+                let output = session.completed_output(OUTPUT_ROWS, |text| safety::redact(&text));
+                let removed = Removed::new(
+                    &output,
+                    p.recent.iter().chain(cached.clone()).map(String::as_str),
+                );
                 let found = history::search(
                     prefix,
                     p.recent
@@ -194,7 +200,8 @@ impl TerminalApp {
                         .chain(cached)
                         .map(String::as_str)
                         .chain(self.command_bar.commands(&scope))
-                        .chain(file.iter().map(String::as_str)),
+                        .chain(file.iter().map(String::as_str))
+                        .filter(|c| !(c.starts_with(prefix) && removed.stale(c))),
                 );
                 if !found.is_empty() {
                     return found;
@@ -205,13 +212,14 @@ impl TerminalApp {
                 };
                 history::complete_word(
                     prefix,
-                    &session.completed_output(OUTPUT_ROWS, |text| safety::redact(&text)),
+                    &output,
                     // Only local names can be checked. A missing one must not
                     // take Tab from the shell.
                     |name| {
-                        directory
-                            .as_ref()
-                            .is_none_or(|dir| PathBuf::from(dir).join(name).exists())
+                        !removed.contains(name)
+                            && directory
+                                .as_ref()
+                                .is_none_or(|dir| PathBuf::from(dir).join(name).exists())
                     },
                 )
             });

@@ -7,6 +7,7 @@ pub(crate) mod history;
 mod http;
 pub(crate) mod prediction;
 pub(crate) mod provider;
+pub(crate) mod removed;
 pub(crate) mod safety;
 
 use crate::language::UiError;

@@ -29,7 +29,7 @@ These changes will ship in the first release, 0.1.0.
 **AI assistant**
 
 - Generate commands from plain language, then review them before inserting or running. Commands flagged as risky need a second confirmation by default.
-- Suggestions appear after the cursor, with local history matched first. If history has no match, the last argument completes from names in recent terminal output, including over SSH. Local and cloud model predictions are off by default.
+- Suggestions appear after the cursor, with local history matched first. If history has no match, the last argument completes from names in recent terminal output, including over SSH. Files you removed are no longer suggested. Local and cloud model predictions are off by default.
 - Support for Ollama, LM Studio, OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, Zhipu AI, and other services compatible with OpenAI Chat Completions.
 - Load and select models in settings. API keys are stored in the system keychain or credential service.
 - Optional AI review of the current command line, with a preview of the change before you replace it. This is off by default.

@@ -44,6 +44,14 @@ pub(crate) fn search<'a>(prefix: &str, sources: impl Iterator<Item = &'a str>) -
     found
 }
 
+/// Words in `output` that may name a file, last first.
+pub(crate) fn names(output: &str) -> impl Iterator<Item = &str> {
+    output
+        .rsplit(|c: char| !(c.is_alphanumeric() || "._-/+@~".contains(c)))
+        .map(|name| name.trim_end_matches(['.', '@']))
+        .filter(|name| !name.is_empty())
+}
+
 /// Complete the last argument of `line` with names from `output`, latest first.
 /// Quoting is not parsed, so a line that uses it is left to the shell.
 pub(crate) fn complete_word(
@@ -65,11 +73,8 @@ pub(crate) fn complete_word(
     {
         return Vec::new();
     }
-    let names = output
-        .rsplit(|c: char| !(c.is_alphanumeric() || "._-/+@~".contains(c)))
-        .map(|name| name.trim_end_matches(['.', '@']));
     let mut seen = HashSet::new();
-    names
+    names(output)
         .filter(|name| name.len() > word.len() && name.starts_with(word))
         .filter(|name| seen.insert(*name) && exists(name))
         .map(|name| format!("{before}{name}"))

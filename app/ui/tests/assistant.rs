@@ -262,6 +262,38 @@ fn names_in_the_terminal_complete_the_last_argument() {
 }
 
 #[test]
+fn removed_files_are_not_suggested_until_they_are_back() {
+    let home = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    let id = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&id).unwrap().target = Target::Remote(Protocol::Ssh, Default::default());
+    let expect = |app: &mut TerminalApp, text: &str, expected: Option<&str>| {
+        write(&ctx, app, text);
+        until(&ctx, app, text, |app| {
+            app.settled_line().is_some_and(|l| l.text == text)
+        });
+        // The echo may have arrived after that frame looked for a suggestion.
+        window_frame(&ctx, app, vec![]);
+        assert_eq!(ghost(app).as_deref(), expected, "{text}");
+        window_frame(&ctx, app, vec![press(Key::U, Modifiers::CTRL)]);
+        ready(&ctx, app);
+    };
+    run_line(&ctx, &mut app, "touch aabc aadc");
+    run_line(&ctx, &mut app, "ls -l");
+    run_line(&ctx, &mut app, "rm -rf aadc");
+    // Neither the old command nor the old listing brings the name back.
+    expect(&mut app, "rm -rf aa", Some("bc"));
+    expect(&mut app, "cat aad", None);
+    // The command that created it still makes sense.
+    expect(&mut app, "touch aa", Some("bc aadc"));
+    // The history remembers after the screen is cleared.
+    run_line(&ctx, &mut app, "clear");
+    expect(&mut app, "rm -rf aad", None);
+    run_line(&ctx, &mut app, "touch aadc");
+    expect(&mut app, "rm -rf aa", Some("dc"));
+}
+
+#[test]
 fn hidden_input_and_full_screen_programs_get_no_suggestions() {
     let home = tempfile::tempdir().unwrap();
     let mock = Mock::start(|_| Answer::Json(200, content(r#"{"commands":["secret-value-x"]}"#)));
