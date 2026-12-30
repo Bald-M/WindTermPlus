@@ -1,0 +1,231 @@
+name: Release
+
+# A v* tag builds and publishes. A pull request that touches packaging only builds.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+      - assets/linux/**
+      - assets/windows/**
+      - assets/Info.plist
+      - build.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.98.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Version, notes, and source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        run: |
+          version="$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+            git merge-base --is-ancestor HEAD origin/main || { echo "::error::The tag is not on main"; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir dist
+          ./scripts/release-notes.sh "$VERSION" | tee release-notes.md
+          git archive --format=tar.gz --prefix="WindTermPlus_$VERSION/" \
+            -o "dist/WindTermPlus_${VERSION}_Source.tar.gz" HEAD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-source
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # The minimum version in assets/Info.plist.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: ./scripts/build-macos.sh
+      - name: Create the disk image
+        run: |
+          mkdir image packages
+          ditto dist/WindTermPlus.app image/WindTermPlus.app
+          ln -s /Applications image/Applications
+          dmg="packages/WindTermPlus_${VERSION}_macOS_${{ matrix.arch }}.dmg"
+          # hdiutil sometimes reports a busy resource on hosted runners.
+          for attempt in 1 2 3; do
+            hdiutil create -volname WindTermPlus -srcfolder image -format UDZO -ov "$dmg" && break
+            [[ $attempt != 3 ]] || exit 1
+            sleep 5
+          done
+      - name: Check the packaged app
+        run: |
+          mkdir mount
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" packages/*.dmg
+          app=mount/WindTermPlus.app
+          codesign --verify --strict --deep "$app"
+          [[ "$(lipo -archs "$app/Contents/MacOS/WindTermPlus")" == "${{ matrix.arch }}" ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$VERSION" ]]
+          # Without a running window the connector exits with a message.
+          { "$app/Contents/MacOS/WindTermPlus" --mcp-stdio </dev/null 2>&1 || true; } | grep 'MCP unavailable'
+          hdiutil detach mount
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: packages/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux (x86_64)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/build-linux.sh --docker
+      - name: Install the package and start the program
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          { windterm-plus --mcp-stdio </dev/null 2>&1 || true; } | grep 'MCP unavailable'
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/WindTermPlus_*
+          { ./windterm-plus --mcp-stdio </dev/null 2>&1 || true; } | grep 'MCP unavailable'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x86_64)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      XWIN_VERSION: 0.25.0
+      XWIN_SHA256: 0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18 nsis zip
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc
+          archive="$RUNNER_TEMP/cargo-xwin.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/rust-cross/cargo-xwin/releases/download/v$XWIN_VERSION/cargo-xwin-v$XWIN_VERSION.x86_64-unknown-linux-musl.tar.gz"
+          echo "$XWIN_SHA256  $archive" | sha256sum -c
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-xwin
+      - run: ./scripts/build-windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows
+          path: dist/*
+          if-no-files-found: error
+
+  windows-check:
+    name: Windows installer check
+    needs: [prepare, windows]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-windows
+          path: dist
+      - env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          function Check($exe) {
+            $found = (Get-Item $exe).VersionInfo.ProductVersion
+            if ($found -ne $env:VERSION) { throw "Unexpected version $found in $exe" }
+            # Without a running window the connector exits with status 1.
+            $p = Start-Process $exe -ArgumentList '--mcp-stdio' -PassThru
+            if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "$exe did not exit" }
+            if ($p.ExitCode -ne 1) { throw "$exe exited with $($p.ExitCode)" }
+          }
+          $setup = Get-Item dist/*_Setup_*.exe
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+          Check "$env:LOCALAPPDATA\Programs\WindTermPlus\WindTermPlus.exe"
+          Expand-Archive (Get-Item dist/*_Portable_*.zip) portable
+          Check (Get-Item portable/*/WindTermPlus.exe).FullName
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: [prepare, macos, linux, windows, windows-check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          files=(*)
+          [[ ${#files[@]} == 7 ]] || { printf '%s\n' "${files[@]}"; echo "::error::Expected 7 packages"; exit 1; }
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "WindTermPlus ${GITHUB_REF_NAME#v}" \
+            --notes-file ../release-notes.md -- *

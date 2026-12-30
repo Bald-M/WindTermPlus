@@ -328,6 +328,13 @@ macOS 上收到响铃时会播放系统提示音，并让窗格闪烁。终端�
 
 应用不读取原版 WindTerm 的会话库。登录密码可在「登录」窗口或终端中输入，应用不保存。密钥口令在终端中输入。终端输出日志默认关闭，主动开启后会在本地记录输出，包括回显内容。启用历史预测时会在内存中读取本机 Shell 的历史文件，不会修改。Shell 的历史记录和 OpenSSH 的已知主机仍由相应工具管理，钥匙串中只读写应用自己的 API Key。终端的 OSC 52 剪贴板访问默认关闭。
 
+## 发布新版本
+
+推送 `v` 开头的标签后，[发布工作流](../.github/workflows/release.yml)构建 macOS（Apple Silicon 和 Intel）、Windows 和 Linux 安装包，连同源码包和 `SHA256SUMS` 发布到 GitHub Releases。改动打包文件的 PR 只构建和检查安装包，不发布。
+
+1. 更新 `Cargo.toml` 和 `Cargo.lock` 中的版本号，并在 [CHANGELOG.md](../CHANGELOG.md) 中将「Unreleased」的内容移到 `## [版本号] - 日期` 下。运行 `./scripts/release-notes.sh 版本号` 预览发布说明。
+2. 合并到 `main` 并确认 CI 通过，再给该提交打标签并推送，例如 `git tag -a v0.1.0 -m "WindTermPlus 0.1.0"` 和 `git push origin v0.1.0`。标签须与 `Cargo.toml` 的版本一致，且位于 `main` 上，否则工作流会停止。
+
 ## 验证真实会话
 
 ```bash

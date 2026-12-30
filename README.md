@@ -37,7 +37,9 @@ The interface is available in English and Simplified Chinese.
 
 ## Quick start
 
-Install **Rust 1.88 or newer**. On macOS, also install the Xcode Command Line Tools. Run this command from the repository root. Cargo downloads dependencies on the first build.
+Download a package from [Releases](https://github.com/Bald-M/WindTermPlus/releases/latest): a `.dmg` for macOS (Apple Silicon or Intel), an installer or portable ZIP for Windows x86_64, or a `.deb` or portable `.tar.gz` for Linux x86_64. The packages are not signed by Apple or Microsoft. On macOS, open the app once, then choose **System Settings → Privacy & Security → Open Anyway**.
+
+To run from source, install **Rust 1.88 or newer**. On macOS, also install the Xcode Command Line Tools. Run this command from the repository root. Cargo downloads dependencies on the first build.
 
 ```bash
 cargo run --locked --release

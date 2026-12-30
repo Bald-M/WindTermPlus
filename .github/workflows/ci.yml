@@ -44,6 +44,9 @@ jobs:
           - name: macOS
             os: macos-15
             test: --all-targets
+          - name: macOS Intel
+            os: macos-15-intel
+            test: --all-targets
           # Tests that need /bin/sh, Bash or zsh do not support Windows yet. The
           # two skipped here match the filter but start /bin/sh and /bin/cat.
           - name: Windows
