@@ -16,7 +16,7 @@ use command_bar::Scope;
 use std::collections::{BTreeMap, VecDeque};
 
 const MAX_COMMANDS: usize = 500;
-const RETRY: Duration = Duration::from_secs(30);
+pub(super) const RETRY: Duration = Duration::from_secs(30);
 /// Screen rows of output searched for a name.
 const OUTPUT_ROWS: u16 = 200;
 

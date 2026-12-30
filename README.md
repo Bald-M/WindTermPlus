@@ -132,6 +132,7 @@ Spelling checks run locally in integrated zsh and Bash sessions. Grey prediction
 | Command generation | By default, the configured service receives your request, OS, shell name, and session type (local or SSH). |
 | Optional context | **Share terminal context** adds the working directory and exit status when available. With shell integration, it can also include the current input and up to 10 recent commands. Attach up to 40 lines of output separately for each request. |
 | AI command review | Off by default. When enabled, a pause in typing sends the current command line, OS, shell name, and session type. |
+| Remote file editor | <kbd>⌘K</kbd> (<kbd>Ctrl</kbd> <kbd>K</kbd> on Linux) sends your request, the file name, the selected lines, and nearby code, then shows the difference before you apply it. Grey code suggestions are off by default. When enabled, a pause in typing sends the file name and the code around the cursor. |
 | Live model suggestions | Local and cloud predictions are off by default and require shell integration. WindTermPlus checks history first, then the local model if enabled. If neither returns a match and cloud prediction is on, it sends the current command line to the configured service. |
 
 Requests go directly to your chosen endpoint. WindTermPlus stores API keys in macOS Keychain, Windows Credential Manager, or Linux Secret Service. Redaction can miss sensitive text. Review output before attaching it. [AI settings and shell integration (中文)](docs/terminal.md#ai-助手)

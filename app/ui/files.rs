@@ -6,6 +6,7 @@ use std::{fs, path::Path, sync::mpsc};
 
 mod actions;
 mod attributes;
+mod completion;
 mod document;
 pub(super) use document::Document;
 mod form;
@@ -13,6 +14,7 @@ pub(super) use form::{Form, Job};
 mod footer;
 mod highlight;
 mod remote;
+mod rewrite;
 mod table;
 
 struct Entry {

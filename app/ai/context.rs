@@ -115,7 +115,7 @@ fn unreadable() -> UiError {
 }
 
 // Models often wrap JSON in a code fence, or think out loud first.
-fn object<T: for<'a> Deserialize<'a>>(reply: &str) -> Result<T, UiError> {
+pub(super) fn object<T: for<'a> Deserialize<'a>>(reply: &str) -> Result<T, UiError> {
     let text = reply
         .rsplit_once("</think>")
         .map_or(reply, |(_, answer)| answer);

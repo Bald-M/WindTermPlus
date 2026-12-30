@@ -10,7 +10,7 @@ use crate::{
 };
 use controls::Sheet;
 
-pub(super) const HEIGHT: f32 = 1412.;
+pub(super) const HEIGHT: f32 = 1494.;
 
 /// State of the assistant page that is not a setting. The typed key stays here
 /// until it is applied, and is never part of `Settings`.
@@ -466,7 +466,7 @@ fn generation(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
 
 fn prediction(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
     let l = s.lang;
-    s.group_box(l.pick("Inline Suggestions", "行内预测"), 536., 838.);
+    s.group_box(l.pick("Inline Suggestions", "行内预测"), 536., 920.);
     s.pref_check(
         567.,
         l.pick("Suggest from command &history", "根据历史命令预测"),
@@ -518,21 +518,35 @@ fn prediction(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
         100..=5000,
         l.pick(" ms", " 毫秒"),
     );
+    s.pref_check(
+        832.,
+        l.pick("Suggest code in the file editor", "编辑远程文件时预测代码"),
+        &mut cfg.editor_prediction,
+    );
+    let r = Rect::from_min_max(s.at(42., 857.), s.at(s.width() - 12., 919.));
+    caption_in(
+        s,
+        r,
+        l.pick(
+            "Sends the file name and the code around the cursor to the service above after each pause. Lines that look like credentials are hidden. Off by default.",
+            "每次停顿后，向上方服务发送文件名和光标附近的代码。疑似凭据的行会隐去。默认关闭。",
+        ),
+    );
 }
 
 fn shortcuts(s: &mut Sheet<'_>, cfg: &Settings, left: f32) -> bool {
     use crate::ui::shortcuts::Prediction;
     let l = s.lang;
-    s.group_box(l.pick("Shortcuts", "快捷键"), 844., 966.);
+    s.group_box(l.pick("Shortcuts", "快捷键"), 926., 1048.);
     for (y, name, command) in [
-        (879., l.pick("Ask AI:", "打开输入框:"), Command::Assistant),
+        (961., l.pick("Ask AI:", "打开输入框:"), Command::Assistant),
         (
-            901.,
+            983.,
             l.pick("Next:", "下一条预测:"),
             Command::Prediction(Prediction::Next),
         ),
         (
-            923.,
+            1005.,
             l.pick("Previous:", "上一条预测:"),
             Command::Prediction(Prediction::Previous),
         ),
@@ -547,7 +561,7 @@ fn shortcuts(s: &mut Sheet<'_>, cfg: &Settings, left: f32) -> bool {
     controls::button(
         s.ui,
         s.p,
-        s.pref(12., 935.),
+        s.pref(12., 1017.),
         l.pick("Manage Shortcuts", "管理快捷键"),
         false,
         true,
@@ -558,14 +572,14 @@ fn shortcuts(s: &mut Sheet<'_>, cfg: &Settings, left: f32) -> bool {
 fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {
     let l = s.lang;
     s.pref_check(
-        974.,
+        1056.,
         l.pick(
             "Load shell integration in new local tabs",
             "新建本地终端时加载 Shell 集成",
         ),
         &mut cfg.shell_integration,
     );
-    let row = s.pref(12., 1004.);
+    let row = s.pref(12., 1086.);
     let half = (row.width() / 2.).round();
     for (r, shell) in [
         (row.with_max_x(row.left() + half - 3.), "zsh"),
@@ -586,68 +600,68 @@ fn integration(s: &mut Sheet<'_>, cfg: &mut AiSettings) {
 
 fn correction(s: &mut Sheet<'_>, cfg: &mut AiSettings, left: f32) {
     let l = s.lang;
-    s.group_box(l.pick("Command Correction", "实时命令纠错"), 1040., 1403.);
+    s.group_box(l.pick("Command Correction", "实时命令纠错"), 1122., 1485.);
     s.pref_check(
-        1071.,
+        1153.,
         l.pick("Check command spelling locally", "本地检查命令拼写"),
         &mut cfg.spell_check,
     );
     s.pref_check(
-        1097.,
+        1179.,
         l.pick("Underline possible errors", "用波浪线标记疑似错误"),
         &mut cfg.underline_errors,
     );
     s.pref_check(
-        1123.,
+        1205.,
         l.pick("Use Tab to fix spelling", "用 Tab 修复拼写错误"),
         &mut cfg.correction_tab,
     );
     s.pref_check(
-        1149.,
+        1231.,
         l.pick("Check subcommands", "检查子命令"),
         &mut cfg.check_subcommands,
     );
     s.pref_check(
-        1175.,
+        1257.,
         l.pick("Check common options", "检查常用参数"),
         &mut cfg.check_options,
     );
-    s.caption(12., 1216.5, l.pick("Check delay:", "检测延迟:"));
+    s.caption(12., 1298.5, l.pick("Check delay:", "检测延迟:"));
     s.spin(
-        s.pref(left, 1205.),
+        s.pref(left, 1287.),
         &mut cfg.correction_delay,
         100..=5000,
         l.pick(" ms", " 毫秒"),
     );
-    s.caption(12., 1246.5, l.pick("Sensitivity:", "灵敏度:"));
+    s.caption(12., 1328.5, l.pick("Sensitivity:", "灵敏度:"));
     let levels = [
         l.pick("Low", "低"),
         l.pick("Standard", "标准"),
         l.pick("High", "高"),
     ];
     if let Some(i) = s.combo(
-        s.pref(left, 1235.),
+        s.pref(left, 1317.),
         &levels,
         cfg.correction_sensitivity.into(),
     ) {
         cfg.correction_sensitivity = i as u8;
     }
-    s.caption(12., 1276.5, l.pick("Ignore:", "忽略词典:"));
+    s.caption(12., 1358.5, l.pick("Ignore:", "忽略词典:"));
     s.edit(
-        s.pref(left, 1265.),
+        s.pref(left, 1347.),
         &mut cfg.ignored_commands,
         l.pick("Separate names with commas", "用逗号分隔命令名"),
         false,
     );
     s.pref_check(
-        1295.,
+        1377.,
         l.pick(
             "Review commands with the service above",
             "使用上方服务进行 AI 语义纠错",
         ),
         &mut cfg.semantic_check,
     );
-    let area = Rect::from_min_max(s.at(42., 1321.), s.at(s.width() - 12., 1398.));
+    let area = Rect::from_min_max(s.at(42., 1403.), s.at(s.width() - 12., 1480.));
     caption_in(s, area, l.pick(
         "Sends the current line to the model after a pause, even when prediction is off. Skips likely secrets. Review the changes before replacing the line.",
         "开启后，输入停顿时会向模型发送当前命令行，即使已关闭实时预测。跳过疑似凭据。预览并确认后才会替换，不会执行。",

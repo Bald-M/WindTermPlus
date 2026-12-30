@@ -32,6 +32,7 @@ These changes will ship in the first release, 0.1.0.
 - Suggestions appear after the cursor, with local history matched first. If history has no match, the last argument completes from names in recent terminal output, including over SSH. Files you removed are no longer suggested. Local and cloud model predictions are off by default.
 - Support for Ollama, LM Studio, OpenAI, Anthropic (Claude), DeepSeek, Volcengine Ark, Qwen, Zhipu AI, and other services compatible with OpenAI Chat Completions.
 - Load and select models in settings. API keys are stored in the system keychain or credential service.
+- Write code with AI while editing a remote file. Press `⌘K` (`Ctrl+K` on Linux) to change the selected lines or write code at the cursor, and review the difference before applying it. Optional grey suggestions appear at the end of a line and `Tab` accepts them. They are off by default. Lines that look like credentials are hidden before anything is sent. Available on macOS and Linux.
 - Optional AI review of the current command line, with a preview of the change before you replace it. This is off by default.
 
 **MCP connector**

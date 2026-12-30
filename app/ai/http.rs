@@ -144,7 +144,7 @@ impl Provider for HttpProvider {
         if self.endpoint.service == Service::Anthropic {
             let body = json!({
                 "model": self.endpoint.model,
-                "max_tokens": 4096,
+                "max_tokens": 8192,
                 "system": system,
                 "messages": [{"role": "user", "content": user}],
             });
