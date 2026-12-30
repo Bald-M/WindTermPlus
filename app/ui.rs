@@ -204,6 +204,7 @@ impl TerminalApp {
 
     pub fn start(ctx: &Context, cfg: Settings, path: Option<PathBuf>) -> Self {
         cfg.language.install(ctx);
+        icons::session::install(ctx, path.as_deref());
         theme::setup(ctx, cfg.theme);
         #[cfg(target_os = "macos")]
         ctx.with_plugin::<core_text::NativeText, _>(|font| font.terminal_size = cfg.font_size);

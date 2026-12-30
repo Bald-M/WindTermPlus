@@ -586,7 +586,7 @@ fn session_icon_palette_commits_only_the_chosen_session_on_save() {
             window_frame(&ctx, &mut app, vec![]);
         }
         // Blue star, fourth row and fourth column.
-        window_click(&ctx, &mut app, egui::pos2(829., 323.));
+        window_click(&ctx, &mut app, egui::pos2(884., 363.));
         assert!(matches!(&app.dialog, Some(Dialog::Server{draft,..}) if *draft != old));
         assert_eq!(app.cfg.servers[0], old);
         click_label(&ctx, &mut app, if save { "Save" } else { "Cancel" });
@@ -1604,4 +1604,83 @@ fn undo_does_not_share_log_file_names_between_shell_and_ssh() {
             crate::LogOptions::default().file
         );
     }
+}
+
+#[test]
+fn compact_session_icon_picker_scrolls_to_the_last_technology_icon() {
+    for dark in [true, false] {
+        let ctx = Context::default();
+        let mut selected = None;
+        let anchor = egui::pos2(325., 90.);
+        let mut frame = |events| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(650., 440.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    icons::session::picker(
+                        ui,
+                        theme::Palette::new(dark),
+                        anchor,
+                        &mut selected,
+                        None,
+                    );
+                });
+            });
+        };
+        frame(vec![]);
+        frame(click_and_type(anchor, vec![]));
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        frame(vec![
+            Event::PointerMoved(egui::pos2(325., 220.)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., -1400.),
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        for _ in 0..8 {
+            frame(vec![]);
+        }
+        frame(click_and_type(egui::pos2(520., 394.), vec![]));
+        assert_eq!(
+            selected.unwrap().index(),
+            usize::from(crate::SessionIcon::COUNT) - 1
+        );
+    }
+}
+
+#[test]
+fn session_icon_search_keeps_enter_local_and_supports_favorites() {
+    let (ctx, mut app) = desk_without_shell(crate::Language::English);
+    app.cfg.servers.push(Server {
+        host: "example.test".into(),
+        ..Default::default()
+    });
+    app.run(&ctx, Command::Edit(0));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(875., 195.));
+    for _ in 0..3 {
+        window_frame(&ctx, &mut app, vec![]);
+    }
+    window_click(&ctx, &mut app, egui::pos2(730., 236.));
+    window_frame(&ctx, &mut app, vec![Event::Text("ChatGPT".into())]);
+    window_frame(&ctx, &mut app, vec![enter()]);
+    assert!(matches!(app.dialog, Some(Dialog::Server { .. })));
+    assert!(egui::Popup::is_any_open(&ctx));
+    let first = egui::pos2(794., 274.);
+    right_click(&ctx, &mut app, first);
+    click_label(&ctx, &mut app, "Favorites");
+    window_click(&ctx, &mut app, first);
+    let Some(Dialog::Server { draft, .. }) = &app.dialog else {
+        panic!("session editor closed")
+    };
+    assert_eq!(draft.options.terminal.icon.unwrap().index(), 210);
+    assert!(app.cfg.servers[0].options.terminal.icon.is_none());
 }

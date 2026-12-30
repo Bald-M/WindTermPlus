@@ -1,7 +1,9 @@
 //! The properties sheet, explorer, session tree and tab strip share a session's
 //! marker. At 1x the lists draw it with their own strike. Its saved value is
 //! independent of SSH.
-use super::{Symbol, draw, presets, toolbar::Origin};
+mod library;
+mod picker;
+use super::{Symbol, devicon, draw, presets, toolbar::Origin};
 use crate::{
     Language, SessionIcon, Shell,
     ui::{
@@ -10,6 +12,7 @@ use crate::{
     },
 };
 use eframe::egui::{self, ColorImage, Frame, Pos2, Rect, Sense, Ui, vec2};
+pub(in crate::ui) use library::install;
 use std::sync::LazyLock;
 
 const COLORS: [(u32, &str, &str); 10] = [
@@ -46,11 +49,12 @@ static REDUCED: LazyLock<ColorImage> =
 const COLUMNS: usize = 10;
 
 fn sheet(bytes: &[u8]) -> ColorImage {
-    let rows = usize::from(SessionIcon::COUNT).div_ceil(COLUMNS);
+    let rows = DEVICON_START.div_ceil(COLUMNS);
     super::sheet(bytes, [16 * COLUMNS, 16 * rows]).unwrap()
 }
 
 const PRESET_START: usize = COLORS.len() * SHAPES.len();
+const DEVICON_START: usize = PRESET_START + presets::NAMES.len();
 
 // The popover uses a logical-pixel window mask. The transparent first
 // row leaves a gap above the two-point tip at both native scales.
@@ -64,6 +68,14 @@ fn pointer_rows(anchor: Pos2) -> impl Iterator<Item = Rect> {
 
 fn label(lang: Language, icon: SessionIcon) -> String {
     let n = icon.index();
+    if n >= DEVICON_START {
+        let index = n - DEVICON_START;
+        if let Some(name) = devicon::NAMES.get(index) {
+            return (*name).to_owned();
+        }
+        let (en, zh) = devicon::BRANDS[index - devicon::NAMES.len()];
+        return lang.pick(en, zh).to_owned();
+    }
     if n >= PRESET_START {
         return presets::NAMES[n - PRESET_START].to_owned();
     }
@@ -84,7 +96,11 @@ pub(in crate::ui) fn paint(ui: &Ui, center: Pos2, icon: SessionIcon) {
 
 fn marker(ui: &Ui, center: Pos2, icon: SessionIcon) {
     let n = icon.index();
-    if n >= PRESET_START {
+    if n >= usize::from(SessionIcon::CUSTOM) {
+        library::paint(ui, center, icon);
+    } else if n >= DEVICON_START {
+        devicon::paint(ui, center, n - DEVICON_START);
+    } else if n >= PRESET_START {
         presets::paint(ui, center, n - PRESET_START);
     } else {
         draw(
@@ -109,7 +125,7 @@ pub(in crate::ui) fn for_shell(label: &str) -> SessionIcon {
         "ksh" => knot(8),
         _ => knot(9),
     };
-    SessionIcon::try_from(index as u8).unwrap()
+    SessionIcon::try_from(index as u16).unwrap()
 }
 
 /// Paint a marker in the session tree, explorer or tab strip. At 1x these
@@ -122,6 +138,10 @@ pub(in crate::ui) fn paint_row(ui: &Ui, center: Pos2, icon: SessionIcon) {
 }
 
 fn strike(ui: &Ui, center: Pos2, icon: SessionIcon, name: &str, sheet: &ColorImage) {
+    // The original 1x sheets predate the Plus logo and the technology icons.
+    if icon.index() == PRESET_START + presets::LOGO || icon.index() >= DEVICON_START {
+        return marker(ui, center, icon);
+    }
     let id = egui::Id::new((name, icon.index()));
     let rect = Rect::from_center_size(center, vec2(16., 16.));
     super::bitmap(ui, rect, id, || tile(sheet, icon));
@@ -142,7 +162,8 @@ pub(in crate::ui) fn picker(
     let lang = Language::current(ui.ctx());
     let hint = lang.pick("Select session icon", "选择会话图标");
     let button = hit(ui, Rect::from_center_size(at, vec2(28., 22.)), hint);
-    let popup = egui::Popup::menu(&button);
+    let popup =
+        egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     if button.hovered() || popup.is_open() {
         raise_side_button(ui, p, button.rect);
     }
@@ -154,11 +175,18 @@ pub(in crate::ui) fn picker(
     } else {
         paint(ui, at, SessionIcon::DEFAULT);
     }
-    let size = vec2(318., 371.);
     let bounds = ui.ctx().content_rect();
+
+    // Keep the first rows anchored below the button as the library grows.
+    // On compact screens allow the original twelve-row picker to move up.
+    let anchor_y = at.y + 11.;
+    let available = (bounds.bottom() - anchor_y)
+        .max(12. * 29. + 23.)
+        .min(bounds.height());
+    let size = vec2(448_f32.min(bounds.width()), 512_f32.min(available));
     let left =
         (at.x - size.x / 2.).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
-    let top = (at.y + 11.).min(bounds.bottom() - size.y).max(bounds.top());
+    let top = anchor_y.min(bounds.bottom() - size.y).max(bounds.top());
     popup
         .anchor(egui::pos2(left, top))
         .align(egui::RectAlign::BOTTOM_START)
@@ -186,25 +214,7 @@ pub(in crate::ui) fn picker(
             for row in pointer_rows(arrow) {
                 ui.painter().rect_filled(row, 0., p.field);
             }
-            for index in 0..SessionIcon::COUNT {
-                let marker = SessionIcon::try_from(index).unwrap();
-                let center = rect.min
-                    + vec2(
-                        22. + f32::from(index % 10) * 30.,
-                        30. + f32::from(index / 10) * 29.,
-                    );
-                let region = Rect::from_center_size(center, vec2(30., 29.));
-                let name = label(lang, marker);
-                let item = hit(ui, region, &name).on_hover_text(name);
-                if item.hovered() || item.has_focus() {
-                    ui.painter().rect_filled(region, 0., p.selected);
-                }
-                paint(ui, center, marker);
-                if item.clicked() {
-                    *icon = Some(marker);
-                    ui.close();
-                }
-            }
+            picker::show(ui, p, body.shrink(1.), icon);
         });
 }
 
@@ -223,10 +233,31 @@ fn palette_pointer_offsets_with_its_anchor_without_a_fringe() {
 }
 
 #[test]
+fn saved_brand_ids_keep_their_localized_labels() {
+    for (id, en, zh) in [
+        (159, "Vim", "Vim"),
+        (160, "Tencent", "腾讯"),
+        (161, "Alibaba", "阿里巴巴"),
+        (162, "Meituan", "美团"),
+        (163, "JD.com", "京东"),
+        (164, "Baidu", "百度"),
+        (179, "Zhipu AI", "智谱"),
+        (180, "Facebook", "Facebook（脸书）"),
+        (181, "Instagram", "Instagram（Ins）"),
+        (182, "TikTok", "TikTok"),
+        (183, "Meta", "Meta"),
+    ] {
+        let icon = SessionIcon::try_from(id).unwrap();
+        assert_eq!(label(Language::English, icon), en);
+        assert_eq!(label(Language::SimplifiedChinese, icon), zh);
+    }
+}
+
+#[test]
 fn palette_has_labels_for_every_stored_value() {
     assert_eq!(
         SessionIcon::COUNT as usize,
-        PRESET_START + presets::NAMES.len()
+        DEVICON_START + devicon::NAMES.len() + devicon::BRANDS.len()
     );
     for language in [Language::English, Language::SimplifiedChinese] {
         let names: std::collections::HashSet<_> = (0..SessionIcon::COUNT)
@@ -237,9 +268,9 @@ fn palette_has_labels_for_every_stored_value() {
 }
 
 #[test]
-fn one_x_sheets_cover_every_marker_in_palette_order() {
+fn one_x_sheets_cover_the_original_markers_in_palette_order() {
     for sheet in [&*ROWS, &*REDUCED] {
-        for index in 0..SessionIcon::COUNT {
+        for index in 0..DEVICON_START as u16 {
             let icon = tile(sheet, SessionIcon::try_from(index).unwrap());
             assert_eq!(icon.size, [16, 16]);
             assert!(icon.pixels.iter().any(|p| p.a() > 130), "marker {index}");

@@ -29,6 +29,7 @@ install -m 644 assets/fonts/LICENSE.txt "$app/RobotoMono-LICENSE.txt"
 install -m 644 assets/fonts/FiraCode-OFL.txt "$app/FiraCode-OFL.txt"
 install -m 644 assets/fonts/NerdFonts-LICENSE.txt "$app/NerdFonts-LICENSE.txt"
 install -m 644 assets/icons/agents/LobeHub-LICENSE.txt "$app/LobeHub-LICENSE.txt"
+install -m 644 assets/icons/{Brands-NOTICES,Dashboard-LICENSE,Devicon-LICENSE}.txt "$app/"
 setup="${name}_Windows_Setup_x86_64.exe"
 # Homebrew's makensis aborts under the C locale.
 LC_ALL=en_US.UTF-8 makensis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" "-DSTAGE=$app" \

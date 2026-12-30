@@ -30,6 +30,7 @@ install -m 644 assets/fonts/LICENSE.txt "$contents/Resources/RobotoMono-LICENSE.
 install -m 644 assets/fonts/FiraCode-OFL.txt "$contents/Resources/FiraCode-OFL.txt"
 install -m 644 assets/fonts/NerdFonts-LICENSE.txt "$contents/Resources/NerdFonts-LICENSE.txt"
 install -m 644 assets/icons/agents/LobeHub-LICENSE.txt "$contents/Resources/LobeHub-LICENSE.txt"
+install -m 644 assets/icons/{Brands-NOTICES,Dashboard-LICENSE,Devicon-LICENSE}.txt "$contents/Resources/"
 install -m 644 assets/Info.plist "$contents/Info.plist"
 install -m 644 assets/zh-Hans.lproj/InfoPlist.strings "$contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 for key in CFBundleVersion CFBundleShortVersionString; do

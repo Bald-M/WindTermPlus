@@ -1,0 +1,82 @@
+Session brand icons (brands-16.png and brands-32.png)
+
+The JD letter badge was drawn for WindTermPlus. Meituan, Xiaomi, WeChat,
+Facebook, Instagram, TikTok, YouTube, X, WhatsApp, Telegram, Discord and
+Reddit use Simple Icons via @iconify-json/simple-icons 1.2.108 (CC0-1.0).
+https://github.com/simple-icons/simple-icons
+
+The remaining icons in the first three rows use @lobehub/icons-static-svg 1.107.0 (MIT, below).
+https://github.com/lobehub/lobe-icons
+
+The icons are rasterized for small sizes, with color and contrast adjustments.
+Brand names and trademarks belong to their respective owners. Their use as
+session labels does not imply affiliation or endorsement.
+
+Rows 4–16 (IDs 190–319), in addition to the sources above:
+https://github.com/homarr-labs/dashboard-icons (Apache-2.0, Dashboard-LICENSE.txt)
+https://github.com/ant-design/ant-design-icons (MIT, below)
+
+Ant Design dingtalk, wecom, bastion, balance, backup, database, web, gateway,
+  gpu
+Dashboard Icons linode, oraclecloud, portainer, 1panel, zabbix, traefik, loki,
+  lark, homeassistant, jellyfin, plex, minecraft
+Letter badges jdcloud, ksyun, qingcloud, upyun, ucloud, cloudcone,
+  bandwagonhost, baota, nacos, pinduoduo, prod, uat, test, dev, stg
+LobeHub huaweicloud, qiniu, vercel, openai, claude, gemini, grok, kimi,
+  openrouter, ollama, huggingface, perplexity, mistral, cohere, githubcopilot,
+  anthropic, lmstudio, github, cursor, google, microsoft, notion
+Simple Icons vultr, hetzner, ovh, netlify, backblaze, heroku, flydotio,
+  render, proxmox, vmware, virtualbox, rancher, openstack, k3s, vagrant,
+  containerd, oracle, microsoftsqlserver, clickhouse, tidb, oceanbase,
+  influxdb, apachecassandra, neo4j, cockroachlabs, supabase, harbor, consul,
+  apachekafka, apachetomcat, caddy, argo, vault, opentelemetry, openwrt,
+  wireguard, openvpn, tailscale, zerotier, fortinet, cisco, pfsense, mikrotik,
+  wireshark, gitee, bitbucket, jetbrains, androidstudio, eclipseide, neovim,
+  intellijidea, pycharm, douyin, kuaishou, xiaohongshu, zhihu, sinaweibo,
+  taobao, alipay, netflix, spotify, amazon, slack, linkedin, synology, qnap,
+  truenas, unraid, steam, epicgames, xbox, playstation
+
+MIT LICENSE
+
+Copyright (c) 2018-present Ant UED, https://xtech.antfin.com/
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
