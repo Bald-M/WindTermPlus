@@ -128,7 +128,7 @@ Spelling checks run locally in integrated zsh and Bash sessions. Grey prediction
 
 | Feature | Behavior |
 | --- | --- |
-| History suggestions | Matching runs locally without a model or API key. Local shells and SSH targets have separate histories. Only local sessions use the shell’s history file. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. |
+| History suggestions | Matching runs locally without a model or API key. Local shells and SSH targets have separate histories. Only local sessions use the shell’s history file. If history has no match, the last argument completes from names in recent terminal output. Accept the grey text with `Tab` or `→`, or dismiss it with `Esc`. |
 | Command generation | By default, the configured service receives your request, OS, shell name, and session type (local or SSH). |
 | Optional context | **Share terminal context** adds the working directory and exit status when available. With shell integration, it can also include the current input and up to 10 recent commands. Attach up to 40 lines of output separately for each request. |
 | AI command review | Off by default. When enabled, a pause in typing sends the current command line, OS, shell name, and session type. |

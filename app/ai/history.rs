@@ -44,6 +44,40 @@ pub(crate) fn search<'a>(prefix: &str, sources: impl Iterator<Item = &'a str>) -
     found
 }
 
+/// Complete the last argument of `line` with names from `output`, latest first.
+/// Quoting is not parsed, so a line that uses it is left to the shell.
+pub(crate) fn complete_word(
+    line: &str,
+    output: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let start = line.rfind(char::is_whitespace).map_or(0, |i| {
+        i + line[i..].chars().next().map_or(0, char::len_utf8)
+    });
+    let (before, word) = line.split_at(start);
+    // The first word of a command is a program, not a name in its output.
+    let command = before.trim_end();
+    if command.is_empty()
+        || command.ends_with(['|', '&', ';', '('])
+        || line.contains(['\'', '"', '`', '\\'])
+        || word.starts_with('-')
+        || word.chars().count() < 2
+    {
+        return Vec::new();
+    }
+    let names = output
+        .rsplit(|c: char| !(c.is_alphanumeric() || "._-/+@~".contains(c)))
+        .map(|name| name.trim_end_matches(['.', '@']));
+    let mut seen = HashSet::new();
+    names
+        .filter(|name| name.len() > word.len() && name.starts_with(word))
+        .filter(|name| seen.insert(*name) && exists(name))
+        .map(|name| format!("{before}{name}"))
+        .filter(|command| keep(command))
+        .take(MAX_CANDIDATES)
+        .collect()
+}
+
 pub(crate) fn file(shell: &str, home: &Path) -> Option<PathBuf> {
     Some(home.join(match shell {
         "zsh" => ".zsh_history",

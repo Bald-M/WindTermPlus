@@ -7,6 +7,7 @@ use crate::{
         history,
         prediction::{Edit, Predictor, SETTLE},
         provider::connect,
+        safety,
     },
     session::Console,
 };
@@ -15,6 +16,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 const MAX_COMMANDS: usize = 500;
 const RETRY: Duration = Duration::from_secs(30);
+/// Screen rows of output searched for a name.
+const OUTPUT_ROWS: u16 = 200;
 
 enum File {
     Loading(Job<Vec<String>>),
@@ -184,7 +187,7 @@ impl TerminalApp {
                     Some(File::Ready(list)) => list.as_slice(),
                     _ => &[],
                 };
-                history::search(
+                let found = history::search(
                     prefix,
                     p.recent
                         .iter()
@@ -192,6 +195,24 @@ impl TerminalApp {
                         .map(String::as_str)
                         .chain(self.command_bar.commands(&scope))
                         .chain(file.iter().map(String::as_str)),
+                );
+                if !found.is_empty() {
+                    return found;
+                }
+                let directory = match target {
+                    Target::Local(..) => session.directory(),
+                    Target::Remote(..) => None,
+                };
+                history::complete_word(
+                    prefix,
+                    &session.completed_output(OUTPUT_ROWS, |text| safety::redact(&text)),
+                    // Only local names can be checked. A missing one must not
+                    // take Tab from the shell.
+                    |name| {
+                        directory
+                            .as_ref()
+                            .is_none_or(|dir| PathBuf::from(dir).join(name).exists())
+                    },
                 )
             });
         if !settled {

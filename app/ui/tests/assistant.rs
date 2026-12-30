@@ -233,6 +233,35 @@ fn tab_completes_natively_without_a_suggestion_and_when_the_assistant_is_off() {
 }
 
 #[test]
+fn names_in_the_terminal_complete_the_last_argument() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("aadc"), "").unwrap();
+    let (ctx, mut app) = zsh(home.path(), Default::default());
+    run_line(&ctx, &mut app, "touch aabc");
+    run_line(&ctx, &mut app, "ls -l");
+    // A local name must exist, so this one never takes Tab from the shell.
+    run_line(&ctx, &mut app, "echo aabzz");
+    write(&ctx, &mut app, "cat aab");
+    until(&ctx, &mut app, "ghost", |app| ghost(app).is_some());
+    assert_eq!(ghost(&app).as_deref(), Some("c"));
+    hit(&ctx, &mut app, Key::Tab);
+    until(&ctx, &mut app, "accept", |app| {
+        line(app).as_deref() == Some("cat aabc")
+    });
+    window_frame(&ctx, &mut app, vec![press(Key::U, Modifiers::CTRL)]);
+    ready(&ctx, &mut app);
+
+    // Files on a remote host cannot be checked. The latest name comes first.
+    let id = app.desk.active_id().unwrap();
+    app.desk.panes.get_mut(&id).unwrap().target = Target::Remote(Protocol::Ssh, Default::default());
+    write(&ctx, &mut app, "cat aab");
+    until(&ctx, &mut app, "remote ghost", |app| ghost(app).is_some());
+    assert_eq!(ghost(&app).as_deref(), Some("zz"));
+    window_frame(&ctx, &mut app, vec![press(Key::ArrowDown, Modifiers::ALT)]);
+    assert_eq!(ghost(&app).as_deref(), Some("c"));
+}
+
+#[test]
 fn hidden_input_and_full_screen_programs_get_no_suggestions() {
     let home = tempfile::tempdir().unwrap();
     let mock = Mock::start(|_| Answer::Json(200, content(r#"{"commands":["secret-value-x"]}"#)));
