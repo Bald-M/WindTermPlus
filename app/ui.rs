@@ -92,7 +92,10 @@ enum Dialog {
     Login(Box<dialogs::LoginForm>),
     Document(Box<files::Document>),
     Delete(usize),
-    ConfirmClose(Option<(u64, bool)>),
+    ConfirmClose(u64, bool),
+    Quit {
+        silence: bool,
+    },
     CloseTabs(Vec<u64>),
     Disconnect(u64),
     Focus(focus::Profile),
