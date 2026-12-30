@@ -270,6 +270,7 @@ impl Document {
                         })
                         .min_size(size)
                         .show(ui);
+                    indent_guides(ui, p, &output, &font);
                     line_numbers(ui, p, &output, font);
                     if self.highlight.as_ref().is_some_and(|h| h.pending()) {
                         ui.ctx().request_repaint();
@@ -412,6 +413,69 @@ fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, f
     }
 }
 
+/// The width of the leading blanks in spaces. egui draws a tab as four spaces.
+fn indent(line: &str) -> usize {
+    line.chars()
+        .map_while(|c| match c {
+            ' ' => Some(1),
+            '\t' => Some(egui::text::TAB_SIZE),
+            _ => None,
+        })
+        .sum()
+}
+
+/// A vertical line under the start of every block that encloses a line.
+/// The levels come from the lines above, so any indent width works.
+fn indent_guides(
+    ui: &Ui,
+    p: Palette,
+    output: &egui::text_edit::TextEditOutput,
+    font: &egui::FontId,
+) {
+    let clip = ui.clip_rect();
+    let space = ui.fonts_mut(|f| f.glyph_width(font, ' '));
+    let mut lines = output.galley.text().split('\n');
+    let mut levels: Vec<usize> = Vec::new();
+    // The indent of the text after a run of blank lines.
+    let mut next = None;
+    let mut first = true;
+    for row in &output.galley.rows {
+        let y = output.galley_pos.y + row.rect().top();
+        if y > clip.bottom() {
+            break;
+        }
+        // The other rows of a wrapped line have text at the left edge.
+        if first && let Some(line) = lines.next() {
+            let mut width = indent(line);
+            let blank = line.trim().is_empty();
+            if blank {
+                // Guides continue through blank lines inside a block.
+                width = width.max(*next.get_or_insert_with(|| {
+                    let text = lines.clone().find(|l| !l.trim().is_empty());
+                    text.map_or(0, indent)
+                }));
+            } else {
+                next = None;
+                while levels.last().is_some_and(|level| *level >= width) {
+                    levels.pop();
+                }
+            }
+            let bottom = y + row.rect().height();
+            if bottom >= clip.top() {
+                for level in levels.iter().take_while(|level| **level < width) {
+                    let x = output.galley_pos.x + *level as f32 * space;
+                    let stroke = egui::Stroke::new(1_f32, p.line);
+                    ui.painter().vline(x, y..=bottom, stroke);
+                }
+            }
+            if !blank {
+                levels.push(width);
+            }
+        }
+        first = row.ends_with_newline;
+    }
+}
+
 fn failure(lang: Language, e: io::Error) -> String {
     if e.kind() == io::ErrorKind::InvalidInput {
         return lang
@@ -483,4 +547,57 @@ fn wrapped_lines_are_numbered_once_and_a_trailing_newline_starts_a_line() {
     assert!(rows > 4);
     // The band covers every row of the wrapped line.
     assert_eq!((first, last), (rows - 2, 1));
+}
+
+#[test]
+fn indent_guides_follow_the_enclosing_blocks() {
+    let guides = |text: &str| {
+        let ctx = Context::default();
+        let font = egui::FontId::monospace(12.);
+        let mut text = text.to_owned();
+        let mut at = egui::Pos2::ZERO;
+        let mut tops = Vec::new();
+        let mut space = 0.;
+        let shapes = ctx
+            .run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let edit = TextEdit::multiline(&mut text).font(font.clone());
+                    let output = edit.desired_width(300.).show(ui);
+                    at = output.galley_pos;
+                    tops = output.galley.rows.iter().map(|r| r.rect().top()).collect();
+                    space = ui.fonts_mut(|f| f.glyph_width(&font, ' '));
+                    indent_guides(ui, Palette::new(true), &output, &font);
+                });
+            })
+            .shapes;
+        let mut rows = vec![Vec::new(); tops.len()];
+        for s in shapes {
+            if let egui::Shape::LineSegment { points, .. } = s.shape {
+                let row = tops
+                    .iter()
+                    .position(|y| (at.y + y - points[0].y).abs() < 0.1);
+                rows[row.unwrap()].push(((points[0].x - at.x) / space).round() as usize);
+            }
+        }
+        rows
+    };
+    let none = Vec::<usize>::new;
+    // Two and four spaces, and a tab.
+    assert_eq!(
+        guides("a\n  b\n    c\nd"),
+        [none(), vec![0], vec![0, 2], none()]
+    );
+    assert_eq!(guides("a\n    b\n        c"), [none(), vec![0], vec![0, 4]]);
+    assert_eq!(guides("a\n\tb\n\t\tc"), [none(), vec![0], vec![0, 4]]);
+    // Blank lines belong to the block around them, or to their own blanks.
+    assert_eq!(
+        guides("a\n  b\n\n  c\n\nd"),
+        [none(), vec![0], vec![0], vec![0], none(), none()]
+    );
+    assert_eq!(guides("a\n  b\n  \nd"), [none(), vec![0], vec![0], none()]);
+    // Only the first row of a wrapped line.
+    let wrapped = guides(&format!("a\n  {}", "word ".repeat(30)));
+    assert!(wrapped.len() > 3);
+    assert_eq!(wrapped[1], [0]);
+    assert!(wrapped[2..].iter().all(Vec::is_empty));
 }
