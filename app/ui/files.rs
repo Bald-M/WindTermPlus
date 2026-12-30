@@ -11,6 +11,7 @@ pub(super) use document::Document;
 mod form;
 pub(super) use form::{Form, Job};
 mod footer;
+mod highlight;
 mod remote;
 mod table;
 

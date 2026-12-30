@@ -67,6 +67,8 @@ pub(in crate::ui) struct Document {
     /// The content on the server, once it is loaded.
     saved: Option<Text>,
     content: String,
+    /// None for plain text.
+    highlight: Option<highlight::Highlight>,
     saving: Option<Saving>,
     /// The file changed on the server. Saving again replaces it.
     overwrite: bool,
@@ -94,6 +96,7 @@ impl Document {
             loading: Some(loading),
             saved: None,
             content: String::new(),
+            highlight: None,
             saving: None,
             overwrite: false,
             confirm: false,
@@ -161,6 +164,8 @@ impl Document {
             match result.map(Text::decode) {
                 Ok(Some(text)) => {
                     self.content.clone_from(&text.content);
+                    let dark = ctx.style().visuals.dark_mode;
+                    self.highlight = highlight::Highlight::new(&self.path, &self.content, dark);
                     self.saved = Some(text);
                     ctx.memory_mut(|m| m.request_focus(Self::editor_id()));
                 }
@@ -236,10 +241,27 @@ impl Document {
                     } else {
                         TextEdit::multiline(&mut view)
                     };
+                    let mut highlight = self.highlight.as_mut();
+                    let ink = ui.visuals().text_color();
+                    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+                        let text = text.as_str();
+                        let mut job = match &mut highlight {
+                            Some(highlight) => highlight.layout(text, &font, ink),
+                            None => egui::text::LayoutJob::simple(
+                                text.to_owned(),
+                                font.clone(),
+                                ink,
+                                width,
+                            ),
+                        };
+                        job.wrap.max_width = width;
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
                     let output = text
                         .id(Self::editor_id())
                         .code_editor()
                         .font(font.clone())
+                        .layouter(&mut layouter)
                         .cursor_at_end(false)
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin {
@@ -249,6 +271,9 @@ impl Document {
                         .min_size(size)
                         .show(ui);
                     line_numbers(ui, p, &output, font);
+                    if self.highlight.as_ref().is_some_and(|h| h.pending()) {
+                        ui.ctx().request_repaint();
+                    }
                     if output.response.changed() {
                         self.done = false;
                         self.confirm = false;
@@ -374,7 +399,11 @@ fn line_numbers(ui: &Ui, p: Palette, output: &egui::text_edit::TextEditOutput, f
             }
             if first {
                 let at = egui::pos2(right, y);
-                let ink = if active { p.text } else { p.muted };
+                let ink = if active {
+                    p.text
+                } else {
+                    p.text.gamma_multiply(0.5)
+                };
                 painter.text(at, Align2::RIGHT_TOP, line, font.clone(), ink);
             }
         }
